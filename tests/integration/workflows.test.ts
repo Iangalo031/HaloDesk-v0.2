@@ -142,6 +142,57 @@ describe('invited owner preview',()=>{
   expect(fixture.calls).toBe(11);
  });
 });
+describe('guest website preview',()=>{
+ beforeEach(async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_PREVIEW_ENABLED','false');
+  vi.stubEnv('HALODESK_OWNER_PREVIEW_ENABLED','true');
+  vi.stubEnv('HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED','true');
+  vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','owner@example.com');
+  await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'preview-%' OR key LIKE 'guest-preview-%' OR key LIKE 'owner-preview-%'`;
+ });
+ afterEach(()=>vi.unstubAllEnvs());
+ const importSite=()=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}));
+ it('analyzes and chats without an owner, with durable guest caps',async()=>{
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(draft.reviewed).toBe(false);
+  expect((await importSite()).status).toBe(200);
+  expect((await importSite()).status).toBe(429);
+  expect(fixture.calls).toBe(2);
+  const send=()=>previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie));
+  expect((await send()).status).toBe(409);
+  expect((await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie))).status).toBe(200);
+  ai({fact_ids:[3],needs_staff:false,intent:'facts'});
+  for(let remaining=4;remaining>=0;remaining--){
+   const reply=await send();
+   expect(reply.status).toBe(200);
+   expect(await reply.json()).toMatchObject({reply:expect.stringContaining('PHP 500'),remaining});
+  }
+  expect((await send()).status).toBe(429);
+  expect(fixture.calls).toBe(7);
+  vi.stubEnv('HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED','false');
+  expect((await send()).status).toBe(403);
+  expect(fixture.calls).toBe(7);
+ });
+ it('keeps file imports owner-only and invited owner website previews private',async()=>{
+  const files=new FormData();
+  files.set('consent','true');
+  files.set('files',new File(['Consultation,PHP 500,30 minutes'],'menu.csv'));
+  const response=await publicPreview.POST(new Request('https://halodesk.test/api/preview',{method:'POST',headers:{origin:'https://halodesk.test'},body:files}));
+  expect(response.status).toBe(401);
+  expect((await response.json()).code).toBe('PREVIEW_OWNER_REQUIRED');
+  expect(fixture.calls).toBe(0);
+  await signIn();
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  const cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  const read=()=>publicPreview.GET(new Request('https://halodesk.test/api/preview',{headers:{cookie}}));
+  expect((await read()).status).toBe(200);
+  fixture.cookie='';
+  expect((await read()).status).toBe(403);
+ });
+});
 describe('booking, human takeover and summaries',()=>{
  it('uses actual staff hours and prevents overlapping concurrent appointments',async()=>{
   const date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;

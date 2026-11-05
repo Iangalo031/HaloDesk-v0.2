@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import OpenAI from 'openai';
 import {db} from '@/lib/db';
-import {reserveOwnerPreviewReply} from '@/lib/owner-preview';
+import {GUEST_PREVIEW_CHAT_LIMIT,previewReplyMode,reservePreviewReply} from '@/lib/owner-preview';
 import {getPreview} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts,renderVerifiedReply} from '@/lib/verified-facts';
@@ -15,13 +15,14 @@ export async function POST(req:Request){
   const message=typeof body.message==='string'?body.message.trim():'';
   if(!message||message.length>1600)throw new RequestError('Message must be 1–1600 characters.');
   if(!process.env.OPENAI_API_KEY)throw new RequestError('AI is not configured.',503);
+  const mode=previewReplyMode(session),limit=mode==='guest'?GUEST_PREVIEW_CHAT_LIMIT:20;
   await rateLimit('preview-chat:'+sourceKey(req),40);await rateLimit('preview-chat-global',Number(process.env.HALODESK_PREVIEW_CHAT_HOURLY_LIMIT)||200);
   const sql=db();const claimed=await sql`UPDATE preview_sessions SET busy_until=now()+interval '45 seconds',requests=requests+1
-   WHERE id=${session.id} AND reviewed=true AND revision=${session.revision} AND requests<20 AND expires_at>now()
+   WHERE id=${session.id} AND reviewed=true AND revision=${session.revision} AND requests<${limit} AND expires_at>now()
     AND (busy_until IS NULL OR busy_until<now()) RETURNING id`;
-  if(!claimed.length)throw new RequestError('Preview is busy or its 20-message limit has been reached.',429);
+  if(!claimed.length)throw new RequestError(`Preview is busy or its ${limit}-message limit has been reached.`,429);
   lease=session.id;
-  await reserveOwnerPreviewReply(session);
+  await reservePreviewReply(mode);
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   // AI selects verified facts; the server renders the answer so new prices/hours cannot be fabricated.
@@ -34,7 +35,7 @@ export async function POST(req:Request){
   const choice=JSON.parse(response.output_text),reply=renderVerifiedReply(facts,choice.fact_ids,choice.needs_staff!==false,choice.intent);
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision}`;lease=undefined;
-  return NextResponse.json({reply,remaining:19-session.requests},{headers:noStore});
+  return NextResponse.json({reply,remaining:limit-1-session.requests},{headers:noStore});
  }catch(e){return apiError(e);}finally{if(lease){const sql=db();await sql`UPDATE preview_sessions SET busy_until=NULL WHERE id=${lease}`.catch(()=>{});}}
 }
 

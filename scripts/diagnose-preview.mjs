@@ -9,6 +9,7 @@ console.log('HaloDesk live-preview diagnosis (read-only)');
 console.log('.env.local:',existsSync('.env.local')?'FOUND':'NOT FOUND (existing process environment may still provide settings)');
 console.log('HALODESK_PUBLIC_PREVIEW_ENABLED:',config.enabled?'ENABLED':'OFF');
 console.log('HALODESK_OWNER_PREVIEW_ENABLED:',config.ownerEnabled?'ENABLED — owner sign-in required':'OFF');
+console.log('HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED:',config.guestWebsiteEnabled?'ENABLED — public website demo':'OFF');
 for(const name of ['DATABASE_URL','OPENAI_API_KEY','ADMIN_SESSION_SECRET'])console.log(name+':',config.missing.includes(name)?name==='ADMIN_SESSION_SECRET'?'MISSING OR SHORTER THAN 32 CHARACTERS':'MISSING':'SET (value hidden)');
 console.log('Environment readiness:',config.ready?'SETTINGS PRESENT — does not verify credentials, provider access, or database schema':'INCOMPLETE');
 console.log('Facebook:', 'No Meta Page connection is installed. Use your own screenshots, menu, or business document.');

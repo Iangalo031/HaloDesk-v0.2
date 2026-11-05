@@ -8,13 +8,16 @@ import {structureImport,validateImport} from '@/lib/import-engine';
 import {boundedRequest,boundedJson,hashToken,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
-import {requireOwnerPreviewAccess,reserveOwnerPreview} from '@/lib/owner-preview';
+import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/owner-preview';
 import {previewConfiguration} from '@/lib/preview-config';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
-function configured(){
+function configured(isWebsite:boolean){
  const config=previewConfiguration();
- if(!config.enabled&&!config.ownerEnabled)throw new RequestError('Live website and file analysis is turned off for this installation. The site owner needs to enable it. You can still try the labeled example demo.',503,'PREVIEW_DISABLED');
+ if(!config.enabled&&!config.ownerEnabled&&!(isWebsite&&config.guestWebsiteEnabled)){
+  const feature=config.guestWebsiteEnabled?'file analysis':'website and file analysis';
+  throw new RequestError(`Live ${feature} is turned off for this installation. The site owner needs to enable it. You can still try the labeled example demo.`,503,'PREVIEW_DISABLED');
+ }
  if(!config.ready)throw new RequestError('Live website and file analysis needs server setup. Please contact the site owner or try the labeled example demo.',503,'PREVIEW_NOT_CONFIGURED');
  return config;
 }
@@ -31,8 +34,9 @@ export async function POST(req:Request){
    if(body.consent!==true||typeof body.url!=='string')throw new RequestError('Confirm that you may submit this business information for AI analysis.');
    try{websiteUrl=validatePublicWebsiteUrl(body.url).toString();}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
   }
-  const config=configured();
-  const owner=config.ownerEnabled?await requireOwnerPreviewAccess():null;
+  const config=configured(isJson);
+  const guestWebsite=isJson&&config.guestWebsiteEnabled;
+  const owner=config.ownerEnabled?await previewOwner(guestWebsite):null;
   await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
   let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],truncated=false;
   if(isJson){
@@ -52,6 +56,7 @@ export async function POST(req:Request){
   }
   const business={name:'Business being reviewed',category:'Unknown; use source only',ai_tier:'default'} as Business;
   if(owner)await reserveOwnerPreview(owner.id,'import');
+  else if(guestWebsite)await reserveGuestWebsiteImport(req);
   const draft=await structureImport(business,text,undefined,undefined,photos);
   if(!draft.business.description&&!draft.services.length&&!draft.faqs.length&&!draft.staff.length&&!draft.business.open_time)
    throw new RequestError('No readable business information was found. Upload a menu, business document or clear screenshot instead.',422,'NO_BUSINESS_DATA');

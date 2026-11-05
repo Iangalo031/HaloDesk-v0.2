@@ -14,8 +14,9 @@ beforeEach(()=>{for(const [key,value] of Object.entries(complete))vi.stubEnv(key
 afterEach(()=>vi.unstubAllEnvs());
 describe('live preview configuration and source errors',()=>{
  it('reports missing setting names without returning their values',()=>{
-  expect(previewConfiguration({})).toEqual({enabled:false,ownerEnabled:false,missing:['OPENAI_API_KEY','DATABASE_URL','ADMIN_SESSION_SECRET'],ready:false});
-  expect(previewConfiguration(complete)).toEqual({enabled:true,ownerEnabled:false,missing:[],ready:true});
+  expect(previewConfiguration({})).toEqual({enabled:false,ownerEnabled:false,guestWebsiteEnabled:false,missing:['OPENAI_API_KEY','DATABASE_URL','ADMIN_SESSION_SECRET'],ready:false});
+  expect(previewConfiguration(complete)).toEqual({enabled:true,ownerEnabled:false,guestWebsiteEnabled:false,missing:[],ready:true});
+  expect(previewConfiguration({...complete,HALODESK_PUBLIC_PREVIEW_ENABLED:'false',HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED:'true'}).ready).toBe(true);
   expect(previewConfiguration({...complete,ADMIN_SESSION_SECRET:'short'}).missing).toEqual(['ADMIN_SESSION_SECRET']);
  });
  it('explains the separate Facebook limitation even when the preview is disabled',async()=>{

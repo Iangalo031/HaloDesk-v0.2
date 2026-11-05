@@ -43,6 +43,18 @@ Use a development or staging deploy with its own database for the first live pro
 
 The migration is staged for development. Run the test suite and test the provider round trip on the intended origin before approving a production rollout.
 
+### Guest website demo (v0.7.2)
+
+To let visitors use **Try my AI** without an account while keeping file uploads for invited owners, use these runtime settings and deploy v0.7.2.
+
+```dotenv
+HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED=true
+HALODESK_PUBLIC_PREVIEW_ENABLED=false
+HALODESK_OWNER_PREVIEW_ENABLED=true
+```
+
+Guests review the extracted facts, then get up to five chatbot replies per preview. Guest analysis has a limit of two attempts per source per hour and 15 across the site per UTC day. Guest replies and summaries share a site-wide limit of 75 AI calls per UTC day. Set `HALODESK_TRUST_PROXY=netlify` only when Netlify is the trusted ingress that supplies the client IP header. Requests without a trusted client IP share a source limit. v0.7.2 requires no additional migration.
+
 ### If Try my AI reports “Please use HaloDesk from this website”
 
 This error comes from the request-origin check before the website fetch. v0.7.1 accepts same-origin browser requests when Next.js sees an internal URL and the browser's origin exactly matches the configured HTTPS HaloDesk URL. In the Netlify project environment, set `HALODESK_BASE_URL` to the exact origin where you open HaloDesk, for example `https://halodesk-ai.netlify.app`. Use the same origin for your OAuth redirects. Locally, open `http://localhost:3000` with the matching base URL. v0.7.1 uses the same migration as v0.7.
