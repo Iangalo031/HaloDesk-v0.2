@@ -37,5 +37,5 @@ test('owner authorization, conflict workflow and v0.4 compatibility are preserve
  assert.match(s,/sameOrigin\(req\)/);assert.match(s,/ownerBusiness\(slug\)/);assert.match(s,/sourceType:'website'/);
  assert.match(s,/const legacy=form.get\('file'\)/);
  assert.match(s,/detectConflicts\(access.business,draft\)/);assert.match(s,/status:'review'/);
- assert.match(ui,/mode==='website'/);assert.match(ui,/mode==='photos'/);assert.match(ui,/createImageBitmap/);
+ assert.match(ui,/mode==='website'/);assert.match(ui,/files\.every\(file=>imageName\.test\(file\.name\)\)/);assert.match(ui,/createImageBitmap/);
 });

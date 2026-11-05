@@ -1,0 +1,51 @@
+.brain{display:grid;gap:14px;min-width:0}
+.setup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.card,.status,.disclosure{min-width:0;background:#fff;border:1px solid #e8e8f1;border-radius:18px;box-shadow:0 12px 35px rgba(35,29,66,.045)}
+.card{padding:20px}
+.card h2{margin:0 0 6px;font-size:17px;color:#25233c}
+.card h3{margin:0 0 8px;font-size:14px}
+.card p{margin:0 0 12px}
+.muted,.fine{color:#63667d;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.fine{font-size:12px}
+.modes{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0}
+.modes button{border:1px solid #e5dff4;background:#fff;color:#50476c;border-radius:9px;padding:8px 11px;font-size:13px;font-weight:650}
+.modes button[aria-pressed=true]{background:#eee9fe;border-color:#d8ccf9;color:#5738b5}
+.form{display:grid;gap:10px}
+.form label,.copilot label{font-size:13px;font-weight:650;line-height:1.4}
+.form input:not([type=file]),.copilot textarea,.copilot select{width:100%;min-width:0;box-sizing:border-box;padding:9px 11px;border:1px solid #d9d3e8;border-radius:9px;color:inherit;background:#fff;font:inherit}
+.form > button,.copilot form > button{justify-self:start}
+.drop{min-height:117px;display:grid;place-content:center;gap:4px;padding:16px 12px;text-align:center;border:1px dashed #c6b8e9;border-radius:12px;background:#faf8ff;color:#543ba5;cursor:pointer}
+.drop[data-dragging=true],.file:focus-visible+.drop{border-color:#7954d5;background:#f0eaff;outline:2px solid #7954d5;outline-offset:2px}
+.drop strong{font-size:14px}
+.drop small{color:#63667d;font-weight:500;overflow-wrap:anywhere}
+.file{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.fileList{margin:0;padding-left:18px;color:#55516b;font-size:13px;overflow-wrap:anywhere}
+.sourceExtras{margin-top:15px;padding-top:12px;border-top:1px solid #eeeaf7}
+.sourceExtras summary,.review summary,.history summary,.optional summary{cursor:pointer;color:#5738b5;font-size:13px;font-weight:650}
+.sourceExtras button{margin:9px 0}
+.empty,.question{padding:14px;border-radius:12px;background:#f4efff;color:#3a2a63;line-height:1.5;font-size:14px}
+.empty p,.question p{margin:0}
+.question{margin:12px 0}
+.question small{display:block;margin-bottom:6px;font-size:11px;font-weight:700;color:#604599}
+.copilot form,.conflict{display:grid;gap:8px;margin-top:10px}
+.review,.history,.optional{margin-top:12px;border-top:1px solid #eeeaf7;padding-top:11px}
+.reviewContent{margin-top:12px;min-width:0}
+.reviewContent fieldset{margin-top:0}
+.history ul{font-size:12px;line-height:1.55;padding-left:18px;overflow-wrap:anywhere}
+.status{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 17px}
+.status h2{font-size:14px;margin:0 0 3px}
+.status p{margin:0}
+.status a{font-size:12px;color:#5738b5;font-weight:650;text-align:right}
+.disclosure>summary{padding:14px 17px;cursor:pointer;font-size:14px;font-weight:700;color:#352651}
+.disclosure[open]>summary{border-bottom:1px solid #eeeaf7}
+.disclosureBody{padding:4px 14px 14px;min-width:0}
+.disclosureBody :global(.settings-card){margin:10px 0 0;box-shadow:none}
+.brain :is(a,button,summary):focus-visible{outline:2px solid #7954d5;outline-offset:3px}
+@media(max-width:700px){
+  .setup{grid-template-columns:1fr;gap:12px}
+  .card{padding:16px}
+}
+@media(max-width:420px){
+  .status{align-items:start}
+  .status a{max-width:93px}
+}

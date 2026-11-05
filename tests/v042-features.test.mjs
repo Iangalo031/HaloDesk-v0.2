@@ -38,6 +38,6 @@ test('import supports freeform multi-answer, skips optional questions and never 
  const route=read('app/api/owner/import/route.ts'),engine=read('lib/import-engine.ts'),ui=read('components/SmartImport.tsx');
  assert.match(route,/action==='chat'/);assert.match(route,/action==='finish'/);
  assert.match(engine,/service_import_notes/);assert.doesNotMatch(engine,/What is the PHP price for/);
- assert.match(ui,/Answer naturally/);assert.match(ui,/Save safe details now/);
+ assert.match(ui,/One reply can clarify several details/);assert.match(ui,/Publish verified details/);
  assert.match(read('app/api/chat/route.ts'),/NOT AUTO-BOOKABLE/);
 });

@@ -6,6 +6,7 @@ import {getPreview} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {previewReplyFormat,previewReplyInstructions,renderPreviewReply} from '@/lib/preview-reply';
+import {businessReceptionistGuidance} from '@/lib/receptionist-style';
 import {apiError,noStore} from '@/lib/api-errors';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
@@ -29,7 +30,7 @@ export async function POST(req:Request){
   const catalog=session.draft.products??[];
   const response=await client.responses.create({
    model:process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini',
-   store:false,max_output_tokens:520,instructions:previewReplyInstructions,
+   store:false,max_output_tokens:520,instructions:previewReplyInstructions+'\n'+businessReceptionistGuidance(catalog.length?'Retail':[session.draft.business.name,session.draft.business.description].filter(Boolean).join(' ')),
    input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),history:session.messages.slice(-8),message}),
    text:{format:previewReplyFormat},
   });
