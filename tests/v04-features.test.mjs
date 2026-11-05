@@ -31,8 +31,9 @@ test('business FAQs are injected as untrusted facts, not system commands',()=>{
  const s=read('app/api/chat/route.ts');assert.match(s,/business_faqs/);assert.match(s,/untrusted business-supplied content/);
 });
 test('live owner dashboard includes chatbox, file import and mail settings',()=>{
- const s=read('app/owner/[slug]/page.tsx');
- assert.match(s,/OwnerLiveInbox/);assert.match(s,/SmartImport/);assert.match(s,/OwnerNotificationSettings/);
+ assert.match(read('app/owner/[slug]/conversations/page.tsx'),/OwnerLiveInbox/);
+ assert.match(read('app/owner/[slug]/brain/page.tsx'),/SmartImport/);
+ assert.match(read('app/owner/[slug]/settings/page.tsx'),/OwnerNotificationSettings/);
  const inbox=read('components/OwnerLiveInbox.tsx');assert.match(inbox,/4000/);assert.match(inbox,/takeover/);assert.match(inbox,/reply/);assert.match(inbox,/unread/);
 });
 test('owner email alerts are opt-in and use owner membership emails, not arbitrary user recipient',()=>{

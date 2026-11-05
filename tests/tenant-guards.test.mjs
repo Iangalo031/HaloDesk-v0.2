@@ -12,7 +12,7 @@ test('owner business authorization checks the membership table and owner identit
   assert.match(src,/payload\.role!=='business_owner'/);
 });
 test('private owner screens validate membership for each slug',()=>{
-  for(const name of ['app/owner/[slug]/page.tsx','app/owner/[slug]/bookings/page.tsx','app/owner/[slug]/conversations/page.tsx','app/owner/[slug]/conversations/[session]/page.tsx']){
+  for(const name of ['app/owner/[slug]/page.tsx','app/owner/[slug]/brain/page.tsx','app/owner/[slug]/settings/page.tsx','app/owner/[slug]/staff/page.tsx','app/owner/[slug]/bookings/page.tsx','app/owner/[slug]/conversations/page.tsx','app/owner/[slug]/conversations/[session]/page.tsx']){
     assert.match(read(name),/ownerBusiness\(slug\)/,`${name} must check membership`);
   }
 });

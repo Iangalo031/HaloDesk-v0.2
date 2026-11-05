@@ -31,7 +31,7 @@ export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact
  const unread=sessions.reduce((sum,s)=>sum+Number(s.unread_count||0),0);
  return <section className={`settings-card v4-inbox ${compact?'v4-inbox-compact':''}`}>
  <div className="v4-inbox-header"><div><h2>💬 Live customer inbox</h2><p>Automatically refreshes every 4 seconds. Select a chat, take over, then reply.</p></div><div className="v4-inbox-stats"><span>{active} active (10 min)</span><span>{unread} unread</span></div></div>
- <div className="v4-inbox-layout"><aside className="v4-inbox-list" aria-label="Customer conversations">
+ <div className={`v4-inbox-layout${compact?'':' v4-inbox-workspace'}`}><aside className="v4-inbox-list" aria-label="Customer conversations">
   {sessions.length? sessions.slice(0,compact?20:80).map(s=><button key={s.session_id} className={`v4-session ${selected===s.session_id?'selected':''}`} onClick={()=>setSelected(s.session_id)} type="button">
    <span className="v4-session-top"><strong>{s.mode==='human'?'👤 Staff chat':'✦ AI chat'}</strong>{s.unread_count>0&&<em>{s.unread_count} new</em>}</span>
    <small>{String(s.preview||'').slice(0,90)}</small><span className="v4-session-bottom"><span>{s.last_customer_at&&Date.now()-new Date(s.last_customer_at).getTime()<600000?'● Customer active':'Recent conversation'}</span><time>{new Date(s.latest_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</time></span>
@@ -43,7 +43,12 @@ export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact
   <div className="v4-messages" aria-live="polite">{messages.map(m=><div key={m.id} className={`v4-msg ${m.role==='user'?'customer':'agent'}`}><small>{m.role==='user'?'Customer':m.role==='staff'?'Your team':'AI receptionist'}</small><p>{m.content}</p></div>)}{!selected&&<p className="v4-empty">Your incoming customer messages will appear here.</p>}</div>
   <form className="v4-reply" onSubmit={e=>{e.preventDefault();void action('reply');}}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={selected?'Reply to customer directly…':'Select a customer conversation'} maxLength={1600} disabled={!selected||busy} aria-label="Write your reply"/><button className="btn" disabled={!selected||!draft.trim()||busy}>Send</button></form>
   <p className="v4-inbox-help">Sending a human reply automatically pauses AI for that conversation. No WebSocket connection required.</p>
- </div></div>{notice&&<p className="v4-warning" role="status">{notice}</p>}
+ </div>
+ {!compact&&<aside className="v4-inbox-details" aria-label="Conversation details">
+  <h3>Conversation details</h3>
+  {selected?<><p>{mode==='human'?'Your team is handling this chat.':'The AI receptionist is handling this chat.'}</p><Link className="table-link" href={`/owner/${slug}/conversations/${selected}`}>Open transcript and summary ↗</Link></>:<p>Select a conversation to review its transcript and summary.</p>}
+ </aside>}
+ </div>{notice&&<p className="v4-warning" role="status">{notice}</p>}
  {compact&&<p style={{marginTop:12}}><Link className="table-link" href={`/owner/${slug}/conversations`}>Open full conversations page ↗</Link></p>}
  </section>;
 }

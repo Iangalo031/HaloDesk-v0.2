@@ -5,6 +5,7 @@ import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {DateTime} from 'luxon';
+import {renderToStaticMarkup} from 'react-dom/server';
 const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>name==='halodesk_owner_session'&&fixture.cookie?{value:fixture.cookie}:name==='halodesk_admin_v02'&&fixture.adminCookie?{value:fixture.adminCookie}:undefined})}));
@@ -25,6 +26,7 @@ import {makeOwnerToken} from '@/lib/owner-auth';
 import {createBooking,availableSlots,rescheduleBooking,cancelBooking} from '@/lib/booking';
 import {learnFromNewStaffReply} from '@/lib/learning';
 import {validateImport} from '@/lib/import-draft';
+import OwnerBusinessPage from '@/app/owner/[slug]/page';
 let pg:PGlite,business:any,other:any,owner:any,previewCookie='';
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);},then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);}};}
 const extracted=()=>validateImport({business:{name:'Studio One',description:'Consultation studio',open_time:'09:00',close_time:'17:00',open_days:[1,2,3,4,5]},services:[{name:'Consultation',description:'General consultation',duration_minutes:30,price:500,currency:'PHP',price_mode:'exact',duration_mode:'exact'}],faqs:[],staff:[],questions:[],warnings:[]});
@@ -45,6 +47,38 @@ beforeAll(async()=>{
 afterAll(async()=>{await pg?.close();});
 beforeEach(()=>{fixture.cookie='';fixture.adminCookie='';fixture.calls=0;ai(extracted());});
 describe('tenant membership and review gates using real SQL',()=>{
+ it('renders real workspace metrics and protects other tenants’ dashboard data',async()=>{
+  const sql=fixture.sql,session=randomUUID(),outside=randomUUID(),aiSession=randomUUID(),appointmentId=randomUUID();
+  const params=Promise.resolve({slug:business.slug});
+  await expect(OwnerBusinessPage({params})).rejects.toThrow('NEXT_REDIRECT');
+  await signIn();
+  await expect(OwnerBusinessPage({params:Promise.resolve({slug:other.slug})})).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK;404');
+
+  try{
+   await sql`INSERT INTO chat_controls(business_id,session_id,mode) VALUES(${business.id},${session},'human'),(${other.id},${outside},'human')`;
+   await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES
+     (${business.id},${session},'user','Waiting for my dental consultation'),
+     (${other.id},${outside},'user','Another business private message'),
+     (${business.id},${aiSession},'assistant','A verified AI reply')`;
+   const start=DateTime.now().setZone(business.timezone).startOf('day').plus({hours:11});
+   const service=(await sql`SELECT id,name FROM services WHERE business_id=${business.id} ORDER BY name LIMIT 1`)[0];
+   const staff=(await sql`SELECT id FROM staff_members WHERE business_id=${business.id} ORDER BY id LIMIT 1`)[0];
+   await sql`INSERT INTO appointments(id,business_id,service_id,staff_id,starts_at,ends_at,customer_name,customer_phone)
+     VALUES(${appointmentId},${business.id},${service.id},${staff.id},${start.toUTC().toISO()}::timestamptz,${start.plus({minutes:30}).toUTC().toISO()}::timestamptz,'Workspace test customer','09123456789')`;
+   const html=renderToStaticMarkup(await OwnerBusinessPage({params}));
+   expect(html).toContain('Waiting for my dental consultation');
+   expect(html).not.toContain('Another business private message');
+   expect(html).toContain(service.name);
+   expect(html).toMatch(/Appointments today<\/span><strong>1<\/strong>/);
+   expect(html).toMatch(/AI conversations today<\/span><strong>1<\/strong>/);
+   expect(html).toContain('href="/owner/demo-dental/brain"');
+   expect(html).toContain('href="/owner/demo-dental/settings"');
+  }finally{
+   await sql`DELETE FROM appointments WHERE id=${appointmentId}`;
+   await sql`DELETE FROM messages WHERE session_id IN (${session},${outside},${aiSession})`;
+   await sql`DELETE FROM chat_controls WHERE session_id IN (${session},${outside})`;
+  }
+ });
  it('creates businesses without invented services or verified placeholder hours',async()=>{
   fixture.adminCookie=await makeToken();const response=await adminBusiness.POST(json('/api/admin/businesses',{slug:'new-empty-business',name:'New empty business',category:'Studio'}));expect(response.status).toBe(200);
   const b=(await fixture.sql`SELECT * FROM businesses WHERE slug='new-empty-business'`)[0];expect(b.hours_verified).toBe(false);

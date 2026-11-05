@@ -1,15 +1,14 @@
 import Link from 'next/link';
-import { notFound,redirect } from 'next/navigation';
-import { db } from '@/lib/db';
-import { getOwner, ownerBusiness } from '@/lib/owner-auth';
-import BusinessSettings from '@/components/BusinessSettings';
-import OwnerLiveInbox from '@/components/OwnerLiveInbox';
-import SmartImport from '@/components/SmartImport';
-import BusinessFaqs from '@/components/BusinessFaqs';
+import {notFound,redirect} from 'next/navigation';
+import {DateTime} from 'luxon';
+import {db} from '@/lib/db';
+import {getOwner,ownerBusiness} from '@/lib/owner-auth';
+import OwnerWorkspace from '@/components/OwnerWorkspace';
 import UsageNotice from '@/components/UsageNotice';
-import LearningCenter from '@/components/LearningCenter';
-import OwnerNotificationSettings from '@/components/OwnerNotificationSettings';
+import styles from '@/components/owner-workspace.module.css';
+
 export const dynamic='force-dynamic';
+
 export default async function OwnerBusinessPage({params}:{params:Promise<{slug:string}>}){
   const owner=await getOwner();
   if(!owner)redirect('/owner/login');
@@ -17,17 +16,45 @@ export default async function OwnerBusinessPage({params}:{params:Promise<{slug:s
   const {slug}=await params;
   const access=await ownerBusiness(slug);
   if(!access)notFound();
-  const b=access.business,sql=db();
-  const services=await sql`SELECT id,name,description,duration_minutes,price,currency,active FROM services WHERE business_id=${b.id} ORDER BY name`;
-  const informational=await sql`SELECT id,name,description,price_mode,price_text,duration_mode,duration_text FROM service_import_notes WHERE business_id=${b.id} ORDER BY name LIMIT 100`;
-  return <main className="dashboard-page"><div className="dashboard-wrap"><nav className="navbar"><Link className="brand" href="/owner"><span className="brand-mark">✳</span> HaloDesk</Link><Link href="/owner" className="table-link">← My businesses</Link></nav>
-    <header className="setting-title"><div className="eyebrow">MY BUSINESS SETTINGS</div><h1>{b.name}</h1><p><code>/b/{b.slug}</code> · <Link href={`/b/${b.slug}`} target="_blank" className="table-link">Preview chatbot ↗</Link> · <Link href={`/owner/${b.slug}/bookings`} className="table-link">View appointments ↗</Link> · <Link href={`/owner/${b.slug}/conversations`} className="table-link">View conversations ↗</Link> · <Link href={`/owner/${b.slug}/staff`} className="table-link">Manage staff ↗</Link></p></header>
-    <UsageNotice slug={b.slug}/>
-    <OwnerLiveInbox slug={b.slug} compact/>
-    <div className="v4-two-panels"><SmartImport slug={b.slug}/><OwnerNotificationSettings slug={b.slug}/></div>
-    <BusinessFaqs slug={b.slug}/>
-    <LearningCenter slug={b.slug}/>
-    <section className="settings-card"><h2>Informational services · not auto-bookable</h2><p>Imported services with unknown/variable price or duration appear here and in AI answers, without inventing a free price or appointment slot.</p>{informational.length?<ul>{informational.map(x=><li key={x.id}><strong>{x.name}</strong> — {x.price_text||x.price_mode}; {x.duration_text||x.duration_mode}</li>)}</ul>:<p>No informational services yet.</p>}</section>
-    <BusinessSettings apiBase="/api/owner" key={b.slug} initial={{slug:b.slug,name:b.name,category:b.category,description:b.description,instructions:b.instructions,timezone:b.timezone,open_time:String(b.open_time).slice(0,5),close_time:String(b.close_time).slice(0,5),open_days:b.open_days}} initialServices={services.map(s=>({id:s.id,name:s.name,description:s.description,duration_minutes:Number(s.duration_minutes),price:String(s.price),currency:String(s.currency),active:s.active}))}/>
-  </div></main>;
+
+  const business=access.business,sql=db(),base='/owner/'+slug;
+  const today=DateTime.now().setZone(business.timezone).startOf('day');
+  const start=today.toUTC().toISO(),end=today.plus({days:1}).toUTC().toISO();
+  const [attention,appointments,ai]=await Promise.all([
+    sql`SELECT c.session_id,left(latest.content,110) AS preview,count(*) OVER()::int AS total
+      FROM chat_controls c JOIN LATERAL (
+        SELECT role,content,created_at FROM messages
+        WHERE business_id=c.business_id AND session_id=c.session_id ORDER BY id DESC LIMIT 1
+      ) latest ON latest.role='user'
+      WHERE c.business_id=${business.id} AND c.mode='human'
+      ORDER BY latest.created_at DESC LIMIT 4`,
+    sql`SELECT a.id,s.name AS service,to_char(a.starts_at AT TIME ZONE ${business.timezone},'FMHH12:MI AM') AS local_time,
+        count(*) OVER()::int AS total
+      FROM appointments a JOIN services s ON s.id=a.service_id AND s.business_id=a.business_id
+      WHERE a.business_id=${business.id} AND a.status='confirmed'
+        AND a.starts_at>=${start}::timestamptz AND a.starts_at<${end}::timestamptz
+      ORDER BY a.starts_at,a.id LIMIT 4`,
+    sql`SELECT count(DISTINCT session_id)::int AS total FROM messages
+      WHERE business_id=${business.id} AND role='assistant'
+        AND created_at>=${start}::timestamptz AND created_at<${end}::timestamptz`,
+  ]);
+
+  return <OwnerWorkspace business={business} ownerName={owner.display_name} section="today" title="Today" description={`A quick look at what needs your attention at ${business.name}.`}>
+    <div className={styles.metrics}>
+      <article className={styles.metric}><span>Needs your attention</span><strong>{attention[0]?.total??0}</strong><small>Staff chats awaiting a reply</small></article>
+      <article className={styles.metric}><span>Appointments today</span><strong>{appointments[0]?.total??0}</strong><small>Confirmed bookings</small></article>
+      <article className={styles.metric}><span>AI conversations today</span><strong>{ai[0]?.total??0}</strong><small>With an AI reply today</small></article>
+    </div>
+    <div className={styles.panels}>
+      <section className={styles.panel}>
+        <div className={styles.panelHeading}><h2>Needs your attention</h2><Link href={base+'/conversations'}>Open inbox →</Link></div>
+        {attention.length?<ul>{attention.map(chat=><li key={chat.session_id}><Link href={base+'/conversations/'+chat.session_id}><strong>Customer waiting for staff</strong></Link><small>{chat.preview}</small></li>)}</ul>:<p className={styles.empty}>No staff chats awaiting a reply.</p>}
+      </section>
+      <section className={styles.panel}>
+        <div className={styles.panelHeading}><h2>Today’s schedule</h2><Link href={base+'/bookings'}>View calendar →</Link></div>
+        {appointments.length?<ul>{appointments.map(booking=><li key={booking.id}><strong>{booking.local_time} · {booking.service}</strong><small>Confirmed</small></li>)}</ul>:<p className={styles.empty}>No confirmed appointments today.</p>}
+      </section>
+    </div>
+    <UsageNotice slug={slug}/>
+  </OwnerWorkspace>;
 }

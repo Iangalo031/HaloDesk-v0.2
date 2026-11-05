@@ -124,3 +124,11 @@
 .facebook-import-form input:not([type=checkbox]),.facebook-import-form select{width:100%;min-width:0;border:1px solid #e1e0ee;border-radius:10px;padding:12px;background:#fff;color:#332a45}
 .facebook-owner-grid .knowledge-consent{align-items:flex-start;line-height:1.6}
 @media(max-width:850px){.facebook-owner-grid{grid-template-columns:minmax(0,1fr)}.facebook-actions{align-items:stretch}.facebook-actions form,.facebook-actions .btn{width:100%}}
+
+.v4-inbox-details{grid-column:1/-1;min-width:0;padding:16px;border-top:1px solid #e7e4f2;background:#faf8ff;overflow-wrap:anywhere}
+.v4-inbox-details h3{font-size:14px;margin:0 0 8px}
+.v4-inbox-details p{font-size:13px;margin:0 0 8px;color:#63667d}
+@media(min-width:1260px){
+ .v4-inbox-workspace{grid-template-columns:minmax(190px,.8fr) minmax(0,2fr) minmax(165px,.72fr)}
+ .v4-inbox-details{grid-column:auto;border-top:0;border-left:1px solid #e7e4f2}
+}
