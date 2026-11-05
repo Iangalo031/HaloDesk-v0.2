@@ -19,6 +19,7 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   source.pages.set('/services',{body:'<main>Consultation service costs PHP 500 and lasts 30 minutes. Our business serves visitors by appointment. Contact us for availability.</main>'});
   const result=await extractWebsite('https://studio-one.com');expect(result.pages).toEqual(['https://studio-one.com/','https://studio-one.com/services']);expect(result.text).toContain('PHP 500');expect(result.text).not.toContain('Willow');
   expect(source.calls.every(c=>new URL(c.url).hostname==='studio-one.com')).toBe(true);
+  expect(source.calls.every(c=>c.options.family===4)).toBe(true);
   const callback=vi.fn();source.calls[0].options.lookup('studio-one.com',{},callback);expect(callback).toHaveBeenCalledWith(null,'8.8.8.8',4);
  });
  it('denies private DNS and unsafe redirects before connecting to their targets',async()=>{

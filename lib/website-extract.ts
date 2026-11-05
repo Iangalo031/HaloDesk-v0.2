@@ -28,7 +28,8 @@ async function requestPage(url:URL,redirects=0,robots=false,signal?:AbortSignal)
  const transport=url.protocol==='https:'?https:http;
  const result=await new Promise<{code:number;headers:http.IncomingHttpHeaders;body:Buffer}>((resolve,reject)=>{
   const req=transport.request(url,{
-   method:'GET',agent:false,timeout:REQUEST_TIMEOUT_MS,signal,
+   // Use the checked IPv4 pin with Node's single-address lookup callback.
+   method:'GET',agent:false,timeout:REQUEST_TIMEOUT_MS,signal,family:4,
    lookup:(_host,_opts,callback)=>callback(null,ip,4),
    headers:{'User-Agent':'HaloDesk-Business-Importer/0.4.1 (+Owner-requested site reading)','Accept':'text/html,application/xhtml+xml','Accept-Encoding':'identity','Connection':'close'}
   },res=>{
