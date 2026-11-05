@@ -1,0 +1,32 @@
+HALODESK v0.2.3 — ADMIN LOGIN NATIVE FORM FALLBACK
+
+What this fixes:
+- If development-mode JavaScript fails to hydrate (for instance, due to a strict Content-Security-Policy),
+  the browser can still submit the admin login using a normal POST request.
+- The API can now accept HTML form posts as well as existing JSON fetch requests.
+- Correct password redirects to /dashboard; invalid credentials return to /login?error=invalid.
+- No password is ever placed in the URL.
+
+PATCH INSTRUCTIONS (on your existing HaloDesk-v0.2 folder):
+1. Stop npm run dev with Ctrl+C and back up your project.
+2. Copy these THREE files from the patch, overwriting matching paths:
+   components/AdminLogin.tsx
+   app/api/admin/login/route.ts
+   app/login/page.tsx
+3. Keep the existing .env.local and database unchanged.
+4. Run:
+   npm run typecheck
+   npm run test:security
+   Remove-Item -Recurse -Force .next -ErrorAction SilentlyContinue
+   npm run dev
+5. Test using http://localhost:3000/login (or the port shown in the terminal).
+6. If login works but dashboard buttons still fail, the CSP JavaScript issue remains.
+   In Edge: F12 -> Network -> All -> click the document `login` -> Headers.
+   Check response headers for Content-Security-Policy; identify where it is set.
+   Also check Console and test without extensions in InPrivate.
+
+Do not add 'unsafe-eval' to a production CSP. If your localhost dev environment does
+set a strict CSP, development-only config may be appropriate, but the source must first be identified.
+
+Security note: This patch only addresses admin login fallback. It does not fix unrelated
+client-side hydration problems throughout the application.

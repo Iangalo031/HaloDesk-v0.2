@@ -1,0 +1,11 @@
+'use client';
+import {useEffect,useState} from 'react';
+export default function AdminPlanSettings({slug}:{slug:string}){
+ const [plan,setPlan]=useState('free'),[status,setStatus]=useState('trial'),[current,setCurrent]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ useEffect(()=>{let live=true;fetch(`/api/admin/entitlements?slug=${encodeURIComponent(slug)}`,{cache:'no-store'}).then(async r=>{const data=await r.json();if(!r.ok)throw Error(data.error);if(live){setCurrent(`${data.plan} · ${data.status}`);if(data.plan!=='legacy'){setPlan(data.plan);setStatus(data.status==='expired'?'trial':data.status);}}}).catch(()=>{if(live)setNotice('Plan settings unavailable. Check the development migration.');});return()=>{live=false;};},[slug]);
+ return <form className="settings-card" onSubmit={async e=>{e.preventDefault();setBusy(true);setNotice('');try{const r=await fetch('/api/admin/entitlements',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,plan,status})});const d=await r.json();if(!r.ok)throw Error(d.error);setCurrent(`${plan} · ${status}`);setNotice(status==='trial'?'Seven-day trial saved. It allows 30 distinct AI conversations.':'Access limits saved. No charge was made.');}catch(e){setNotice(e instanceof Error?e.message:'Could not save.');}finally{setBusy(false);}}}>
+ <h2>Trial and usage access</h2><p>Current: {current||'Loading…'}. Existing accounts retain their previous limits until an administrator assigns a plan.</p>
+ <div className="form-row"><label>Plan<select value={plan} onChange={e=>setPlan(e.target.value)}><option value="free">Free · 30 conversations / month</option><option value="growth">Growth · 1,200 / month</option><option value="scale">Scale · 5,000 / month</option></select></label><label>Access<select value={status} onChange={e=>setStatus(e.target.value)}><option value="trial">7-day trial · 30 conversations</option><option value="active">Active</option><option value="suspended">Suspend AI access</option></select></label></div>
+ <p className="v4-fineprint">These are access settings. Billing is disabled. Trial reservations are retained when a trial is extended; saving Trial sets its expiry to seven days from now.</p><button className="btn" disabled={busy}>Save access limits</button>{notice&&<p role="status">{notice}</p>}
+ </form>;
+}

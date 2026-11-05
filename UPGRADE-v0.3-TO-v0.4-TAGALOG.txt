@@ -1,0 +1,54 @@
+HALODESK v0.4 — TAGALOG UPGRADE GUIDE
+=====================================
+
+HINDI na kailangang gumawa ng bagong admin o owner accounts.
+
+1) I-backup muna ang HaloDesk-v0.3 folder at Neon database (best: Neon branch snapshot).
+2) I-extract ang HaloDesk-AI-Receptionist-v0.4.zip sa bagong HaloDesk-v0.4 folder.
+3) KOPYAHIN ang dating .env.local papunta sa bagong folder. HUWAG isama ang file sa GitHub.
+4) Sa EXISTING NEON database mo (test branch muna), i-run ONLY:
+       db/migrate-v0.4.sql
+   Dapat tapos mo na ang migrate-v0.2.sql at migrate-v0.3.sql sa same database.
+   HUWAG i-run muli ang db/schema.sql sa existing live database.
+5) Sa PowerShell sa HaloDesk-v0.4 folder:
+       npm install
+       npm run typecheck
+       npm run test:security
+       npm run dev
+6) Punta sa http://localhost:3000/owner/login
+7) Login sa dating owner account; piliin ang business.
+8) Makikita mo ang:
+   - LIVE CUSTOMER INBOX (auto-refresh every 4 seconds)
+   - SMART BUSINESS FILE IMPORT
+   - OWNER EMAIL ALERTS
+   - existing Business Profile and Services
+9) I-test ang sample service CSV sa examples/SAMPLE-services.csv.
+   Kung bagong service at walang conflict, dapat automatically ma-import.
+   Kung may kaparehong existing data pero iba ang presyo, magtatanong muna kung UPDATE o KEEP.
+10) Test inbox: open /b/<business-slug> in another browser and send a message;
+    check owner dashboard chatbox, click TAKE OVER, and reply.
+11) Para sa email alerts: i-set ang RESEND_API_KEY at NOTIFY_FROM_EMAIL
+    sa .env.local (kailangan verified sender/domain). Restart npm run dev.
+    Sa owner dashboard, enable New appointment booked at SAVE email preferences.
+    Gumawa ng test appointment. Check owner account email and email_events logs.
+
+IMPORTANT SECURITY NOTES
+- Do not upload customer lists, sensitive records, or private health information while testing.
+  Extracted text from import files is sent to your OpenAI API for classification.
+- 2 MB limit; supported: .csv, .xlsx, .docx, .pdf (text PDFs), .txt, .json.
+- Scanned/image-only PDF OCR not included.
+- Imported staff schedules are recurring weekly hours; bulk past appointments NOT imported.
+- Import will add new nonconflicting data automatically; existing-data conflicts ask for approval.
+- File bytes are processed in memory, not stored; structured imported facts and clarifications are stored in Neon.
+- All email alerts are OFF by default and are sent only when owner switches are ON and provider is configured.
+- Email delivery can fail/delay due to provider/network. Check email_events for attempted sends.
+- Dashboard live inbox uses 4-second polling, not websockets. The AI handoff is near real-time, not instantaneous.
+- Don't deploy to production before verifying full npm typecheck/build and multi-tenant access controls.
+
+IF TYPECHECK FAILS
+Send just the error text (DO NOT send .env.local or API keys).
+
+LINKS
+Owner dashboard: http://localhost:3000/owner/<your-business-slug>
+Live inbox:      http://localhost:3000/owner/<your-business-slug>/conversations
+Customer chat:   http://localhost:3000/b/<your-business-slug>

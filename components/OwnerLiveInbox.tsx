@@ -1,0 +1,49 @@
+'use client';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import Link from 'next/link';
+type Session={session_id:string;last_id:number;last_role:string;preview:string;latest_at:string;last_customer_at:string|null;mode:'ai'|'human';unread_count:number};
+type Message={id:string;role:'user'|'assistant'|'staff';content:string};
+export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact?:boolean}){
+ const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[messages,setMessages]=useState<Message[]>([]),[mode,setMode]=useState<'ai'|'human'>('ai'),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ const selectedRef=useRef('');selectedRef.current=selected;
+ const refresh=useCallback(async()=>{
+  try{const r=await fetch(`/api/owner/inbox?slug=${encodeURIComponent(slug)}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error);const items:Session[]=j.sessions||[];setSessions(items);
+   if(!selectedRef.current&&items.length)setSelected(items[0].session_id);
+  }catch(e){setNotice(e instanceof Error?e.message:'Could not reach inbox.');}
+ },[slug]);
+ const loadThread=useCallback(async()=>{
+  if(!selected)return;
+  try{const r=await fetch(`/api/owner/conversations?slug=${encodeURIComponent(slug)}&session_id=${encodeURIComponent(selected)}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error);setMessages(j.messages||[]);setMode(j.mode==='human'?'human':'ai');
+   const entry=sessions.find(s=>s.session_id===selected);
+   if(entry&&Number(entry.unread_count)>0){await fetch('/api/owner/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,session_id:selected})});}
+  }catch(e){setNotice(e instanceof Error?e.message:'Could not load thread.');}
+ },[slug,selected,sessions]);
+ useEffect(()=>{void refresh();const t=setInterval(()=>{if(document.visibilityState==='visible')void refresh();},4000);return()=>clearInterval(t);},[refresh]);
+ // Only reload when a selected thread or message identifier changes, not on every parent render.
+ const lastId=sessions.find(s=>s.session_id===selected)?.last_id;
+ useEffect(()=>{void loadThread();},[selected,lastId]); // intentional: refresh on new messages
+ async function action(which:'takeover'|'release'|'reply'){
+  if(!selected)return;setBusy(true);setNotice('');
+  try{const r=await fetch('/api/owner/conversations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,session_id:selected,action:which,content:draft})});const j=await r.json();if(!r.ok)throw Error(j.error);if(which==='reply')setDraft('');await refresh();await loadThread();}
+  catch(e){setNotice(e instanceof Error?e.message:'Action failed.');}finally{setBusy(false);}
+ }
+ const active=sessions.filter(s=>s.last_customer_at&&Date.now()-new Date(s.last_customer_at).getTime()<10*60*1000).length;
+ const unread=sessions.reduce((sum,s)=>sum+Number(s.unread_count||0),0);
+ return <section className={`settings-card v4-inbox ${compact?'v4-inbox-compact':''}`}>
+ <div className="v4-inbox-header"><div><h2>💬 Live customer inbox</h2><p>Automatically refreshes every 4 seconds. Select a chat, take over, then reply.</p></div><div className="v4-inbox-stats"><span>{active} active (10 min)</span><span>{unread} unread</span></div></div>
+ <div className="v4-inbox-layout"><aside className="v4-inbox-list" aria-label="Customer conversations">
+  {sessions.length? sessions.slice(0,compact?20:80).map(s=><button key={s.session_id} className={`v4-session ${selected===s.session_id?'selected':''}`} onClick={()=>setSelected(s.session_id)} type="button">
+   <span className="v4-session-top"><strong>{s.mode==='human'?'👤 Staff chat':'✦ AI chat'}</strong>{s.unread_count>0&&<em>{s.unread_count} new</em>}</span>
+   <small>{String(s.preview||'').slice(0,90)}</small><span className="v4-session-bottom"><span>{s.last_customer_at&&Date.now()-new Date(s.last_customer_at).getTime()<600000?'● Customer active':'Recent conversation'}</span><time>{new Date(s.latest_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</time></span>
+  </button>):<p className="v4-empty">No customer conversations yet. Open your public chatbot to start a test.</p>}
+ </aside><div className="v4-inbox-chat">
+  <header className="v4-inbox-chatbar"><span><strong>{selected?'Selected customer chat':'Choose a conversation'}</strong><small>Mode: {mode==='human'?'Human receptionist':'AI receptionist'}</small></span>
+   {selected&&<span className="v4-inbox-actions">{mode==='ai'?<button type="button" disabled={busy} className="btn" onClick={()=>void action('takeover')}>Take over</button>:<button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void action('release')}>Return to AI</button>}</span>}
+  </header>
+  <div className="v4-messages" aria-live="polite">{messages.map(m=><div key={m.id} className={`v4-msg ${m.role==='user'?'customer':'agent'}`}><small>{m.role==='user'?'Customer':m.role==='staff'?'Your team':'AI receptionist'}</small><p>{m.content}</p></div>)}{!selected&&<p className="v4-empty">Your incoming customer messages will appear here.</p>}</div>
+  <form className="v4-reply" onSubmit={e=>{e.preventDefault();void action('reply');}}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={selected?'Reply to customer directly…':'Select a customer conversation'} maxLength={1600} disabled={!selected||busy} aria-label="Write your reply"/><button className="btn" disabled={!selected||!draft.trim()||busy}>Send</button></form>
+  <p className="v4-inbox-help">Sending a human reply automatically pauses AI for that conversation. No WebSocket connection required.</p>
+ </div></div>{notice&&<p className="v4-warning" role="status">{notice}</p>}
+ {compact&&<p style={{marginTop:12}}><Link className="table-link" href={`/owner/${slug}/conversations`}>Open full conversations page ↗</Link></p>}
+ </section>;
+}

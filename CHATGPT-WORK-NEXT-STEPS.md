@@ -1,0 +1,34 @@
+> Historical handoff/merge notes. For the current v0.5 implementation and setup, read README.md and DEVELOPMENT-REPORT.md.
+
+# ChatGPT Work — next implementation phase for HaloDesk
+
+## Starting point
+
+This package contains the uploaded HaloDesk source (whose `package.json` identifies **v0.4.2**, despite the uploaded ZIP filename `HaloDesk-v0.2.zip`) plus the approved **v12.6** public landing page now merged into Next.js at `/`.
+
+**The v12.6 visual design is approved. Do not redesign or replace it.** Preserve the futuristic tech-grid intro, 3D graphics, website-paste CTA, native Upload Files panel, live demo indicator, three-step story, and Free/Growth/Scale pricing display.
+
+## Task for Work
+
+1. Run dependency installation, TypeScript typecheck, security tests and Next production build in a fully provisioned environment. Resolve any compatibility problems without changing the visual design.
+2. Verify the landing page on desktop, tablet, and mobile; verify all existing owner/admin/login routes and database-backed features remain functional.
+3. Develop a **secure, limited public preview** flow for website information extraction. Never claim extraction of a pasted URL unless it actually occurred. Validate URL input, guard against SSRF and unsafe redirects/private IPs, add rate limiting and request budgets, and do not expose OpenAI API keys in browser code.
+4. Allow users to preview file import, but require appropriate authentication before saving extracted business knowledge. Integrate PDF, DOCX, XLSX/CSV, TXT, and image parsing with the already-existing authenticated owner Smart Import API, preserving review-before-publish safeguards.
+5. Keep the public demo clearly labeled as sample until it uses actual business knowledge. Hook up the real chatbot, booking flows, summaries and handoff only after safe validation and tenant isolation.
+6. Add regression tests. Do not perform database migrations, production deployments, or modifications to production data without user approval.
+7. Report which interactions are real vs simulations, and what still needs implementation.
+
+## Files to inspect first
+
+- `app/page.tsx`
+- `components/marketing/HaloDeskLanding.tsx`
+- `components/marketing/halodesk-landing.css`
+- `public/halodesk-marketing/*`
+- `components/SmartImport.tsx`
+- `app/api/owner/import/route.ts`
+- `app/api/chat/route.ts`
+- `MERGE-v12.6-README.md`
+
+## Important
+
+The approved v12.6 marketing prototype is integrated as a trusted static HTML fragment inside a React component to maintain fidelity. Its scripts currently initialize the landing demo, but this does **not** mean production AI, public file upload, scraping, billing, or email is fully connected.

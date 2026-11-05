@@ -1,0 +1,31 @@
+
+HaloDesk v12.6 — Fix the broken Next.js landing-page merge
+==========================================================
+This patch is for the PREVIOUS MERGED version (HaloDesk-v12.6-MERGED-FULL-PROJECT.zip)
+or an existing project where the v12.6 landing component is already present.
+
+Problem:
+Old app/globals.css declares .hero-visual as a 460px white card with padding,
+border, shadow and rotation. Because marketing's new hero uses the same class,
+those unscoped declarations leaked in. The marketing .site-shell was also
+limited to 1600px, clipping the background on wide displays. CSS conflict and
+stacking also visually hid the animated tech grid.
+
+Windows PowerShell — SAFE INSTALL
+1. Stop npm run dev (Ctrl+C) and BACK UP your project folder.
+2. Use this complete corrected project, or unzip the small PATCH into the project root, preserving folder paths and allow
+   replacing components/marketing/halodesk-landing.css.
+3. From the project root:
+       Remove-Item -Recurse -Force .next -ErrorAction SilentlyContinue
+       npm run test:security
+       npm run dev
+4. Open http://localhost:3000 and hard-refresh (Ctrl+Shift+R).
+
+Files changed:
+  components/marketing/halodesk-landing.css — scoped CSS and responsive fix
+  tests/marketing-css-regression.test.mjs — regression checks
+
+Do not overwrite app/globals.css. This would affect owner/login/dashboard UIs.
+The original v12.6 landing component, artwork, motion and JS are unchanged.
+The marketing website/file analysis is still a sample prototype, not connected
+publicly to the authenticated backend extraction engine.

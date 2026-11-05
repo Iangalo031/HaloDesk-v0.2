@@ -1,0 +1,84 @@
+HALODESK AI v0.3 — UPGRADE GABAY (FROM v0.2.3)
+=================================================
+
+HINDI PA ITO LIVE. Subukan muna sa localhost at sa BACKUP/DEVELOPMENT Neon database.
+
+1) IMPORTANT: BACKUP
+   - Huwag burahin ang original HaloDesk-v0.2.3 folder.
+   - Gumawa ng Neon branch/backup bago mag-run ng migration.
+   - I-backup ang existing .env.local; HUWAG isama ito sa ZIP na ipapasa sa iba.
+
+2) EXTRACT
+   I-extract ang HaloDesk-AI-Receptionist-v0.3.zip sa bagong folder.
+   Halimbawa: C:\Users\IanSelLocal\Downloads\HaloDesk-v0.3
+
+3) ENVIRONMENT
+   Kopyahin ang lumang HaloDesk-v0.2.3\.env.local papunta sa bagong folder.
+   HUWAG palitan ang ADMIN_PASSWORD o ADMIN_SESSION_SECRET.
+   Dapat valid ang DATABASE_URL at OPENAI_API_KEY.
+   Puwede mong palitan ang OPENAI_MODEL sa API-supported model ID (halimbawa: gpt-4.1-mini).
+   Ang v0.3 model tiers ay gumagamit ng optional:
+       OPENAI_MODEL_ECONOMY=gpt-4.1-mini
+       OPENAI_MODEL_SMART=gpt-4.1-mini
+       OPENAI_MODEL_PREMIUM=gpt-4.1-mini
+   Kapag walang tier setting, ginagamit ang OPENAI_MODEL.
+
+4) NEON — MIGRATE DATABASE (ONE DATABASE ONLY)
+   Neon console > SQL Editor > buksan db/migrate-v0.3.sql > Run.
+   NOTE: Ang v0.2.3 database mo ay mayroon nang db/migrate-v0.2.sql.
+   HUWAG I-RUN ang db/schema.sql sa live existing DB.
+   HUWAG I-RESET ang tables.
+   Nape-preserve ng migration ang existing businesses, owners, appointments at messages.
+   Ang existing appointments ay ia-assign sa default staff na 'General'.
+   Ang bagong appointments ay puwedeng sabay-sabay sa magkakaibang available staff.
+
+5) RUN (sa v0.3 project folder)
+   npm install
+   npm run typecheck
+   npm run test:security
+   npm run dev
+
+6) TEST OWNER LOGIN
+   http://localhost:3000/owner/login
+   Piliin ang existing business sa dashboard.
+   - 'Team' o 'Manage staff': Magdagdag ng staff at set weekly hours.
+   - 'Appointments': Calendar, create, cancel, reschedule.
+   - 'Inbox': Open a thread > 'Take over' > Reply > 'Return to AI'.
+   - Test ang public chatbot: /b/your-business-slug
+
+7) TEST PLATFORM ADMIN
+   http://localhost:3000/login
+   Business settings > 'AI model / cost tier' > Economy/Smart/Premium.
+   Tip: Kung hindi available ang model sa API account mo, magre-return ng AI error.
+   Ang model tier ay hindi direktang nagbabago ng subscription pricing.
+
+8) OPTIONAL EMAILS
+   Gumamit ng verified sending domain sa Resend:
+     RESEND_API_KEY=re_...
+     NOTIFY_FROM_EMAIL=HaloDesk <bookings@yourdomain.com>
+   Kung hindi naka-configure, WALANG email na ise-send at gagana pa rin ang booking.
+   Email confirmations/cancellations/reschedules are attempted after booking changes.
+   Email success/failure will be logged in email_events.
+
+9) OPTIONAL 24-HOUR REMINDERS AFTER DEPLOYMENT
+   Generate long random secret:
+     node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   Set REMINDER_CRON_SECRET to the result (server/Netlify only).
+   Netlify scheduled function: netlify/functions/reminders.ts (hourly).
+   IMPORTANT: Scheduled functions DO NOT RUN under 'npm run dev'.
+   A verified email sender and RESEND_API_KEY are needed.
+
+10) IMPORTANT NOTES
+   - Development preview; do not expose to real clients yet without full live QA.
+   - Test two owners: owner A must not view owner B's appointments, staff, or chats.
+   - Existing passwords are retained; NO password reset required.
+   - To roll back code, use the old v0.2.3 folder but remember the new booking
+     database schema uses staff-based overlap constraints, so database rollback
+     requires restoring your backup (do not assume a code-only rollback is safe).
+   - No real OpenAI/Resend/Neon integration test was possible during package build.
+
+Troubleshooting:
+- If TS fails, keep the exact full error and send to ChatGPT (exclude API keys).
+- If AI fails, check OPENAI_MODEL against models accessible to your OpenAI API project.
+- If bookings fail with a database column missing, confirm db/migrate-v0.3.sql ran.
+- In Netlify, env vars must be configured separately and redeployed.

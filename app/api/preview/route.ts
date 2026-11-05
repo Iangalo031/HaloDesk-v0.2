@@ -1,0 +1,81 @@
+import {NextResponse} from 'next/server';
+import {randomBytes} from 'node:crypto';
+import {db,type Business} from '@/lib/db';
+import {extractWebsite} from '@/lib/website-extract';
+import {extractUpload} from '@/lib/file-extract';
+import {preparePhotos} from '@/lib/photo-extract';
+import {structureImport,validateImport} from '@/lib/import-engine';
+import {boundedRequest,boundedJson,hashToken,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
+import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
+import {apiError,noStore} from '@/lib/api-errors';
+import {previewConfiguration} from '@/lib/preview-config';
+import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
+export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
+function configured(){
+ const config=previewConfiguration();
+ if(!config.enabled)throw new RequestError('Live website and file analysis is turned off for this installation. The site owner needs to enable it. You can still try the labeled example demo.',503,'PREVIEW_DISABLED');
+ if(!config.ready)throw new RequestError('Live website and file analysis needs server setup. Please contact the site owner or try the labeled example demo.',503,'PREVIEW_NOT_CONFIGURED');
+}
+export async function GET(req:Request){try{return NextResponse.json(publicPreview(await getPreview(req)),{headers:noStore});}catch(e){return apiError(e);}}
+export async function POST(req:Request){
+ try{
+  requireSameOrigin(req);
+  const isJson=(req.headers.get('content-type')||'').startsWith('application/json');
+  let websiteUrl='';
+  // Validate unsupported sources without touching a database, AI, or the website.
+  // Facebook must explain its separate access requirement even before server setup.
+  if(isJson){
+   const body=await boundedJson(req,8_000);
+   if(body.consent!==true||typeof body.url!=='string')throw new RequestError('Confirm that you may submit this business information for AI analysis.');
+   try{websiteUrl=validatePublicWebsiteUrl(body.url).toString();}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+  }
+  configured();
+  await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
+  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],truncated=false;
+  if(isJson){
+   try{const result=await extractWebsite(websiteUrl);text=result.text;sources=result.pages;truncated=result.truncated;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+  }else{
+   if(!(req.headers.get('content-type')||'').includes('multipart/form-data'))throw new RequestError('Choose a supported file.',415);
+   const request=await boundedRequest(req,6_000_000);
+   const form=await request.formData();if(form.get('consent')!=='true')throw new RequestError('Confirm that you may submit these files for AI analysis.');
+   const files=form.getAll('files').filter((v):v is File=>v instanceof File);
+   if(!files.length||files.length>3)throw new RequestError('Choose one document or up to three images.');
+   sources=files.map(f=>f.name.slice(0,150));
+   try{
+    const images=files.filter(f=>/\.(png|jpe?g|webp)$/i.test(f.name));
+    if(images.length){if(images.length!==files.length)throw new Error('Upload images together or one document at a time.');photos=await preparePhotos(files);}
+    else{if(files.length!==1)throw new Error('Choose one document at a time.');const result=await extractUpload(files[0]);text=result.text;truncated=result.truncated;}
+   }catch(e){throw new RequestError(e instanceof Error?e.message:'File cannot be read.',422,'FILE_UNREADABLE');}
+  }
+  const business={name:'Business being reviewed',category:'Unknown; use source only',ai_tier:'default'} as Business;
+  const draft=await structureImport(business,text,undefined,undefined,photos);
+  if(!draft.business.description&&!draft.services.length&&!draft.faqs.length&&!draft.staff.length&&!draft.business.open_time)
+   throw new RequestError('No readable business information was found. Upload a menu, business document or clear screenshot instead.',422,'NO_BUSINESS_DATA');
+  if(truncated)draft.warnings.push('This source was truncated. Review the original for omitted details.');
+  draft.warnings.push('AI extraction can make mistakes. Verify every fact against your source. Unknown details stay unknown.');
+  const token=randomBytes(32).toString('hex'),sql=db();
+  // Expired anonymous data is never served, and is removed in bounded batches.
+  await sql`DELETE FROM preview_sessions WHERE id IN (SELECT id FROM preview_sessions WHERE expires_at<now() LIMIT 100)`;
+  const rows=await sql`INSERT INTO preview_sessions(token_hash,draft,sources,excerpt)
+   VALUES(${hashToken(token)},${JSON.stringify(draft)}::jsonb,${JSON.stringify(sources)}::jsonb,${text.slice(0,42000)})
+   RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;
+  const response=NextResponse.json(publicPreview(rows[0] as any),{headers:noStore});
+  response.cookies.set(PREVIEW_COOKIE,token,{httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/',maxAge:3600});
+  return response;
+ }catch(e){return apiError(e);}
+}
+export async function PATCH(req:Request){
+ try{
+  requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,160_000);
+  if(body.reviewed!==true||body.revision!==session.revision)throw new RequestError('Confirm your review of the latest draft.',409);
+  const draft=validateImport(body.draft),sql=db();
+  const rows=await sql`UPDATE preview_sessions SET draft=${JSON.stringify(draft)}::jsonb,reviewed=true,revision=revision+1,messages='[]'::jsonb
+   WHERE id=${session.id} AND revision=${session.revision} AND expires_at>now() AND (busy_until IS NULL OR busy_until<now())
+   RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;
+  if(!rows.length)throw new RequestError('The preview changed or is answering a message. Please try again.',409);
+  return NextResponse.json(publicPreview({...rows[0],owner_user_id:session.owner_user_id,facebook_page_id:session.facebook_page_id,workspace_business_id:session.workspace_business_id} as any),{headers:noStore});
+ }catch(e){return apiError(e);}
+}
+export async function DELETE(req:Request){try{requireSameOrigin(req);const s=await getPreview(req);const sql=db();await sql`DELETE FROM preview_sessions WHERE id=${s.id}`;
+ const response=NextResponse.json({ok:true},{headers:noStore});response.cookies.delete(PREVIEW_COOKIE);return response;
+}catch(e){return apiError(e);}}

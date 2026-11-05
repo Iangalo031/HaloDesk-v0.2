@@ -1,0 +1,41 @@
+import {boundedJson} from '@/lib/request-security';
+import { NextResponse } from 'next/server';
+import { ownerBusiness,sameOrigin } from '@/lib/owner-auth';
+import { db } from '@/lib/db';
+import { notifyOwners } from '@/lib/owner-notifications';
+import {learnFromNewStaffReply} from '@/lib/learning';
+export const runtime='nodejs';export const dynamic='force-dynamic';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export async function GET(req:Request){
+  const url=new URL(req.url),access=await ownerBusiness(url.searchParams.get('slug')||''),session=url.searchParams.get('session_id')||'';
+  if(!access)return NextResponse.json({error:'Not authorized.'},{status:403});
+  if(!uuid.test(session))return NextResponse.json({error:'Invalid session.'},{status:400});
+  const sql=db();const rows=await sql`SELECT role,content,id FROM (SELECT role,content,id FROM messages WHERE business_id=${access.business.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m ORDER BY id ASC`;
+  if(!rows.length)return NextResponse.json({error:'Session not found.'},{status:404});
+  const ctrl=await sql`SELECT mode FROM chat_controls WHERE business_id=${access.business.id} AND session_id=${session}`;
+  return NextResponse.json({mode:ctrl[0]?.mode||'ai',messages:rows},{headers:{'Cache-Control':'no-store'}});
+}
+export async function POST(req:Request){
+  if(!sameOrigin(req))return NextResponse.json({error:'Invalid origin.'},{status:403});
+  try{
+    const body=await boundedJson(req),access=await ownerBusiness(String(body.slug||''));
+    if(!access)return NextResponse.json({error:'Not authorized.'},{status:403});
+    const session=String(body.session_id||''),action=String(body.action||'');
+    if(!uuid.test(session)||!['takeover','release','reply'].includes(action))return NextResponse.json({error:'Invalid action.'},{status:400});
+    const sql=db();const exists=await sql`SELECT 1 FROM messages WHERE business_id=${access.business.id} AND session_id=${session} LIMIT 1`;
+    if(!exists.length)return NextResponse.json({error:'Session not found.'},{status:404});
+    if(action==='reply'){
+      const content=typeof body.content==='string'?body.content.trim():'';
+      if(!content||content.length>1600)return NextResponse.json({error:'Message must be 1-1600 characters.'},{status:400});
+      await sql`INSERT INTO chat_controls(business_id,session_id,mode) VALUES(${access.business.id},${session},'human') ON CONFLICT(business_id,session_id) DO UPDATE SET mode='human',updated_at=now()`;
+      const inserted=await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${access.business.id},${session},'staff',${content}) RETURNING id`;
+      // Nonfatal: chat delivery succeeds even if learning AI is unavailable.
+      try{await learnFromNewStaffReply(access.business,session,inserted[0].id,content);}catch(error){console.error('Optional learning extraction failed',error);}
+    }else{
+      const mode=action==='takeover'?'human':'ai';
+      await sql`INSERT INTO chat_controls(business_id,session_id,mode) VALUES(${access.business.id},${session},${mode}) ON CONFLICT(business_id,session_id) DO UPDATE SET mode=EXCLUDED.mode,updated_at=now()`;
+      if(action==='takeover')try{await notifyOwners(access.business,'human_takeover',`${access.owner.display_name} took over an active customer chat. Open the Live Inbox to respond.`,{sessionId:session});}catch(e){console.error('Takeover owner alert failed',e);}
+    }
+    return NextResponse.json({ok:true,mode:action==='release'?'ai':'human'});
+  }catch(e){console.error('Conversation action failed',e);return NextResponse.json({error:'Unable to update thread.'},{status:503});}
+}

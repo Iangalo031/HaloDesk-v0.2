@@ -1,0 +1,47 @@
+'use client';
+import { useEffect,useRef,useState } from 'react';
+type Entry={role:'assistant'|'user'|'staff',content:string};
+type PublicService={name:string;price:string;currency:string;duration_minutes:number};
+export default function Chat({slug,name,category,description,services,embedded=false}:{slug:string;name:string;category:string;description:string;services:PublicService[];embedded?:boolean}){
+  const welcome:Entry={role:'assistant',content:`Hi there! Welcome to ${name}. 👋 I can help with services, questions, and appointments. What can I do for you today?`};
+  const [messages,setMessages]=useState<Entry[]>([welcome]);
+  const [input,setInput]=useState(''),[busy,setBusy]=useState(false),[session,setSession]=useState(''),[mode,setMode]=useState<'ai'|'human'>('ai'),[pending,setPending]=useState<{token:string;values:{service_name:string;date:string;start_time:string;customer_name:string;customer_phone:string}}|null>(null);
+  const bottom=useRef<HTMLDivElement|null>(null);
+  useEffect(()=>{const key=`halodesk-session-${slug}`;let id='';try{id=sessionStorage.getItem(key)||'';if(!id){id=crypto.randomUUID();sessionStorage.setItem(key,id);}}catch{id=crypto.randomUUID();}setSession(id);},[slug]);
+  useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'end'});},[messages,busy]);
+  useEffect(()=>{
+    if(!session)return;
+    let stopped=false;
+    async function sync(){
+      try{const r=await fetch(`/api/chat/session?slug=${encodeURIComponent(slug)}&session_id=${encodeURIComponent(session)}`,{cache:'no-store'});
+        if(!r.ok)return;const data=await r.json();if(stopped)return;
+        setMode(data.mode==='human'?'human':'ai');
+        if(Array.isArray(data.messages))setMessages(data.messages.length?data.messages:[welcome]);
+      }catch{/* Temporary connection errors should not erase the chat. */}
+    }
+    void sync();const timer=setInterval(()=>{if(!busy)void sync();},8000);
+    return ()=>{stopped=true;clearInterval(timer);};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[session,slug,busy]);
+  async function send(value?:string,confirmation?:string){
+    const text=(value??input).trim();if(!text||busy||!session)return;
+    setInput('');setBusy(true);setMessages(prev=>[...prev,{role:'user',content:text}]);
+    try{const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,session_id:session,message:text,booking_confirmation:confirmation})});
+      const result=await res.json();if(!res.ok)throw new Error(result.error||'Could not connect.');
+      setPending(result.pending_booking||null);
+      setMode(result.mode==='human'?'human':'ai');
+      if(result.reply)setMessages(prev=>[...prev,{role:'assistant',content:result.reply}]);
+    }catch(e){setMessages(prev=>[...prev,{role:'assistant',content:`Sorry, ${e instanceof Error?e.message:'something went wrong'}. Please contact the business directly.`}]);}
+    finally{setBusy(false);}
+  }
+  return <div className={`chat-shell ${embedded?'chat-embedded':''}`}>
+    <header className="chat-header"><span className="chat-avatar">✳</span><div><strong>{name}</strong><small><span className="pulse-dot"/> {mode==='human'?'Live staff conversation':'AI receptionist · Available online'}</small></div><span className="chat-header-menu">✦</span></header>
+    {!embedded&&<div className="business-summary"><div className="eyebrow">WELCOME TO {category.toUpperCase()}</div><h1>How can we help today?</h1><p>{description}</p><div className="service-tags">{services.slice(0,4).map(s=><button key={s.name} type="button" onClick={()=>send(`Can you tell me about ${s.name}?`)} disabled={busy||!session}>{s.name}</button>)}</div></div>}
+    {mode==='human'&&<div className="human-notice">A team member has joined. Your messages go to the business staff, not the AI.</div>}
+    <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.content}</div></div>)}
+      {busy&&<div className="chat-line from-ai"><div className="line-avatar">✳</div><div className="message-bubble"><div className="typing"><i/><i/><i/></div></div></div>}<div ref={bottom}/></div>
+    {pending&&mode==='ai'&&<div className="usage-notice"><strong>Review appointment</strong><p>{pending.values.service_name} · {pending.values.date} · {pending.values.start_time}</p><p>{pending.values.customer_name} · {pending.values.customer_phone}</p><button className="btn" disabled={busy} onClick={()=>void send('Confirm the displayed booking',pending.token)}>Confirm booking</button><button className="btn btn-secondary" disabled={busy} onClick={()=>setPending(null)}>Cancel request</button><small>Nothing is booked until confirmation succeeds. This request expires in 5 minutes.</small></div>}
+    <form className="chat-compose" onSubmit={e=>{e.preventDefault();void send();}}><input aria-label="Message" value={input} onChange={e=>setInput(e.target.value)} placeholder={mode==='human'?'Message the team…':'Ask a question or book an appointment…'} maxLength={1600} disabled={busy}/><button type="submit" disabled={busy||!input.trim()||!session} aria-label="Send message">➤</button></form>
+    <div className="chat-disclaimer">AI can make mistakes. Bookings must be confirmed in the database. Do not share sensitive medical details. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></div>
+  </div>;
+}

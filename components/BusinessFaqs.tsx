@@ -1,0 +1,13 @@
+'use client';
+import {useEffect,useState} from 'react';
+type Faq={id:string;question:string;answer:string};
+export default function BusinessFaqs({slug}:{slug:string}){
+ const [faqs,setFaqs]=useState<Faq[]>([]),[edit,setEdit]=useState<Faq>({id:'',question:'',answer:''}),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ async function load(){const r=await fetch(`/api/owner/faqs?slug=${encodeURIComponent(slug)}`,{cache:'no-store'});const data=await r.json();if(!r.ok)throw Error(data.error);setFaqs(data.faqs||[]);}
+ useEffect(()=>{load().catch(()=>setNotice('FAQs unavailable.'));},[slug]);
+ async function save(method:'POST'|'PATCH'|'DELETE',item=edit){setBusy(true);setNotice('');try{const r=await fetch('/api/owner/faqs',{method,headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,...item,confirmed})});const data=await r.json();if(!r.ok)throw Error(data.error);setEdit({id:'',question:'',answer:''});setConfirmed(false);await load();setNotice('Business knowledge updated.');}catch(e){setNotice(e instanceof Error?e.message:'Update failed.');}finally{setBusy(false);}}
+ return <section className="settings-card"><h2>Published FAQs and policies</h2><p>These answers are used by your chatbot. Verify prices, hours and policies before saving.</p>
+ <details><summary>{faqs.length} published answers</summary>{faqs.map(f=><div className="knowledge-item" key={f.id}><strong>{f.question}</strong><p>{f.answer}</p><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>{setEdit(f);setConfirmed(false);}}>Edit</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>{if(confirm('Remove this published FAQ?'))void save('DELETE',f);}}>Remove</button></div>)}</details>
+ <form onSubmit={e=>{e.preventDefault();void save(edit.id?'PATCH':'POST');}}><label>Question<input required minLength={4} maxLength={250} value={edit.question} onChange={e=>{setEdit({...edit,question:e.target.value});setConfirmed(false);}}/></label><label>Verified answer<textarea required rows={3} minLength={2} maxLength={1500} value={edit.answer} onChange={e=>{setEdit({...edit,answer:e.target.value});setConfirmed(false);}}/></label><label className="knowledge-consent"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I verified these facts and approve publishing this answer.</label><button className="btn" disabled={busy||!confirmed}>{edit.id?'Save changes':'Publish FAQ'}</button>{edit.id&&<button className="btn btn-secondary" type="button" onClick={()=>{setEdit({id:'',question:'',answer:''});setConfirmed(false);}}>Cancel edit</button>}</form>{notice&&<p role="status">{notice}</p>}
+ </section>;
+}

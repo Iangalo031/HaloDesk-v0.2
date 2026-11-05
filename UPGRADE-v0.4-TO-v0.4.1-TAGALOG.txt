@@ -1,0 +1,53 @@
+HALODESK AI v0.4.1 — SMART IMPORT: PHOTOS + WEBSITE
+=================================================
+
+ANO ANG BAGO?
+1. "Photos" tab: hanggang 3 JPG/PNG/WebP photos ng menus, printed prices, recurring schedules, flyers. Kino-compress sa browser bago mag-upload. Hindi supported ang HEIC sa release na ito; i-convert sa JPG muna.
+2. "Website URL" tab: i-paste ang public business website. Babasahin ang main page at hanggang 3 relevant internal pages para sa services, prices, operating hours, staff information at FAQs.
+3. Preserved ang dating document importer at existing owner-chat, calendar at notifications.
+4. Kapag sigurado ang extracted data at walang conflict, automatic apply + acknowledgment. Kapag may missing price/duration, unclear recurring schedules, o conflict sa existing data, magtatanong at maghihintay ng approval bago mag-apply.
+5. Import rate limit: 10 attempts bawat business owner/business per hour (para protektado ang OpenAI usage).
+
+INSTALL OPTION A — FULL PROJECT
+1. BACKUP ang existing HaloDesk-v0.4 folder at Neon database bago mag-upgrade.
+2. I-extract ang HaloDesk-AI-Receptionist-v0.4.1.zip sa bagong HaloDesk-v0.4.1 folder.
+3. Kopyahin ang lumang .env.local mula v0.4 sa bagong folder. HUWAG ibahagi ang .env.local.
+4. Walang bagong database migration. Dapat na-run na ang db/migrate-v0.4.sql sa Neon database mo.
+5. Sa PowerShell sa bagong folder:
+   npm install
+   npm run typecheck
+   npm run test:security
+   npm run dev
+6. Buksan ang http://localhost:3000/owner/login at mag-login ng existing business owner.
+7. Pumunta sa business dashboard at hanapin ang Smart Business Import > Document / Photos / Website URL.
+
+INSTALL OPTION B — PATCH ONLY
+1. I-extract ang HaloDesk-v0.4.1-Import-Only-Patch.zip.
+2. I-copy ang mga files sa existing v0.4 folder na nakapreserve ang subfolders.
+3. Kapag nag-overwrite, i-backup muna ang original files (important kung may sarili kang code modifications).
+4. package.json adds cheerio. Run npm install, typecheck, tests at dev as above.
+
+AI MODEL
+- For documents/websites, existing OPENAI_MODEL_* tiers are used.
+- For photos, vision-compatible model ang default: gpt-4.1-mini.
+- Optional override sa .env.local:
+  OPENAI_IMPORT_VISION_MODEL=gpt-4.1-mini
+  (Gumamit lamang ng vision-enabled model na available sa OpenAI API account mo.)
+- Photos are sent directly to the Responses API as base64 image inputs; OpenAI API costs apply.
+
+PAANO I-TEST
+A. Photos: kumuha ng malinaw na JPG photo ng simple service price list (2 services). Import. Tingnan kung tama ang presyo/duration. Kung wala ang duration, normal na magtanong si HaloDesk.
+B. Website: gamitin ang sarili mong public business website URL, e.g. https://mybusiness.example.com (placeholder only; gamitin ang tunay na website mo). I-check ang extracted preview at imported data.
+C. Conflict: i-reimport ang parehong service na may iba nang presyo. Dapat magtanong muna kung Update or Keep bago baguhin ang existing data.
+D. View data: buksan ang Business Settings at Chat Preview para makita kung available ang imported services/FAQs.
+E. Kapag may nilagay na ambiguous one-off shift, dapat itanong kung recurring; huwag auto-import na weekly staff schedule.
+
+IMPORTANTENG LIMITATIONS
+- PUBLIC HTML pages lang ang website import; hindi supported ang private/logged-in pages, JavaScript-only pages, PDFs inside a website, and scanned photos posted as image menus. Para sa mga iyon, i-upload ang image o PDF nang direkta.
+- Hindi kinokopya o ina-archive ang entire website; hanggang 4 public HTML pages per import lang.
+- Walang bulk import ng historical appointments o sensitive customer details.
+- Hindi ina-upload/stino-store sa Neon ang raw photo binary. Structured draft/import history ay naiiwan sa database. Ang photo ay ipinapadala sa OpenAI for vision analysis.
+- May size limits: doc 2 MB; photo 2.5 MB each, max 3 photos, 5.5 MB total. Browser compresses photos first.
+- Website fetching uses public-IPv4-only DNS pinning and blocks local/private hosts; website must be publicly reachable from the deployed server.
+- Existing import data and appointments are retained; walang new SQL migration.
+- Full Next.js build at real Neon/OpenAI integration must be tested locally; source/security tests alone are not production verification.

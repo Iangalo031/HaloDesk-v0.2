@@ -1,0 +1,89 @@
+HALODESK AI v0.4.2 — UPGRADE GUIDE (FROM v0.4.1)
+==================================================
+
+NEW FEATURES
+1. AI Setup Copilot: chat-style free-form answers, one question at a time.
+2. One owner response can resolve multiple services/schedules; optional missing values don't block the import.
+3. Variable/unknown duration or prices are saved as informational services, NOT automatically bookable.
+4. Continuous Learning Center: owner opt-in, confidence scoring and evidence from NEW human replies only.
+5. Owner actions: Approve, Edit & approve, Reject, Forget learning suggestions. Audit history.
+6. The existing live inbox, booking system, email notification switches, and admin login remain.
+
+INTENTIONALLY NOT INCLUDED
+- NO historical Facebook Messenger/Page chat import or sync.
+- NO retroactive scan of your existing HaloDesk conversations.
+- NO new Messenger integration or external account authorization.
+- NO one-click database undo for an entire import. Back up Neon before migrating.
+
+BACKUP
+- Make a separate copy of your whole v0.4.1 project folder.
+- Take a Neon database backup/snapshot (or use a separate DEVELOPMENT branch/database first).
+- Do NOT paste .env.local into chats and do NOT upload API keys.
+
+OPTION A: NEW FOLDER (recommended)
+1. Extract HaloDesk-AI-Receptionist-v0.4.2.zip.
+2. Copy your v0.4.1 .env.local into the new HaloDesk-v0.4.2 folder.
+3. Apply the SQL MIGRATION below before starting the new code.
+4. Open PowerShell in HaloDesk-v0.4.2.
+5. Run:
+   npm install
+   npm run typecheck
+   npm run test:security
+   npm run dev
+6. Open the URL in the terminal, then /owner/login.
+
+OPTION B: PATCH EXISTING v0.4.1
+1. Stop npm run dev (Ctrl+C).
+2. Back up project.
+3. Extract HaloDesk-v0.4.2-Upgrade-Patch.zip into the existing project,
+   preserving folder paths and overwriting matching files.
+4. Apply SQL MIGRATION below; restart and run commands above.
+
+DATABASE MIGRATION (MANDATORY)
+- Open Neon SQL Editor, connect to the SAME DB used by v0.4.1.
+- Run db/migrate-v0.4.2.sql (only AFTER previous v0.4 migrations).
+- This adds tables and a JSON column, and does not intentionally delete existing data.
+- Do NOT re-run db/schema.sql and do NOT reset the database.
+
+HOW TO TEST SMART IMPORT
+1. Login at /owner/login and open your business dashboard.
+2. Under AI Setup Copilot upload a file/photo or paste website URL.
+3. For 18 dental services without explicit prices/durations, the UI should NOT ask 36 questions.
+4. The system may save unknown/variable services to an Informational Services list.
+5. Ask the chatbot about one such service; it must NOT claim a price or book an appointment for it.
+6. If a conflict is detected, choose Keep / Update or use Save safe details now.
+7. If a question needs clarification, reply in natural language. Example:
+   'Cleaning is 45 minutes; braces and dentures need assessment. Open Mon-Sat 9am-6pm.'
+8. Review the results and import history. Current version does not include automatic bulk rollback.
+
+HOW TO TEST LEARNING SAFELY
+1. In /owner/<business-slug> scroll to Continuous Learning Center.
+2. Learning is OFF by default. Opt in to start (only new messages AFTER this time count).
+3. Start a NEW CUSTOMER chat at /b/<business-slug>.
+4. In Live Inbox take over; send an authorized staff answer to the NEW customer question.
+5. Repeat with DIFFERENT new chat sessions and supported simple FAQ topics.
+6. Refresh Learning Center. Check candidates, score, status and owner actions.
+7. Automatic approval is only eligible when: score >=80, >=5 distinct new customer chats,
+   low-risk answer, not medical/price/schedule/booking/policy information, and no contradiction.
+8. Dental/medical category content always needs owner approval.
+9. Stop learning by turning switch OFF. Old customer chats are not imported.
+10. If your API key/model lacks access, staff reply succeeds but learning extraction may not;
+    check server logs. Optional OPENAI_LEARNING_MODEL (defaults to gpt-4.1-mini).
+
+NOTIFICATIONS
+- Existing owner email switches in dashboard are unchanged; they still require an email provider.
+
+IMPORTANT VALIDATION STATUS
+- Automated source/security tests passed in the packaging environment.
+- Full Next.js typecheck/build was NOT verified there because npm dependencies could not install.
+- Check npm run typecheck, npm run build, import against your Neon DEVELOPMENT database,
+  owner login and live chat before going to Netlify or taking live bookings.
+- Learning uses an API call after new human replies; on low latency setups it can slow
+  that particular owner's reply request. An asynchronous worker is a future optimization.
+
+SECURITY AND PRIVACY
+- Use a lawful basis and suitable customer privacy notice before enabling conversation learning.
+- Avoid patient/personally sensitive details. The code screens known identifier patterns but
+  this is NOT a complete privacy compliance audit.
+- Business knowledge remains tenant scoped. Passwords and API secrets stay in .env.local.
+

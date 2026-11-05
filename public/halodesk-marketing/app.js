@@ -1,0 +1,93 @@
+(() => {
+  window.haloDeskAppCleanup?.();
+  const controller=new AbortController();window.haloDeskAppCleanup=()=>controller.abort();
+  const listen=(el,type,fn)=>el.addEventListener(type,fn,{signal:controller.signal});
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const scenarios = {
+    dental:{name:'Willow Dental Studio',intro:'Hi! Welcome to Willow Dental Studio. I can help with our services, business hours and appointment requests.',qs:['How much is a cleaning?','Are you open Saturday?','Can I book a visit?'],answers:[{re:/clean|prophylaxis|price|cost/i,text:'Dental cleaning starts at $75 in this example. Exact treatment prices can depend on an assessment.',topic:'Service pricing',action:'Offer a consultation if needed'},{re:/hours|open|saturday|sunday|today/i,text:'Our sample opening hours are Monday–Saturday, 9 AM–6 PM. Sunday is closed.',topic:'Opening hours',action:'No action needed'},{re:/book|appointment|visit|tomorrow|schedule/i,text:'I can help request an appointment. Choose one of the example times below:',topic:'Appointment request',action:'Staff should confirm the requested time',slots:true}]},
+    salon:{name:'Aura Hair Studio',intro:'Hello! Welcome to Aura Hair Studio. Ask about hair services, prices or appointments.',qs:['How much is a haircut?','Are you open today?','Can I book hair color?'],answers:[{re:/haircut|price|cost/i,text:'A haircut starts at $25 in this example. Exact prices vary by service.',topic:'Salon pricing',action:'No action needed'},{re:/hours|open|today|sunday|saturday/i,text:'Our example salon is open daily, 10 AM–8 PM.',topic:'Opening hours',action:'No action needed'},{re:/book|appointment|color|schedule/i,text:'We can take a booking request for color services. Choose an example time:',topic:'Appointment request',action:'Staff should confirm the request',slots:true}]},
+    auto:{name:'Northline Auto Care',intro:'Hi! Welcome to Northline Auto Care. I can help with services, inspections and appointments.',qs:['How much is diagnostics?','Are you open Saturday?','Can I book a service?'],answers:[{re:/diagnos|price|cost|oil/i,text:'Diagnostics start at $45 in this example. A final repair estimate may require inspection.',topic:'Service pricing',action:'Offer inspection if requested'},{re:/hours|open|saturday|sunday/i,text:'Our example hours are Monday–Saturday, 8 AM–5 PM. Sunday is closed.',topic:'Opening hours',action:'No action needed'},{re:/book|service|appointment|tomorrow/i,text:'Sure! I can help request a service appointment. Here are example times:',topic:'Appointment request',action:'Staff should confirm the requested time',slots:true}]}
+  };
+  const state={scenario:'dental',messages:[],human:false,requestedSlot:null,lastTopic:'General inquiry',lastAction:'None',preview:null,busy:false,mode:'sample'};
+  function getScenario(){return scenarios[state.scenario];}
+  function addMessage(role,content){const el=document.createElement('div');el.className='message '+role;el.textContent=content;$('#messages').append(el);state.messages.push({role,text:content});$('#messages').scrollTop=$('#messages').scrollHeight;}
+  function status(text){$('#demoStatus').textContent=text;}
+  function resetChat(){state.messages=[];state.human=false;$('#messages').replaceChildren();$('#summaryOverlay').hidden=true;$('#quickActions').replaceChildren();
+    const real=state.mode==='reviewed';$('#demoBusiness').textContent=real?(state.preview.draft.business.name||'Your business'):'Example business';
+    $('.drawer-context span:last-child').textContent=real?'Reviewed knowledge':'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
+    $('#takeoverBtn').textContent=real?'About human takeover':'Human takeover';
+    addMessage('ai',real?'Hello! Ask about the business details you reviewed. Unknown information will be referred to the business. This preview cannot make bookings.':getScenario().intro);
+    const questions=real?['What services do you offer?','What are your opening hours?','Can I book an appointment?']:getScenario().qs;
+    for(const q of questions){const btn=document.createElement('button');btn.textContent=q;listen(btn,'click',()=>send(q));$('#quickActions').append(btn);}
+  }
+  async function send(text){const q=(text??$('#chatMessage').value).trim();if(!q||state.busy)return;addMessage('user',q);$('#chatMessage').value='';
+    if(state.mode!=='reviewed'){const found=getScenario().answers.find(a=>a.re.test(q));addMessage('ai',found?found.text:'This is a fictional sample. Import your website or files for a real AI preview.');return;}
+    state.busy=true;$('#chatForm button').disabled=true;status('AI is finding reviewed facts…');
+    try{const response=await fetch('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})});const data=await response.json();if(!response.ok)throw Error(data.error||'Reply unavailable.');addMessage('ai',data.reply);status(`AI · ${data.remaining} preview messages left`);}
+    catch(e){addMessage('system',e.message||'Reply unavailable.');status('Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
+  }
+  function openDemo(){if(state.mode==='unreviewed'){if(state.preview)window.HaloDeskPreview.review(state.preview);else{$('#formError').textContent='Complete a website or file import first.';$('#formError').hidden=false;}return;}if(!state.messages.length)resetChat();$('#demoBackdrop').hidden=false;$('#demoDrawer').hidden=false;document.body.style.overflow='hidden';$('#chatMessage').focus();}
+  function closeDemo(){document.body.style.overflow='';$('#demoDrawer').hidden=true;$('#demoBackdrop').hidden=true;$('#summaryOverlay').hidden=true;$('#openChatLive').focus();}
+  listen($('#openChatHotspot'),'click',openDemo);listen($('#openChatLive'),'click',openDemo);listen($('#openChatFromReady'),'click',openDemo);listen($('#closeDrawer'),'click',closeDemo);listen($('#demoBackdrop'),'click',closeDemo);
+  listen(document,'keydown',e=>{if(e.key==='Escape'&&!$('#demoDrawer').hidden)closeDemo();});listen($('#chatForm'),'submit',e=>{e.preventDefault();send();});
+  listen($('#takeoverBtn'),'click',()=>{if(state.mode==='reviewed'){addMessage('system','No staff member is contacted in this private preview. For live customers, use Human takeover in your owner inbox.');return;}state.human=!state.human;status('Simulated human takeover · Example');addMessage('system','This demonstrates the handoff control. No real person has joined.');});
+  async function openSummary(){if(state.busy)return;const wrap=$('#summaryDetails');wrap.replaceChildren();$('#summaryOverlay').hidden=false;
+    if(state.mode==='reviewed'){state.busy=true;wrap.textContent='Summarizing this conversation…';try{const response=await fetch('/api/preview/summary',{method:'POST'});const data=await response.json();if(!response.ok)throw Error(data.error||'Summary unavailable.');wrap.replaceChildren();for(const [key,value] of Object.entries(data.summary)){const d=document.createElement('div'),b=document.createElement('strong'),v=document.createElement('span');b.textContent=key.replaceAll('_',' ');v.textContent=value;d.append(b,v);wrap.append(d);}}catch(e){wrap.textContent=e.message;}finally{state.busy=false;}}
+    else{wrap.textContent='Scripted example conversation. No real booking or staff action occurred.';}
+  }
+  listen($('#summaryBtn'),'click',openSummary);listen($('#closeSummary'),'click',()=>$('#summaryOverlay').hidden=true);listen($('#startAgain'),'click',async()=>{if(state.mode==='reviewed'){try{const r=await fetch('/api/preview/chat',{method:'DELETE'});if(!r.ok){const data=await r.json();throw Error(data.error);}}catch(e){$('#summaryDetails').textContent=e.message;return;}}resetChat();});
+  function facebookLink(raw){try{const url=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw),host=url.hostname.toLowerCase().replace(/\.$/,'');if(url.username||url.password||url.port||!['facebook.com','facebook.net','fb.com','fb.me','fb.watch'].some(d=>host===d||host.endsWith('.'+d)))return '';url.hostname=host;url.search='';url.hash='';return url.toString();}catch{return '';}}
+  function facebookConnectionPrompt(url){state.mode='unreviewed';state.preview=null;state.messages=[];$('#readyStrip').hidden=true;$('#facebookOwnerSetup')?.remove();const error=$('#formError');error.hidden=false;error.textContent='Connect your Facebook Page first. Facebook will verify your owner sign-in and let you choose which Page to authorize. You will review the information before using it. ';
+    const connect=document.createElement('a');connect.className='example-link';connect.href='/connect/facebook?source='+encodeURIComponent(url);connect.textContent='Connect Facebook Page';const upload=document.createElement('button');upload.type='button';upload.className='example-link';upload.textContent='Upload files instead';listen(upload,'click',()=>document.dispatchEvent(new CustomEvent('halodesk:open-import')));error.append(connect,document.createTextNode(' · '),upload);
+  }
+  window.HaloDeskPreview={
+    review(data){state.preview=data;state.mode=data.reviewed?'reviewed':'unreviewed';document.dispatchEvent(new CustomEvent('halodesk:open-import'));document.dispatchEvent(new CustomEvent('halodesk:review',{detail:data}));},
+    async analyze(payload){if(state.busy)return;if(!(payload instanceof FormData)&&facebookLink(payload.url)){facebookConnectionPrompt(facebookLink(payload.url));return;}$('#facebookOwnerSetup')?.remove();state.busy=true;state.mode='unreviewed';state.preview=null;$('#formError').hidden=true;$('#readyStrip').hidden=true;$('#analysisFeedback').hidden=false;$('#analysisText').textContent='Reading public business information and extracting facts…';$('#analysisBar').style.width='45%';$('#generateBtn').disabled=true;
+      try{const response=await fetch('/api/preview',{method:'POST',headers:payload instanceof FormData?undefined:{'Content-Type':'application/json'},body:payload instanceof FormData?payload:JSON.stringify({...payload,consent:true})});const data=await response.json();if(!response.ok){const error=Error(data.error||'Import unavailable.');error.code=data.code;throw error;}this.review(data);}
+      catch(e){const error=$('#formError');error.textContent=e.message;error.hidden=false;
+        if(e.code==='FACEBOOK_CONNECTION_REQUIRED'){const connect=document.createElement('a');connect.className='example-link';connect.href='/connect/facebook';connect.textContent='Connect Facebook Page';error.append(document.createTextNode(' '),connect);}if(['FACEBOOK_CONNECTION_REQUIRED','WEBSITE_UNAVAILABLE'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Upload screenshots or files';listen(button,'click',()=>document.dispatchEvent(new CustomEvent('halodesk:open-import')));error.append(document.createTextNode(' '),button);}
+        else if(['PREVIEW_DISABLED','PREVIEW_NOT_CONFIGURED'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Try an example';listen(button,'click',()=>$('#exampleBtn').click());error.append(document.createTextNode(' '),button);}
+        document.dispatchEvent(new CustomEvent('halodesk:import-error',{detail:e.message}));}
+      finally{state.busy=false;$('#analysisFeedback').hidden=true;$('#generateBtn').disabled=false;}
+    }
+  };
+  listen(document,'halodesk:approved',e=>{state.preview=e.detail;state.mode='reviewed';state.messages=[];$('#readyStrip').hidden=false;if(e.detail.source_provider==='facebook'&&!$('#facebookOwnerSetup')){const setup=document.createElement('a');setup.id='facebookOwnerSetup';setup.href='/owner/facebook';setup.className='example-link';setup.textContent='Continue owner setup ↗';$('#readyStrip').append(setup);}document.dispatchEvent(new CustomEvent('halodesk:close-import'));openDemo();});
+  listen($('#previewForm'),'submit',e=>{e.preventDefault();const url=$('#businessUrl').value.trim();if(!url){$('#formError').textContent='Enter your business website or upload a file.';$('#formError').hidden=false;return;}window.HaloDeskPreview.analyze({url});});
+  listen($('#exampleBtn'),'click',()=>{state.mode='sample';state.preview=null;state.messages=[];$('#readyStrip').hidden=true;openDemo();});
+  $$('[data-focus-url]').forEach(b=>listen(b,'click',()=>{document.querySelector('.hero').scrollIntoView({behavior:'smooth'});setTimeout(()=>$('#businessUrl').focus(),300);}));
+  const detail={setup:{number:'01 / INSTANT SETUP',title:'One URL. A business-aware AI.',desc:'Your public website information becomes the starting point. Owners can review what the AI found before publishing responses.',label:'Try the setup'},handoff:{number:'02 / HUMAN TAKEOVER',title:'A human, one click away.',desc:'Step into an active chat without losing context. Take over, reply, and return to AI when appropriate.',label:'Try a takeover'},summary:{number:'03 / AI SUMMARIES',title:'The whole conversation, in seconds.',desc:'A concise wrap-up shows the request, outcome, and next step. Read the entire transcript only when necessary.',label:'See a summary'}};let activeChapter='setup';function selectChapter(key){activeChapter=key;const d=detail[key];$('#detailKicker').textContent=d.number;$('#detailTitle').textContent=d.title;$('#detailDescription').textContent=d.desc;$('#detailAction').firstChild.textContent=d.label+' ';$('#chapterDetail').animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'translateY(0)'}],{duration:230});}$$('[data-chapter]').forEach(b=>listen(b,'click',()=>selectChapter(b.dataset.chapter)));listen($('#detailAction'),'click',()=>{if(activeChapter==='setup'){$('[data-focus-url]').click();return;}openDemo();if(activeChapter==='handoff')$('#takeoverBtn').click();if(activeChapter==='summary')openSummary();});
+  listen($('#mobileMenu'),'click',()=>{const next=$('#mobileLinks').hidden;$('#mobileLinks').hidden=!next;$('#mobileMenu').setAttribute('aria-expanded',String(next));});$$('#mobileLinks a').forEach(a=>listen(a,'click',()=>{$('#mobileLinks').hidden=true;$('#mobileMenu').setAttribute('aria-expanded','false');}));
+
+  listen(document,'halodesk:import-ready',async()=>{const params=new URLSearchParams(location.search);if(params.get('upload')==='1'){document.dispatchEvent(new CustomEvent('halodesk:open-import'));return;}if(params.get('review')!=='facebook')return;
+    try{const response=await fetch('/api/preview',{cache:'no-store'}),data=await response.json();if(!response.ok)throw Error(data.error||'Sign in to the owner account that imported this Page.');window.HaloDeskPreview.review(data);}catch(e){$('#formError').textContent=e.message;$('#formError').hidden=false;}
+  });
+
+  // Typography switcher is a prototype comparison aid, not part of the final marketing UI.
+  $$('[data-type-choice]').forEach(button => listen(button,'click', () => {
+    $('#hd-marketing').dataset.type = button.dataset.typeChoice;
+    $$('[data-type-choice]').forEach(item => {
+      const active = item === button;
+      item.classList.toggle('is-active', active);
+      item.setAttribute('aria-pressed', String(active));
+    });
+  }));
+
+  // Pricing is a design-only preview; these amounts are illustrative, not active checkout rates.
+  const priceToggles = document.querySelectorAll('[data-billing]');
+  priceToggles.forEach(button => listen(button,'click', () => {
+    const period = button.dataset.billing;
+    priceToggles.forEach(b => {
+      const active = b === button;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+    document.querySelectorAll('.price-number').forEach(price => {
+      price.textContent = '$' + price.dataset[period];
+    });
+    document.querySelectorAll('.plan-billing-detail').forEach((detail, i) => {
+      detail.textContent = i === 0 ? 'Free to explore' : period === 'monthly' ? 'Monthly billing' : 'Billed annually';
+    });
+    document.getElementById('billingCaption').textContent = period === 'monthly' ? 'Illustrative prices — no checkout' : 'Yearly plan — monthly equivalent shown';
+  }));
+})();

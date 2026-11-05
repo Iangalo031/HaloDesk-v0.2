@@ -1,0 +1,39 @@
+import {NextResponse} from 'next/server';
+import {randomBytes} from 'node:crypto';
+import {cookies} from 'next/headers';
+import {OWNER_COOKIE,ownerCookieOptions,makeOwnerToken} from '@/lib/owner-auth';
+import {RequestError} from '@/lib/request-security';
+import {facebookConfig} from '@/lib/facebook/config';
+import {consumeFacebookFlow,FACEBOOK_FLOW_COOKIE,facebookFlowCookieOptions} from '@/lib/facebook/oauth';
+import {exchangeFacebookCode,verifiedFacebookProfile} from '@/lib/facebook/graph';
+import {resolveFacebookOwner,storeFacebookPageAccess} from '@/lib/facebook/accounts';
+export const runtime='nodejs';export const dynamic='force-dynamic';
+function finish(response:NextResponse){response.headers.set('Cache-Control','no-store');response.headers.set('Referrer-Policy','no-referrer');response.cookies.set(FACEBOOK_FLOW_COOKIE,'',{...facebookFlowCookieOptions,maxAge:0});return response;}
+export async function GET(req:Request){
+ let origin=new URL(req.url).origin;
+ try{
+  const config=facebookConfig();origin=config.origin;
+  if(new URL(req.url).origin!==config.origin)throw new RequestError('Use the configured Facebook callback.',400,'FACEBOOK_FLOW_INVALID');
+  const url=new URL(req.url),browser=(await cookies()).get(FACEBOOK_FLOW_COOKIE)?.value||'';
+  const flow=await consumeFacebookFlow(url.searchParams.get('state')||'',browser);
+  if(url.searchParams.has('error'))return finish(NextResponse.redirect(new URL('/connect/facebook?error=denied',origin),303));
+  const code=url.searchParams.get('code')||'';
+  if(!code||code.length>4096)throw new RequestError('Invalid Facebook callback.',400,'FACEBOOK_FLOW_INVALID');
+  const token=await exchangeFacebookCode(code,flow.intent==='pages'),profile=await verifiedFacebookProfile(token);
+  const linked=await resolveFacebookOwner(profile,flow.owner_user_id?{id:flow.owner_user_id,version:Number(flow.owner_token_version)}:null);
+  let path=linked.owner.force_password_change?'/owner/change-password':flow.intent==='login'?'/owner':'/owner/facebook';
+  if(flow.intent==='pages'&&!linked.owner.force_password_change){
+   try{const result=await storeFacebookPageAccess(linked.owner,linked.identityId,profile,token);if(result.partial)path+='?partial=1';}
+   catch(e){if(e instanceof RequestError&&['FACEBOOK_PERMISSION_REQUIRED','FACEBOOK_RECONNECT_REQUIRED'].includes(e.code))path+='?error=permissions';else throw e;}
+  }
+  // Establish a HaloDesk document before navigating again. Strict owner cookies
+  // otherwise may be omitted throughout a redirect chain initiated on facebook.com.
+  const nonce=randomBytes(18).toString('base64');
+  const response=new NextResponse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Signing in to HaloDesk</title></head><body><p>Facebook sign-in verified. Opening your HaloDesk owner account…</p><a href="${path}">Continue to HaloDesk</a><script nonce="${nonce}">history.replaceState(null,'','/connect/facebook?connected=1');location.replace(${JSON.stringify(path)});</script></body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`}});
+  response.cookies.set(OWNER_COOKIE,await makeOwnerToken(linked.owner),ownerCookieOptions);return finish(response);
+ }catch(e){
+  const code=e instanceof RequestError?e.code:'';
+  const error=code==='FACEBOOK_NOT_CONFIGURED'?'setup':code==='FACEBOOK_FLOW_INVALID'?'expired':code==='FACEBOOK_LINK_REQUIRED'?'link_required':code==='FACEBOOK_ACCOUNT_CONFLICT'?'conflict':code==='FACEBOOK_OWNER_UNAVAILABLE'?'account':'unavailable';
+  return finish(NextResponse.redirect(new URL('/connect/facebook?error='+error,origin),303));
+ }
+}

@@ -1,0 +1,204 @@
+import {beforeAll,afterAll,beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
+import {PGlite} from '@electric-sql/pglite';
+import {btree_gist} from '@electric-sql/pglite/contrib/btree_gist';
+import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
+import {readFileSync} from 'node:fs';
+import {createHmac,randomUUID} from 'node:crypto';
+const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),subject:'',email:null as string|null,scopes:['pages_show_list','pages_read_engagement'],pages:[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}],debugApp:'123456',debugType:'USER',expires:0,wrongMe:false,apiCalls:[] as {url:URL;init:RequestInit}[],aiCalls:0}));
+vi.mock('@/lib/db',()=>({db:()=>fixture.sql}));
+vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>fixture.cookies.has(name)?{value:fixture.cookies.get(name)}:undefined})}));
+vi.mock('openai',()=>({default:class{responses={create:async()=>{fixture.aiCalls++;return {status:'completed',output_text:JSON.stringify({business:{name:'Test Page One',description:'Consultation studio',open_time:null,close_time:null,open_days:[],timezone:null},services:[{name:'Consultation',description:'General consultation',duration_minutes:30,price:500,currency:'PHP',price_mode:'exact',duration_mode:'exact',price_text:'PHP 500',duration_text:'30 minutes'}],staff:[],faqs:[],questions:[],warnings:[]}),output:[]};}}}}));
+import {facebookReadiness,facebookConfig} from '@/lib/facebook/config';
+import {createFacebookFlow,consumeFacebookFlow,FACEBOOK_FLOW_COOKIE} from '@/lib/facebook/oauth';
+import {sealFacebookToken,openFacebookToken} from '@/lib/facebook/token-crypto';
+import {verifiedFacebookProfile,managedFacebookPages} from '@/lib/facebook/graph';
+import {getOwner,makeOwnerToken,OWNER_COOKIE,type OwnerUser} from '@/lib/owner-auth';
+import {getPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
+import {hashToken} from '@/lib/request-security';
+import {POST as start} from '@/app/api/auth/facebook/start/route';
+import {GET as callback} from '@/app/api/auth/facebook/callback/route';
+import {POST as deauthorize} from '@/app/api/auth/facebook/deauthorize/route';
+import {GET as pagesStatus,DELETE as disconnect} from '@/app/api/owner/facebook/route';
+import {POST as pageImport} from '@/app/api/owner/facebook/import/route';
+import {POST as workspace} from '@/app/api/owner/facebook/workspace/route';
+import {PATCH as review} from '@/app/api/preview/route';
+import {POST as ownerPasswordLogin} from '@/app/api/owner/login/route';
+import * as adminOwners from '@/app/api/admin/owners/route';
+import {makeToken,ADMIN_COOKIE} from '@/lib/auth';
+let pg:PGlite,sequence=10000,localOwner:OwnerUser;
+const env={HALODESK_FACEBOOK_ENABLED:'true',META_FACEBOOK_APP_ID:'123456',META_FACEBOOK_APP_SECRET:'test-only-app-secret-never-return-12345',META_FACEBOOK_GRAPH_VERSION:'v99.0',META_TOKEN_ENCRYPTION_KEY:'ab'.repeat(32),HALODESK_BASE_URL:'https://halodesk.test',DATABASE_URL:'test-only',ADMIN_SESSION_SECRET:'test-only-owner-session-secret-at-least-32-characters',OPENAI_API_KEY:'test-only-ai-key',HALODESK_PUBLIC_PREVIEW_ENABLED:'false'};
+function sqlOp(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);},catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);}};}
+function json(path:string,data:unknown,method='POST',previewToken=''){return new Request('https://halodesk.test'+path,{method,headers:{origin:'https://halodesk.test','content-type':'application/json',...(previewToken?{cookie:PREVIEW_COOKIE+'='+previewToken}:{})},body:JSON.stringify(data)});}
+function meta(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});}
+async function loggedIn(intent:'login'|'pages'|'link'='pages',owner:OwnerUser|null=null){
+ const flow=await createFacebookFlow(intent,owner,'https://facebook.com/Business');
+ // Strict owner cookie is deliberately absent on the cross-site callback.
+ fixture.cookies.clear();fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+ const response=await callback(new Request(facebookConfig().redirectUri+'?state='+new URL(flow.url).searchParams.get('state')+'&code=test-provider-code'));
+ expect(response.status).toBe(200);
+ const token=response.cookies.get(OWNER_COOKIE)?.value;expect(token).toBeTruthy();fixture.cookies.clear();fixture.cookies.set(OWNER_COOKIE,token!);
+ return {owner:(await getOwner())!,response,token:token!};
+}
+async function imported(){const login=await loggedIn();const response=await pageImport(json('/api/owner/facebook/import',{pageId:'111',consent:true}));expect(response.status).toBe(200);return {...login,preview:await response.json(),previewToken:response.cookies.get(PREVIEW_COOKIE)!.value};}
+beforeAll(async()=>{
+ pg=new PGlite({extensions:{btree_gist,pgcrypto}});
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ const sql:any=sqlOp;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
+ localOwner=(await sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES('existing@example.com','Existing Owner','test-unused-password-hash',false) RETURNING *`)[0];
+},30000);
+afterAll(async()=>{await pg?.close();});
+beforeEach(()=>{
+ for(const [key,value] of Object.entries(env))vi.stubEnv(key,value);vi.stubEnv('META_FACEBOOK_CONFIG_ID','');vi.stubEnv('META_FACEBOOK_LOGIN_CONFIG_ID','');
+ fixture.subject=String(++sequence);fixture.cookies.clear();fixture.email=null;fixture.scopes=['pages_show_list','pages_read_engagement'];fixture.debugApp='123456';fixture.debugType='USER';fixture.wrongMe=false;fixture.expires=Math.floor(Date.now()/1000)+7200;fixture.apiCalls=[];fixture.aiCalls=0;fixture.pages=[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}];
+ vi.stubGlobal('fetch',vi.fn(async(input:URL|string,init:RequestInit={})=>{
+  const url=new URL(input);fixture.apiCalls.push({url,init});expect(url.origin).toBe('https://graph.facebook.com');
+  const path=url.pathname.replace('/v99.0/','');
+  if(path==='oauth/access_token')return meta({access_token:(init.body as URLSearchParams).has('grant_type')?'TEST_LONG_USER_TOKEN_PRIVATE':'TEST_SHORT_USER_TOKEN_PRIVATE',expires_in:7200});
+  if(path==='debug_token')return meta({data:{is_valid:true,app_id:fixture.debugApp,type:fixture.debugType,user_id:fixture.subject,expires_at:fixture.expires,data_access_expires_at:fixture.expires,scopes:fixture.scopes}});
+  if(path==='me')return meta({id:fixture.wrongMe?'999999999':fixture.subject,name:'Facebook Test Owner',email:fixture.email});
+  if(path==='me/accounts')return meta({data:fixture.pages});
+  if(path==='111/posts')return meta({data:[{message:'Consultation PHP 500. Each consultation takes 30 minutes.',created_time:'2026-11-01T10:00:00Z'}]});
+  if(path==='111'){
+   const fields=url.searchParams.get('fields');if(fields==='id,name,link')return meta({id:'111',name:'Test Page One',link:'https://facebook.com/111'});
+   return meta({[fields||'about']:fields==='about'?'Consultation studio. Consultation PHP 500 for 30 minutes.':fields==='hours'?{}:null});
+  }
+  return meta({error:{code:100}},400);
+ }));
+});
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
+describe('OAuth state, provider verification and owner identity',()=>{
+ it('validates explicit configuration and uses fixed code-flow redirects with minimal permissions',async()=>{
+  expect(facebookReadiness().ready).toBe(true);expect(facebookReadiness({...env,HALODESK_BASE_URL:'https://halodesk.test/path'}).ready).toBe(false);
+  const login=await createFacebookFlow('login',null,'https://facebook.com/Page?secret=not-retained'),url=new URL(login.url);
+  expect(url.origin).toBe('https://www.facebook.com');expect(url.searchParams.get('response_type')).toBe('code');expect(url.searchParams.get('redirect_uri')).toBe('https://halodesk.test/api/auth/facebook/callback');expect(url.searchParams.get('scope')).toBe('public_profile,email');
+  const rows=await fixture.sql`SELECT * FROM facebook_oauth_transactions WHERE state_hash=${hashToken(url.searchParams.get('state')!)}`;expect(rows[0].source_hint).toBe('https://facebook.com/Page');expect(JSON.stringify(rows)).not.toContain(login.browser);
+  vi.stubEnv('META_FACEBOOK_CONFIG_ID','888');vi.stubEnv('META_FACEBOOK_LOGIN_CONFIG_ID','777');
+  expect(new URL((await createFacebookFlow('pages',null,'')).url).searchParams.get('config_id')).toBe('888');
+  expect(new URL((await createFacebookFlow('login',null,'')).url).searchParams.get('config_id')).toBe('777');
+ });
+ it('requires same-origin initiation and sets a Lax, HttpOnly short-lived browser binding',async()=>{
+  const bad=await start(new Request('https://halodesk.test/api/auth/facebook/start',{method:'POST',headers:{origin:'https://attacker.test'},body:'intent=login'}));expect(bad.status).toBe(403);expect(fixture.apiCalls).toHaveLength(0);
+  const form=new FormData();form.set('intent','pages');const good=await start(new Request('https://halodesk.test/api/auth/facebook/start',{method:'POST',headers:{origin:'https://halodesk.test'},body:form}));expect(good.status).toBe(303);
+  expect(good.cookies.get(FACEBOOK_FLOW_COOKIE)).toMatchObject({httpOnly:true,sameSite:'lax',maxAge:600});expect(good.headers.get('location')).not.toContain(env.META_FACEBOOK_APP_SECRET);
+ });
+ it('rejects wrong-browser state, consumes only once, and refuses expired flows',async()=>{
+  const flow=await createFacebookFlow('login',null,''),state=new URL(flow.url).searchParams.get('state')!;
+  await expect(consumeFacebookFlow(state,'x'.repeat(43))).rejects.toThrow('expired');expect(fixture.apiCalls).toHaveLength(0);
+  expect((await consumeFacebookFlow(state,flow.browser)).intent).toBe('login');await expect(consumeFacebookFlow(state,flow.browser)).rejects.toThrow('already used');
+  const expired=await createFacebookFlow('pages',null,'');const oldState=new URL(expired.url).searchParams.get('state')!;await fixture.sql`UPDATE facebook_oauth_transactions SET expires_at=now()-interval '1 second' WHERE state_hash=${hashToken(oldState)}`;
+  await expect(consumeFacebookFlow(oldState,expired.browser)).rejects.toThrow('expired');
+ });
+ it('handles declined authorization without exchanging a code or signing anyone in',async()=>{
+  const flow=await createFacebookFlow('login',null,'');fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+  const response=await callback(new Request(facebookConfig().redirectUri+'?state='+new URL(flow.url).searchParams.get('state')+'&error=access_denied&error_description=untrusted-secret'));
+  expect(response.status).toBe(303);expect(response.headers.get('location')).toBe('https://halodesk.test/connect/facebook?error=denied');expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();expect(fixture.apiCalls).toHaveLength(0);
+ });
+ it('checks token audience, USER type, expiry and the matching /me subject',async()=>{
+  fixture.debugApp='999';await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
+  fixture.debugApp='123456';fixture.debugType='SYSTEM_USER';await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
+  fixture.debugType='USER';fixture.expires=1;await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
+  fixture.expires=Math.floor(Date.now()/1000)+7200;fixture.wrongMe=true;await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
+ });
+ it('creates a passwordless owner without fabricating an email, grants no existing tenant membership, and bridges Strict cookies',async()=>{
+  const {owner,response}=await loggedIn('login');expect(owner.email).toBeNull();expect(owner.password_hash).toBeNull();expect(owner.force_password_change).toBe(false);
+  expect((await fixture.sql`SELECT 1 FROM business_memberships WHERE owner_user_id=${owner.id}`)).toHaveLength(0);
+  expect(response.cookies.get(OWNER_COOKIE)?.sameSite).toBe('strict');expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+  const body=await response.text();expect(body).toContain("history.replaceState");expect(body).toContain('location.replace("/owner")');expect(body).not.toContain('test-provider-code');expect(body).not.toContain('TEST_LONG_USER_TOKEN_PRIVATE');
+  expect(fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/me/accounts'))).toHaveLength(0);
+ });
+ it('never merges by matching email; linking needs the existing authenticated owner and survives absent Strict callback cookies',async()=>{
+  fixture.email='existing@example.com';const flow=await createFacebookFlow('login',null,'');fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+  const denied=await callback(new Request(facebookConfig().redirectUri+'?state='+new URL(flow.url).searchParams.get('state')+'&code=test-code'));
+  expect(denied.headers.get('location')).toContain('error=link_required');expect((await fixture.sql`SELECT * FROM owner_oauth_identities WHERE provider_subject=${fixture.subject}`)).toHaveLength(0);
+  const linked=await loggedIn('pages',localOwner);expect(linked.owner.id).toBe(localOwner.id);
+  expect((await fixture.sql`SELECT owner_user_id FROM owner_oauth_identities WHERE provider_subject=${fixture.subject}`)[0].owner_user_id).toBe(localOwner.id);
+ });
+ it('refuses linking an identity to another owner and denies disabled accounts',async()=>{
+  const first=await loggedIn('login');const flow=await createFacebookFlow('link',localOwner,'');fixture.cookies.clear();fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+  const conflict=await callback(new Request(facebookConfig().redirectUri+'?state='+new URL(flow.url).searchParams.get('state')+'&code=test-code'));expect(conflict.headers.get('location')).toContain('error=conflict');
+  await fixture.sql`UPDATE owner_users SET active=false WHERE id=${first.owner.id}`;
+  const next=await createFacebookFlow('login',null,'');fixture.cookies.clear();fixture.cookies.set(FACEBOOK_FLOW_COOKIE,next.browser);const blocked=await callback(new Request(facebookConfig().redirectUri+'?state='+new URL(next.url).searchParams.get('state')+'&code=test-code'));expect(blocked.cookies.get(OWNER_COOKIE)).toBeUndefined();
+ });
+ it('keeps owner login when Page permissions are declined, without fetching Page content',async()=>{
+  fixture.scopes=[];const {owner,response}=await loggedIn('pages');expect(owner.active).toBe(true);expect(await response.text()).toContain('/owner/facebook?error=permissions');
+  expect(fixture.apiCalls.some(c=>c.url.pathname.endsWith('/me/accounts'))).toBe(false);expect((await fixture.sql`SELECT * FROM owner_facebook_connections WHERE owner_user_id=${owner.id}`)).toHaveLength(0);
+ });
+});
+describe('encrypted Page access, private review and safe workspace creation',()=>{
+ it('authenticates encrypted tokens to their owner/Page context and keeps them out of the browser response',async()=>{
+  const secret='TEST_TOKEN_NEVER_PUBLIC';const sealed=sealFacebookToken(secret,'owner-a:page:111');expect(sealed).not.toContain(secret);expect(openFacebookToken(sealed,'owner-a:page:111')).toBe(secret);
+  expect(()=>openFacebookToken(sealed,'owner-b:page:111')).toThrow('Reconnect');expect(()=>openFacebookToken(sealed.slice(0,-2)+'xx','owner-a:page:111')).toThrow('Reconnect');
+  const {owner}=await loggedIn();const result=await (await pagesStatus(new Request('https://halodesk.test/api/owner/facebook'))).json();expect(result.pages).toEqual([{id:'111',name:'Test Page One',category:'Studio'}]);
+  for(const forbidden of ['TEST_PAGE_TOKEN_PRIVATE','TEST_LONG_USER_TOKEN_PRIVATE',env.META_FACEBOOK_APP_SECRET,env.META_TOKEN_ENCRYPTION_KEY])expect(JSON.stringify(result)).not.toContain(forbidden);
+  const stored=(await fixture.sql`SELECT user_token_encrypted FROM owner_facebook_connections WHERE owner_user_id=${owner.id}`)[0];expect(stored.user_token_encrypted).not.toContain('TEST_LONG');
+ });
+ it('never follows provider pagination URLs outside the fixed Graph endpoint',async()=>{
+  const calls:URL[]=[];vi.stubGlobal('fetch',vi.fn(async(input:URL)=>{calls.push(new URL(input));return meta(calls.length===1?{data:[],paging:{next:'http://169.254.169.254/metadata',cursors:{after:'cursor-safe'}}}:{data:[]});}));
+  expect((await managedFacebookPages('TEST_TOKEN_PRIVATE')).pages).toEqual([]);expect(calls).toHaveLength(2);expect(calls.every(c=>c.origin==='https://graph.facebook.com'&&c.pathname==='/v99.0/me/accounts')).toBe(true);
+ });
+ it('requires Page ownership and consent before any Graph/AI import, and isolates other owners',async()=>{
+  const a=await loggedIn();fixture.subject=String(++sequence);fixture.pages=[{id:'222',name:'Other Page',category:'Studio',access_token:'TEST_OTHER_PAGE_TOKEN'}];const b=await loggedIn();
+  fixture.apiCalls=[];expect((await pageImport(json('/api/owner/facebook/import',{pageId:'111',consent:true}))).status).toBe(403);
+  expect((await pageImport(json('/api/owner/facebook/import',{pageId:'222',consent:false}))).status).toBe(400);expect(fixture.apiCalls).toHaveLength(0);expect(fixture.aiCalls).toBe(0);
+  expect((await (await pagesStatus(new Request('https://halodesk.test/api/owner/facebook'))).json()).pages.map((p:any)=>p.id)).toEqual(['222']);expect(a.owner.id).not.toBe(b.owner.id);
+ });
+ it('creates a review-only owner-bound preview, not public knowledge, even when anonymous previews are off',async()=>{
+  const data=await imported();expect(data.preview.source_provider).toBe('facebook');expect(data.preview.reviewed).toBe(false);expect(fixture.aiCalls).toBe(1);
+  expect((await fixture.sql`SELECT 1 FROM business_memberships WHERE owner_user_id=${data.owner.id}`)).toHaveLength(0);
+  const cookieReq=new Request('https://halodesk.test/api/preview',{headers:{cookie:PREVIEW_COOKIE+'='+data.previewToken}});expect((await getPreview(cookieReq)).owner_user_id).toBe(data.owner.id);
+  fixture.cookies.clear();await expect(getPreview(cookieReq)).rejects.toThrow('owner account');
+  const other=(await fixture.sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES(NULL,'Other Owner',NULL,false) RETURNING *`)[0];fixture.cookies.set(OWNER_COOKIE,await makeOwnerToken(other));await expect(getPreview(cookieReq)).rejects.toThrow('owner account');
+ });
+ it('requires review and explicit creation, stages knowledge without publishing, and makes retries idempotent',async()=>{
+  const data=await imported();const create=(revision:number)=>json('/api/owner/facebook/workspace',{revision,confirmed:true,name:'Reviewed Business',timezone:'Asia/Manila'},'POST',data.previewToken);
+  expect((await workspace(create(data.preview.revision))).status).toBe(409);
+  const approved=await review(json('/api/preview',{revision:data.preview.revision,reviewed:true,draft:data.preview.draft},'PATCH',data.previewToken));expect(approved.status).toBe(200);const current=await approved.json();expect(current.source_provider).toBe('facebook');
+  expect((await workspace(create(data.preview.revision))).status).toBe(409);
+  const created=await workspace(create(current.revision));expect(created.status).toBe(200);const result=await created.json();
+  const business=(await fixture.sql`SELECT * FROM businesses WHERE slug=${result.slug}`)[0];expect(business.hours_verified).toBe(false);expect(business.open_days).toEqual([]);
+  expect((await fixture.sql`SELECT * FROM services WHERE business_id=${business.id}`)).toHaveLength(0);
+  expect((await fixture.sql`SELECT status FROM import_jobs WHERE business_id=${business.id}`)[0].status).toBe('review');
+  expect((await fixture.sql`SELECT plan,status FROM business_entitlements WHERE business_id=${business.id}`)[0]).toMatchObject({plan:'free',status:'active'});
+  const retry=await workspace(create(current.revision));expect(retry.status).toBe(200);expect(await retry.json()).toMatchObject({slug:result.slug,existing:true});
+ });
+ it('disconnects only the current owner Page tokens and private imports while keeping owner identity',async()=>{
+  const data=await imported();const response=await disconnect(new Request('https://halodesk.test/api/owner/facebook',{method:'DELETE',headers:{origin:'https://halodesk.test'}}));expect(response.status).toBe(200);
+  expect((await fixture.sql`SELECT 1 FROM owner_facebook_connections WHERE owner_user_id=${data.owner.id}`)).toHaveLength(0);expect((await fixture.sql`SELECT 1 FROM owner_oauth_identities WHERE owner_user_id=${data.owner.id}`)).toHaveLength(1);expect(await getOwner()).not.toBeNull();
+ });
+});
+describe('existing owner and admin compatibility',()=>{
+ it('does not accept a local password for a Facebook-only owner',async()=>{
+  fixture.email='facebook-only@example.com';const login=await loggedIn('login');expect(login.owner.password_hash).toBeNull();
+  const response=await ownerPasswordLogin(json('/api/owner/login',{email:fixture.email,password:'arbitrary-password-123'}));expect(response.status).toBe(401);
+ });
+ it('requires platform admin authorization to assign/revoke a no-email owner by account ID',async()=>{
+  const login=await loggedIn('login'),body={action:'assign',ownerId:login.owner.id,slug:'demo-dental'};
+  expect((await adminOwners.POST(json('/api/admin/owners',body))).status).toBe(401);
+  fixture.cookies.set(ADMIN_COOKIE,await makeToken());expect((await adminOwners.POST(json('/api/admin/owners',body))).status).toBe(200);
+  expect((await adminOwners.DELETE(json('/api/admin/owners',{ownerId:login.owner.id,slug:'demo-dental'},'DELETE'))).status).toBe(200);
+  expect((await fixture.sql`SELECT active FROM business_memberships WHERE owner_user_id=${login.owner.id}`)[0].active).toBe(false);
+ });
+ it('refuses a linking callback after the initiating owner session version changed',async()=>{
+  const pending=(await fixture.sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES(NULL,'Pending Owner','test-unused-hash',false) RETURNING *`)[0];
+  const flow=await createFacebookFlow('link',pending,'');await fixture.sql`UPDATE owner_users SET token_version=token_version+1 WHERE id=${pending.id}`;
+  fixture.cookies.clear();fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+  const response=await callback(new Request(facebookConfig().redirectUri+'?state='+new URL(flow.url).searchParams.get('state')+'&code=test-code'));
+  expect(response.headers.get('location')).toContain('error=account');expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
+  expect((await fixture.sql`SELECT * FROM owner_oauth_identities WHERE owner_user_id=${pending.id}`)).toHaveLength(0);
+ });
+});
+describe('signed Meta deauthorization',()=>{
+ it('rejects forged signatures and processes valid revocation once without replaying it after a reconnect',async()=>{
+  const data=await imported();
+  function request(raw:string){return new Request('https://halodesk.test/api/auth/facebook/deauthorize',{method:'POST',body:new URLSearchParams({signed_request:raw})});}
+  expect((await deauthorize(request('forged.invalid'))).status).toBe(403);expect(await getOwner()).not.toBeNull();
+  const payload=Buffer.from(JSON.stringify({algorithm:'HMAC-SHA256',user_id:fixture.subject,issued_at:Math.floor(Date.now()/1000)})).toString('base64url');const signature=createHmac('sha256',env.META_FACEBOOK_APP_SECRET).update(payload).digest('base64url');const raw=signature+'.'+payload;
+  vi.stubEnv('HALODESK_FACEBOOK_ENABLED','false');
+  expect((await deauthorize(request(raw))).status).toBe(200);expect(await getOwner()).toBeNull();
+  expect((await fixture.sql`SELECT 1 FROM owner_facebook_pages WHERE owner_user_id=${data.owner.id}`)).toHaveLength(0);
+  vi.stubEnv('HALODESK_FACEBOOK_ENABLED','true');
+  const reconnected=await loggedIn();expect(reconnected.owner.id).toBe(data.owner.id);expect(await getOwner()).not.toBeNull();
+  expect((await deauthorize(request(raw))).status).toBe(200);expect(await getOwner()).not.toBeNull();
+  expect((await fixture.sql`SELECT 1 FROM owner_facebook_connections WHERE owner_user_id=${data.owner.id}`)).toHaveLength(1);
+ });
+});

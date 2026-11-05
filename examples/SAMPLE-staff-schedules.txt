@@ -1,0 +1,5 @@
+Business weekly staff schedule (Asia/Manila)
+The salon is open Monday through Saturday, 09:00 to 18:00.
+Employee Maria works Monday to Friday, 09:00-17:00.
+Employee Ben works Tuesday to Saturday, 10:00-18:00.
+This is a recurring weekly schedule, not individual bookings.

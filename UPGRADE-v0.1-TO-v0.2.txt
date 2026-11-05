@@ -1,0 +1,35 @@
+HALODESK AI v0.2 — PINAKA-IMPORTANTENG UPGRADE STEPS
+
+Existing v0.1 admin mo? Hindi mo kailangang gumawa ng bagong admin account.
+
+1. BACKUP muna ang Neon database at original project folder.
+2. I-extract ang v0.2 ZIP sa bagong folder. HUWAG i-overwrite ang .env.local.
+3. Neon SQL Editor: i-run ang "db/migrate-v0.2.sql" sa EXISTING HaloDesk DB.
+   HUWAG i-drop ang tables at HUWAG burahin ang database.
+4. Kopyahin ang .env.local ng v0.1 papunta sa v0.2 folder.
+   Panatilihin ang DATABASE_URL, ADMIN_PASSWORD, ADMIN_SESSION_SECRET.
+5. PowerShell sa v0.2 folder:
+      npm install
+      npm run typecheck
+      npm run test:security
+      npm run dev
+6. Buksan ang http://localhost:3000/login, same admin password.
+7. Sa /dashboard, piliin ang negosyo -> scroll pababa -> Business owner accounts.
+8. Create owner: name, email, temporary password (12+ characters).
+9. Sa ibang browser/incognito: http://localhost:3000/owner/login
+10. Login bilang owner, magpalit ng temporary password, buksan ang /owner.
+11. Test na hindi ma-access ng owner ang ibang business slug/records.
+12. Kung okay, saka i-deploy ang code sa Netlify (same environment vars).
+
+NEW URLs:
+  /owner/login                      = login ng business client
+  /owner                            = listahan ng sarili niyang negosyo
+  /owner/[slug]                     = settings / services
+  /owner/[slug]/bookings            = private appointments
+  /owner/[slug]/conversations       = private AI chat inbox (read-only)
+  /login                            = existing PLATFORM ADMIN login
+
+IMPORTANTE: v0.2 is a development release. Hindi pa production security audited.
+Kung mag-error ang /dashboard/[slug], tiyaking na-run ang migrate-v0.2.sql
+bago i-run ang bagong code. Huwag ilagay sa chat ang API keys, passwords,
+o Neon connection strings.

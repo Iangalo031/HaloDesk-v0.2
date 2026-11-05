@@ -1,0 +1,75 @@
+> **v0.6 Facebook OAuth + owner login:** Start with [FACEBOOK-OAUTH-v0.6-SETUP.md](FACEBOOK-OAUTH-v0.6-SETUP.md). This release needs a staged development migration and your own Meta app configuration. Existing password login and approved v12.6 design are preserved.
+
+# HaloDesk AI v0.5.1 — real extraction, tech-grid reveal and neuron lights
+
+For this visual update, read `MOTION-UPDATE-v0.5.1.md`: the first-load tech-grid reveal is restored and the existing brain has sequential upward neuron lights.
+
+The approved **v12.6 landing artwork, lavender palette, hero geometry, tech-grid animation and Free/Growth/Scale pricing** are retained. This is an updated Next.js project, not a public deployment or a finished production certification.
+
+## What now works in source
+
+- **Website → review → AI preview:** public HTML reader with DNS pinning, private-address and redirect checks, robots restrictions, page/byte/time budgets, durable request limits, one-hour private sessions, source excerpts and an editable knowledge review. “Try my AI” calls the server; it never substitutes a fictional business for a submitted URL.
+- **Real files:** PDF selectable text, DOCX, XLSX, CSV, TXT, JSON and JPG/PNG/WebP vision inputs use the same import engine as the owner portal. The UI accepts one document or up to three images. Legacy DOC/XLS need conversion; scanned PDFs need clear image uploads. No PowerPoint/GIF support is advertised.
+- **Review before publishing:** public review enables only a private chatbot. An authenticated owner must import that draft into their own workspace and separately approve it. All owner imports wait for review, including imports with no ambiguity. Draft edits have revision checks. Publishing the catalog and import result is transactional. Existing conflicts remain unchanged unless explicitly approved for update.
+- **Grounded replies:** AI selects reviewed/published fact IDs. The server renders facts and actual availability results; it discards free-form invented business claims. Unknown details go to staff. This deliberately favors faithful source wording over unconstrained paraphrasing.
+- **Bookings:** existing staff schedules, timezone validation, real availability, exclusion constraints, calendar management, rescheduling and cancellation are retained. AI bookings now require a signed, five-minute customer confirmation. Replaying that confirmation cannot create a duplicate. The month grid bug that omitted most dates is fixed.
+- **Inbox and summaries:** owner takeover/replies/resume are retained; human mode bypasses AI. A takeover during AI generation suppresses the pending AI reply. Owners can generate cached summaries from the actual tenant transcript.
+- **Knowledge management:** editable published FAQs/policies, Smart Import corrections, future-message Learning Center and audit history. Learning remains opt-in and requires owner approval by default.
+- **Access limits:** admin-managed seven-day trials (30 distinct AI conversations), Free 30/month, Growth 1,200/month, Scale 5,000/month. Existing businesses keep their previous 150 daily AI-request limit until explicitly assigned a plan. That daily safety cap also applies to assigned plans. Human inbox access remains available after an AI cap/trial expiry. No checkout or billing is active.
+- **Existing authentication:** owner memberships, forced password changes and platform admin authentication retained. Revocation now deactivates membership while preserving import audit history.
+
+## Start on a development database
+
+Use Node **22.16+ or 24 LTS**, with the same Next.js version retained from the upload.
+
+```powershell
+npm ci
+Copy-Item .env.example .env.local
+```
+
+Keep your own existing `.env.local` if it already exists. Add credentials there; never put them in browser code or share them in screenshots.
+
+For an **existing v0.4.2 development database**, run only `db/migrate-v0.5.sql` in its SQL editor. Do not run `schema.sql` on an existing production database. No production migration was run during this development work.
+
+For a completely empty disposable database, use this order:
+
+1. `db/schema.sql` (includes an explicitly named sample dental tenant).
+2. `db/migrate-v0.3.sql`.
+3. `db/migrate-v0.4.sql`.
+4. `db/migrate-v0.4.2.sql`.
+5. `db/migrate-v0.5.sql`.
+
+Set `DATABASE_URL`, `OPENAI_API_KEY`, `ADMIN_PASSWORD` (at least 12 characters) and a random `ADMIN_SESSION_SECRET` (at least 32 characters). Choose models available in your OpenAI account. Set `HALODESK_PUBLIC_PREVIEW_ENABLED=true` only in the development environment when ready to exercise live previews. It is off in the example configuration.
+
+`HALODESK_TRUST_PROXY` must match an ingress that overwrites its client-IP header (`netlify` or `cloudflare`). Leave it blank locally: anonymous requests then share a conservative source limit. Set provider spending caps and deployment ingress limits before launch.
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+npm run dev
+```
+
+Visit `http://localhost:3000`, `/login`, and `/owner/login`. The existing administrator provisions owners and assigns businesses. Self-service signup, social login and payment collection are not included.
+
+## Exercise the live workflow
+
+1. Paste a public business website, or choose a supported business file. The page discloses AI processing; file upload requires explicit permission acknowledgement.
+2. Review source text and every extracted field. Correct or remove uncertain facts, including ambiguous currencies. Approve the private preview.
+3. Ask a service/price question and an unknown question. The unknown answer must refer to staff. Public previews cannot book appointments or contact staff.
+4. Sign in as an owner, select an assigned business, and choose **Use reviewed website / file preview** in Smart Import. Review again, resolve desired conflicts, and explicitly publish.
+5. Confirm business hours, service prices/currencies/durations and staff schedules. New businesses have no default service and their placeholder hours are not treated as verified.
+6. Test `/b/YOUR-SLUG`: availability, the booking review and confirmation, inbox takeover, staff reply, return to AI, reschedule/cancel, and conversation summary.
+7. In the admin business screen, explicitly assign trial/plan limits if wanted. This changes access only and never charges money.
+
+## Facebook and blocked websites
+
+There is **no Meta OAuth/Page connection in this package**. Facebook domains and short links are rejected before crawling, including redirect targets. The UI explains the need for authorized, permitted Meta access and offers uploads of your own Page screenshots/menu/documents. It does not scrape signed-in pages, bypass access controls, or import Messenger history. A production Meta connector would need its own approved permissions and tenant-scoped authorization flow.
+
+JavaScript-only sites, robots exclusions, login walls, unavailable IPv4, blocked responses or unreadable pages may prevent extraction. These produce a real error and an upload alternative. The landing’s **Try an example** control remains a clearly labeled fictional, scripted example, separate from real imports.
+
+## Verification and remaining launch work
+
+See `DEVELOPMENT-REPORT.md` for the inspected features, fixes, automated checks and limits. The external OpenAI/Neon/mail services were not exercised with live credentials. Browser desktop/mobile visual validation is pending because the available preview launcher supplied incompatible command-line arguments to Next.js. Production approval should follow those checks and the operational work in the report.
+
+The pricing amounts remain the approved illustrative marketing display. They are not active billing rates. The privacy page remains marked as an incomplete policy template.

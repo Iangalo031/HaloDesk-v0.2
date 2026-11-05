@@ -1,0 +1,101 @@
+/* HaloDesk v12 — subtle grid-to-interface rendering, keeping approved v10 composition. */
+.tech-grid{
+  position:fixed;top:0;left:0;width:100%;height:100%;
+  pointer-events:none;z-index:0;opacity:.55;
+  mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.75) 34%,transparent 84%);
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.75) 34%,transparent 84%);
+}
+.grid-softlight{
+  position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:radial-gradient(ellipse 330px 260px at var(--mouse-x,68%) var(--mouse-y,24%),rgba(115,93,245,.08),transparent 78%);
+}
+.grid-intro-scan{
+  position:fixed;inset:-35vh 0 auto;height:38vh;pointer-events:none;z-index:5;
+  opacity:0;background:linear-gradient(180deg,transparent,rgba(153,129,255,.16),transparent);
+  transform:translateY(-50vh);
+}
+body.grid-playing .grid-intro-scan{animation:halodeskScreenScan 1.55s .04s cubic-bezier(.28,.78,.22,1) both}
+.site-shell{position:relative;z-index:1}
+/* Source-to-final reconstruct: pixels drift in from lattice, then typography and panels resolve. */
+[data-assemble]{position:relative}
+[data-assemble].assembling,
+[data-scroll-assemble].assembling{
+  animation:halodeskAssemble .94s var(--assemble-delay,0s) cubic-bezier(.21,.8,.25,1) both;
+}
+[data-scroll-assemble]{position:relative}
+.pixel-field{
+  position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:6;border-radius:inherit;
+  opacity:1;
+}
+.pixel-field::before{
+  content:"";position:absolute;inset:0;
+  background-image:linear-gradient(rgba(102,75,240,.22) 1px,transparent 1px),linear-gradient(90deg,rgba(102,75,240,.22) 1px,transparent 1px);
+  background-size:19px 19px;
+  box-shadow:inset 0 0 24px rgba(112,82,248,.08);
+  animation:halodeskGridDissolve 1.06s var(--assemble-delay,0s) ease both;
+}
+.pixel-field::after{
+  content:"";position:absolute;left:0;right:0;top:0;height:16%;
+  background:linear-gradient(180deg,transparent,rgba(147,122,255,.40),rgba(255,255,255,.18),transparent);
+  border-bottom:1px solid rgba(121,95,245,.45);
+  box-shadow:0 8px 20px rgba(113,84,248,.18);
+  animation:halodeskTrace .94s var(--assemble-delay,0s) cubic-bezier(.25,.7,.3,1) both;
+}
+.pixel-field .pixel{
+  position:absolute;left:var(--px);top:var(--py);
+  width:4px;height:4px;border-radius:1px;
+  background:linear-gradient(135deg,#d7cfff,#7757f0);
+  box-shadow:0 0 7px rgba(107,75,242,.34);
+  animation:halodeskPixel .85s calc(var(--assemble-delay,0s) + var(--pd,0s)) ease-out both;
+}
+@keyframes halodeskAssemble{
+  0%{opacity:0;filter:blur(14px) saturate(.6);transform:translate3d(0,20px,0) scale(.988);clip-path:inset(0 0 98% 0 round 8px)}
+  28%{opacity:.42;filter:blur(7px) saturate(.85);clip-path:inset(0 0 63% 0 round 8px)}
+  64%{opacity:.93;filter:blur(2px) saturate(1.08);clip-path:inset(0 0 12% 0 round 4px)}
+  100%{opacity:1;filter:none;transform:none;clip-path:inset(0 0 0 0)}
+}
+@keyframes halodeskPixel{
+  0%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(2.1)}
+  28%{opacity:.72}
+  68%{opacity:.7;transform:translate(0,0) scale(1)}
+  100%{opacity:0;transform:translate(0,0) scale(.2)}
+}
+@keyframes halodeskTrace{
+  0%{opacity:0;transform:translateY(-130%)}
+  18%{opacity:.8}
+  88%{opacity:.25}
+  100%{opacity:0;transform:translateY(680%)}
+}
+@keyframes halodeskGridDissolve{
+  0%{opacity:.78;mask-image:linear-gradient(#000,#000)}
+  57%{opacity:.5}
+  100%{opacity:0}
+}
+@keyframes halodeskScreenScan{
+  0%{opacity:0;transform:translateY(-40vh)}
+  30%{opacity:.55}
+  100%{opacity:0;transform:translateY(115vh)}
+}
+.replay-intro{
+  position:fixed;bottom:18px;left:20px;z-index:35;
+  border:1px solid rgba(130,111,232,.28);border-radius:999px;
+  background:rgba(255,255,255,.88);backdrop-filter:blur(12px);
+  color:#5f43dc;box-shadow:0 8px 26px rgba(62,47,127,.13);
+  padding:10px 14px;font-size:12px;font-weight:750;
+  display:inline-flex;align-items:center;gap:7px;
+  transition:transform .18s ease, background .18s ease;
+}
+.replay-intro:hover{background:#fff;transform:translateY(-2px)}
+@media(max-width:700px){
+  .tech-grid{opacity:.30}
+  .replay-intro{bottom:12px;left:12px;padding:9px 12px}
+  .replay-intro span{font-size:11px}
+  [data-assemble].assembling,[data-scroll-assemble].assembling{animation-duration:.76s}
+}
+@media(prefers-reduced-motion:reduce){
+  .tech-grid{opacity:.13}
+  .pixel-field,.grid-intro-scan{display:none!important}
+  [data-assemble].assembling,[data-scroll-assemble].assembling{animation:none!important;opacity:1!important;clip-path:none!important;transform:none!important;filter:none!important}
+}
+
+

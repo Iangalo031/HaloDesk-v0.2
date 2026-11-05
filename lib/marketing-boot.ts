@@ -1,0 +1,3 @@
+/** Runs while the head is parsed, before React or downloaded interaction scripts. */
+export const marketingBootstrap=String.raw`(()=>{if(window.__haloDeskMarketingBoot)return;const boot=window.__haloDeskMarketingBoot={ready:false,pending:null};document.addEventListener('submit',event=>{const form=event.target;if(form instanceof HTMLFormElement&&form.id==='previewForm'&&!boot.ready){event.preventDefault();event.stopImmediatePropagation();boot.pending=form;const feedback=document.getElementById('formError');if(feedback){feedback.hidden=false;feedback.textContent='Preparing HaloDesk…';}}},true);})();`;
+export type MarketingBoot={ready:boolean;pending:HTMLFormElement|null};

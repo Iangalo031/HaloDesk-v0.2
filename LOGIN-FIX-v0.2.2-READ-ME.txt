@@ -1,0 +1,45 @@
+# HaloDesk v0.2.2 — Local admin login fix
+
+**This builds on the v0.2.1 TypeScript hotfix.** It keeps the v0.2 owner accounts, business settings, bookings and chat implementation.
+
+## What was broken
+
+- v0.2.1 incremented the IP login counter *before validating the password*. Even successful login attempts consumed the 12/hour limit.
+- The login page called `router.push('/dashboard')` and `router.refresh()` in immediate succession, which could result in confusing navigation behavior. v0.2.2 uses a hard navigation after successful cookie creation.
+- v0.1 and v0.2 shared a session cookie name on localhost, which could collide if both servers ran on different ports. v0.2.2 uses a distinct admin cookie. Old admin sessions must sign in again.
+
+## Patch existing installation (easiest)
+
+1. Stop Next.js with Ctrl+C. Back up your current folder.
+2. From this ZIP, **copy only these three files** to the same relative paths in your existing HaloDesk-v0.2 directory:
+   - `app/api/admin/login/route.ts`
+   - `components/AdminLogin.tsx`
+   - `lib/auth.ts`
+3. Optional: copy `scripts/diagnose-local-login.mjs` to a `scripts` folder for local diagnostics.
+4. Keep your existing `.env.local` and Neon database exactly as they are. **Do not paste your secrets to anyone.**
+5. Rename any backup files inside `lib` from `.ts` to `.txt` to prevent TypeScript from compiling old code, e.g. `lib/credentialsbckup.ts`.
+6. From your project directory:
+
+   ```powershell
+   npm run typecheck
+   npm run test:security
+   Remove-Item -Recurse -Force .next -ErrorAction SilentlyContinue
+   npm run dev
+   ```
+
+7. Check the actual port printed by Next.js (may be 3001 instead of 3000). Use that **exact** URL with `/login`. If other HaloDesk dev servers are running, close them to avoid confusion.
+8. Open a fresh InPrivate window to avoid cached sessions. Sign in using the original ADMIN_PASSWORD from `.env.local` (12+ chars).
+
+## Optional diagnostics
+
+After copying the diagnostics script, run in PowerShell:
+
+```powershell
+node --env-file=.env.local scripts/diagnose-local-login.mjs
+```
+
+The script checks config presence, password/secret length and whether your Neon DB and required tables are accessible. **It never prints the password, API key or database URL.** If all checks are green but login still fails, open browser DevTools → Network → `/api/admin/login` and note only the HTTP status code; also check the local terminal for `Login error` messages, omitting secrets.
+
+Status hints: `401` bad admin password; `429` too many *failed* attempts; `503` environment/session or database problem; `200` valid login (expect a hard navigation to `/dashboard`). If `200` then `/dashboard` shows an error, inspect Neon connectivity and DB migrations. `200` followed by a redirect back to login may mean the cookie was blocked, or you're switching between localhost and 127.0.0.1 or multiple ports.
+
+**Testing note:** project source checks have been run. Full Next.js build/integration requires `npm install` and your own environment. This patch does not bypass authentication or change any database records.
