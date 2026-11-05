@@ -8,7 +8,7 @@
   on($('#fileDropTarget'),'click',()=>{open();browse();});on($('#openFileFromHero'),'click',()=>{open();browse();});on($('#closeImportDrawer'),'click',close);on(backdrop,'click',close);on(zone,'click',browse);on($('#browseFiles'),'click',browse);
   on(zone,'keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();browse();}});
   on(document,'keydown',e=>{if(e.key==='Escape'&&!drawer.hidden)close();});on(document,'halodesk:review',()=>{results.hidden=true;});on(document,'halodesk:open-import',open);on(document,'halodesk:close-import',close);
-  on(document,'halodesk:import-error',e=>{const p=document.createElement('p');p.setAttribute('role','alert');p.textContent=e.detail;results.append(p);});
+  on(document,'halodesk:import-error',e=>{const p=document.createElement('p');p.setAttribute('role','alert');p.textContent=e.detail.message;if(e.detail.signIn){const link=document.createElement('a');link.href='/owner/login';link.textContent='Sign in to HaloDesk';p.append(document.createTextNode(' '),link);}results.append(p);});
   [$('#fileDropTarget'),zone].forEach(el=>{for(const type of ['dragenter','dragover','dragleave','drop'])on(el,type,e=>{e.preventDefault();e.stopPropagation();el.classList.toggle('drag-active',type==='dragenter'||type==='dragover');if(type==='drop'){open();select(e.dataTransfer.files);}});});
   on(input,'change',e=>{select(e.target.files);input.value='';});
   function select(files){if(!files?.length)return;document.dispatchEvent(new CustomEvent('halodesk:clear-review'));results.hidden=false;results.replaceChildren();const list=[...files];

@@ -1,6 +1,7 @@
 import {NextResponse} from 'next/server';
 import OpenAI from 'openai';
 import {db} from '@/lib/db';
+import {reserveOwnerPreviewReply} from '@/lib/owner-preview';
 import {getPreview} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts,renderVerifiedReply} from '@/lib/verified-facts';
@@ -20,6 +21,7 @@ export async function POST(req:Request){
     AND (busy_until IS NULL OR busy_until<now()) RETURNING id`;
   if(!claimed.length)throw new RequestError('Preview is busy or its 20-message limit has been reached.',429);
   lease=session.id;
+  await reserveOwnerPreviewReply(session);
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   // AI selects verified facts; the server renders the answer so new prices/hours cannot be fabricated.

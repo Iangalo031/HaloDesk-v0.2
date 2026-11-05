@@ -1,4 +1,4 @@
-import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
+import {beforeAll,afterAll,beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {PGlite} from '@electric-sql/pglite';
 import {btree_gist} from '@electric-sql/pglite/contrib/btree_gist';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
@@ -35,7 +35,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -105,6 +105,41 @@ describe('private real preview workflow with stubbed external AI and fetch',()=>
   const bad=new Request('https://halodesk.test/api/preview',{method:'POST',headers:{origin:'https://bad.test'},body:'{}'});expect((await publicPreview.POST(bad)).status).toBe(403);
   const sql=fixture.sql;await sql`UPDATE rate_limits SET hits=5 WHERE key LIKE 'preview-source:%'`;
   expect((await publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}))).status).toBe(429);expect(fixture.calls).toBe(0);
+ });
+});
+describe('invited owner preview',()=>{
+ afterEach(()=>vi.unstubAllEnvs());
+ it('requires an invited owner, isolates the preview, and limits paid calls across requests',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_PREVIEW_ENABLED','false');
+  vi.stubEnv('HALODESK_OWNER_PREVIEW_ENABLED','true');
+  vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','');
+  const sql=fixture.sql;
+  await sql`DELETE FROM rate_limits WHERE key LIKE 'preview-%'`;
+  const importSite=()=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}));
+  const anonymous=await importSite();
+  expect(anonymous.status).toBe(401);expect((await anonymous.json()).code).toBe('PREVIEW_OWNER_REQUIRED');
+  await signIn();
+  const uninvited=await importSite();
+  expect(uninvited.status).toBe(403);expect((await uninvited.json()).code).toBe('PREVIEW_BETA_REQUIRED');
+  expect(fixture.calls).toBe(0);
+  vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','OWNER@example.com');
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect((await importSite()).status).toBe(429);expect(fixture.calls).toBe(1);
+  const read=()=>publicPreview.GET(new Request('https://halodesk.test/api/preview',{headers:{cookie}}));
+  const another=(await sql`INSERT INTO owner_users(email,display_name,force_password_change) VALUES('another-beta@example.com','Other Owner',false) RETURNING *`)[0];
+  fixture.cookie=await makeOwnerToken(another);
+  expect((await read()).status).toBe(403);
+  await signIn();expect((await read()).status).toBe(200);
+  const review=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie));
+  expect(review.status).toBe(200);
+  ai({fact_ids:[3],needs_staff:false,intent:'facts'});
+  for(let i=0;i<10;i++){
+   expect((await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie))).status).toBe(200);
+  }
+  expect((await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie))).status).toBe(429);
+  expect(fixture.calls).toBe(11);
  });
 });
 describe('booking, human takeover and summaries',()=>{

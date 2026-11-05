@@ -8,13 +8,15 @@ import {structureImport,validateImport} from '@/lib/import-engine';
 import {boundedRequest,boundedJson,hashToken,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
+import {requireOwnerPreviewAccess,reserveOwnerPreview} from '@/lib/owner-preview';
 import {previewConfiguration} from '@/lib/preview-config';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 function configured(){
  const config=previewConfiguration();
- if(!config.enabled)throw new RequestError('Live website and file analysis is turned off for this installation. The site owner needs to enable it. You can still try the labeled example demo.',503,'PREVIEW_DISABLED');
+ if(!config.enabled&&!config.ownerEnabled)throw new RequestError('Live website and file analysis is turned off for this installation. The site owner needs to enable it. You can still try the labeled example demo.',503,'PREVIEW_DISABLED');
  if(!config.ready)throw new RequestError('Live website and file analysis needs server setup. Please contact the site owner or try the labeled example demo.',503,'PREVIEW_NOT_CONFIGURED');
+ return config;
 }
 export async function GET(req:Request){try{return NextResponse.json(publicPreview(await getPreview(req)),{headers:noStore});}catch(e){return apiError(e);}}
 export async function POST(req:Request){
@@ -29,7 +31,8 @@ export async function POST(req:Request){
    if(body.consent!==true||typeof body.url!=='string')throw new RequestError('Confirm that you may submit this business information for AI analysis.');
    try{websiteUrl=validatePublicWebsiteUrl(body.url).toString();}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
   }
-  configured();
+  const config=configured();
+  const owner=config.ownerEnabled?await requireOwnerPreviewAccess():null;
   await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
   let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],truncated=false;
   if(isJson){
@@ -48,6 +51,7 @@ export async function POST(req:Request){
    }catch(e){throw new RequestError(e instanceof Error?e.message:'File cannot be read.',422,'FILE_UNREADABLE');}
   }
   const business={name:'Business being reviewed',category:'Unknown; use source only',ai_tier:'default'} as Business;
+  if(owner)await reserveOwnerPreview(owner.id,'import');
   const draft=await structureImport(business,text,undefined,undefined,photos);
   if(!draft.business.description&&!draft.services.length&&!draft.faqs.length&&!draft.staff.length&&!draft.business.open_time)
    throw new RequestError('No readable business information was found. Upload a menu, business document or clear screenshot instead.',422,'NO_BUSINESS_DATA');
@@ -56,9 +60,14 @@ export async function POST(req:Request){
   const token=randomBytes(32).toString('hex'),sql=db();
   // Expired anonymous data is never served, and is removed in bounded batches.
   await sql`DELETE FROM preview_sessions WHERE id IN (SELECT id FROM preview_sessions WHERE expires_at<now() LIMIT 100)`;
-  const rows=await sql`INSERT INTO preview_sessions(token_hash,draft,sources,excerpt)
-   VALUES(${hashToken(token)},${JSON.stringify(draft)}::jsonb,${JSON.stringify(sources)}::jsonb,${text.slice(0,42000)})
-   RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;
+  const draftJson=JSON.stringify(draft),sourceJson=JSON.stringify(sources),excerpt=text.slice(0,42000),tokenHash=hashToken(token);
+  const rows=owner
+   ? await sql`INSERT INTO preview_sessions(token_hash,draft,sources,excerpt,owner_user_id)
+      VALUES(${tokenHash},${draftJson}::jsonb,${sourceJson}::jsonb,${excerpt},${owner.id})
+      RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`
+   : await sql`INSERT INTO preview_sessions(token_hash,draft,sources,excerpt)
+      VALUES(${tokenHash},${draftJson}::jsonb,${sourceJson}::jsonb,${excerpt})
+      RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;
   const response=NextResponse.json(publicPreview(rows[0] as any),{headers:noStore});
   response.cookies.set(PREVIEW_COOKIE,token,{httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/',maxAge:3600});
   return response;

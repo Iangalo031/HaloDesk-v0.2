@@ -47,8 +47,9 @@
       try{const response=await fetch('/api/preview',{method:'POST',headers:payload instanceof FormData?undefined:{'Content-Type':'application/json'},body:payload instanceof FormData?payload:JSON.stringify({...payload,consent:true})});const data=await response.json();if(!response.ok){const error=Error(data.error||'Import unavailable.');error.code=data.code;throw error;}this.review(data);}
       catch(e){const error=$('#formError');error.textContent=e.message;error.hidden=false;
         if(e.code==='FACEBOOK_CONNECTION_REQUIRED'){const connect=document.createElement('a');connect.className='example-link';connect.href='/connect/facebook';connect.textContent='Connect Facebook Page';error.append(document.createTextNode(' '),connect);}if(['FACEBOOK_CONNECTION_REQUIRED','WEBSITE_UNAVAILABLE'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Upload screenshots or files';listen(button,'click',()=>document.dispatchEvent(new CustomEvent('halodesk:open-import')));error.append(document.createTextNode(' '),button);}
-        else if(['PREVIEW_DISABLED','PREVIEW_NOT_CONFIGURED'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Try an example';listen(button,'click',()=>$('#exampleBtn').click());error.append(document.createTextNode(' '),button);}
-        document.dispatchEvent(new CustomEvent('halodesk:import-error',{detail:e.message}));}
+        else if(e.code==='PREVIEW_OWNER_REQUIRED'){const signIn=document.createElement('a');signIn.className='example-link';signIn.href='/owner/login';signIn.textContent='Sign in to HaloDesk';error.append(document.createTextNode(' '),signIn);}
+        else if(['PREVIEW_DISABLED','PREVIEW_NOT_CONFIGURED','PREVIEW_BETA_REQUIRED'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Try an example';listen(button,'click',()=>$('#exampleBtn').click());error.append(document.createTextNode(' '),button);}
+        document.dispatchEvent(new CustomEvent('halodesk:import-error',{detail:{message:e.message,signIn:e.code==='PREVIEW_OWNER_REQUIRED'}}));}
       finally{state.busy=false;$('#analysisFeedback').hidden=true;$('#generateBtn').disabled=false;}
     }
   };

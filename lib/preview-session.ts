@@ -13,7 +13,7 @@ export async function getPreview(request:Request):Promise<PreviewSession>{
   FROM preview_sessions p WHERE token_hash=${hashToken(token)} AND expires_at>now() LIMIT 1`;
  if(!rows.length)throw new RequestError('Your preview expired. Import the source again.',401,'PREVIEW_EXPIRED');
  const session=rows[0] as PreviewSession;
- if(session.owner_user_id){const owner=await getOwner();if(!owner||owner.force_password_change||owner.id!==session.owner_user_id)throw new RequestError('Sign in to the owner account that imported this Page.',403,'PREVIEW_OWNER_REQUIRED');}
+ if(session.owner_user_id){const owner=await getOwner();if(!owner||owner.force_password_change||owner.id!==session.owner_user_id)throw new RequestError('Sign in to the owner account that created this preview.',403,'PREVIEW_OWNER_REQUIRED');}
  return session;
 }
 export function publicPreview(s:PreviewSession){return {draft:s.draft,sources:s.sources,excerpt:s.excerpt,reviewed:s.reviewed,revision:s.revision,expires_at:s.expires_at,...(s.facebook_page_id?{source_provider:'facebook',has_workspace:!!s.workspace_business_id}:{})};}

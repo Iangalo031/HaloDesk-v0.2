@@ -3,7 +3,11 @@ import {PGlite} from '@electric-sql/pglite';
 import {btree_gist} from '@electric-sql/pglite/contrib/btree_gist';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
-import {createHmac,randomUUID} from 'node:crypto';
+import {createHmac,createHash,randomUUID} from 'node:crypto';
+import {exportJWK,generateKeyPair,SignJWT} from 'jose';
+import {GOOGLE_FLOW_COOKIE} from '@/lib/google-owner';
+import {POST as startGoogle} from '@/app/api/auth/google/start/route';
+import {GET as bridgeGoogle,POST as finishGoogle} from '@/app/api/auth/google/callback/route';
 const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),subject:'',email:null as string|null,scopes:['pages_show_list','pages_read_engagement'],pages:[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}],debugApp:'123456',debugType:'USER',expires:0,wrongMe:false,apiCalls:[] as {url:URL;init:RequestInit}[],aiCalls:0}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>fixture.cookies.has(name)?{value:fixture.cookies.get(name)}:undefined})}));
@@ -42,7 +46,7 @@ async function loggedIn(intent:'login'|'pages'|'link'='pages',owner:OwnerUser|nu
 async function imported(){const login=await loggedIn();const response=await pageImport(json('/api/owner/facebook/import',{pageId:'111',consent:true}));expect(response.status).toBe(200);return {...login,preview:await response.json(),previewToken:response.cookies.get(PREVIEW_COOKIE)!.value};}
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=sqlOp;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
  localOwner=(await sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES('existing@example.com','Existing Owner','test-unused-password-hash',false) RETURNING *`)[0];
 },30000);
@@ -200,5 +204,93 @@ describe('signed Meta deauthorization',()=>{
   const reconnected=await loggedIn();expect(reconnected.owner.id).toBe(data.owner.id);expect(await getOwner()).not.toBeNull();
   expect((await deauthorize(request(raw))).status).toBe(200);expect(await getOwner()).not.toBeNull();
   expect((await fixture.sql`SELECT 1 FROM owner_facebook_connections WHERE owner_user_id=${data.owner.id}`)).toHaveLength(1);
+ });
+});
+
+describe('Google OIDC owner sign-in and account linking',()=>{
+ const clientId='123-halo.apps.googleusercontent.com';
+ const callbackUrl='https://halodesk.test/api/auth/google/callback';
+ let keys:Awaited<ReturnType<typeof generateKeyPair>>,jwk:Awaited<ReturnType<typeof exportJWK>>;
+ beforeAll(async()=>{keys=await generateKeyPair('RS256');jwk={...await exportJWK(keys.publicKey),kid:'google-test-key',alg:'RS256'};});
+ beforeEach(()=>{
+  vi.stubEnv('HALODESK_GOOGLE_ENABLED','true');vi.stubEnv('GOOGLE_CLIENT_ID',clientId);
+  vi.stubEnv('GOOGLE_CLIENT_SECRET','secret-for-mocked-google-only');vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','beta@example.com,existing@example.com');
+ });
+ async function googleFlow(intent='login'){
+  const result=await startGoogle(new Request('https://halodesk.test/api/auth/google/start',{method:'POST',headers:{origin:'https://halodesk.test'},body:new URLSearchParams({intent})}));
+  expect(result.status).toBe(303);
+  const url=new URL(result.headers.get('location')!);
+  expect(url.origin).toBe('https://accounts.google.com');
+  expect(url.searchParams.get('scope')).toBe('openid email profile');
+  expect(url.searchParams.get('redirect_uri')).toBe(callbackUrl);
+  expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+  expect(url.toString()).not.toContain('secret-for-mocked-google-only');
+  expect(result.cookies.get(GOOGLE_FLOW_COOKIE)).toMatchObject({httpOnly:true,sameSite:'lax',maxAge:600});
+  fixture.cookies.set(GOOGLE_FLOW_COOKIE,result.cookies.get(GOOGLE_FLOW_COOKIE)!.value);
+  return url;
+ }
+ async function provider(auth:URL,email:string,subject:string,nonce=auth.searchParams.get('nonce')){
+  const idToken=await new SignJWT({email,email_verified:true,name:'Beta Owner',nonce})
+   .setProtectedHeader({alg:'RS256',kid:'google-test-key'}).setIssuer('https://accounts.google.com').setAudience(clientId)
+   .setIssuedAt().setExpirationTime('5m').setSubject(subject).sign(keys.privateKey);
+  const googleFetch=vi.fn(async(input:URL|string,options?:RequestInit)=>{
+   if(new URL(input).hostname==='www.googleapis.com')return meta({keys:[jwk]});
+   expect(input).toBe('https://oauth2.googleapis.com/token');
+   const verifier=(options!.body as URLSearchParams).get('code_verifier')!;
+   expect(createHash('sha256').update(verifier).digest('base64url')).toBe(auth.searchParams.get('code_challenge'));
+   return meta({id_token:idToken,access_token:'temporary-google-token'});
+  });
+  vi.stubGlobal('fetch',googleFetch);
+  return googleFetch;
+ }
+ async function complete(auth:URL){
+  const query=new URLSearchParams({state:auth.searchParams.get('state')!,code:'test-google-code'});
+  const bridge=await bridgeGoogle(new Request(callbackUrl+'?'+query));
+  expect(bridge.status).toBe(200);
+  const callback=(await bridge.text()).match(/name="callback" value="([A-Za-z0-9_-]+)"/)![1];
+  return finishGoogle(new Request(callbackUrl,{method:'POST',headers:{origin:'https://halodesk.test'},body:new URLSearchParams({callback})}));
+ }
+ it('verifies the signed identity, issues a tenant-isolated owner session, and rejects state replay',async()=>{
+  const auth=await googleFlow();
+  await provider(auth,'beta@example.com','google-beta-owner');
+  const response=await complete(auth);
+  expect(response.headers.get('location')).toBe('https://halodesk.test/owner');
+  const token=response.cookies.get(OWNER_COOKIE);
+  expect(token).toMatchObject({httpOnly:true,sameSite:'strict'});
+  expect(response.headers.get('set-cookie')).not.toContain('temporary-google-token');
+  fixture.cookies.set(OWNER_COOKIE,token!.value);
+  const owner=(await getOwner())!;
+  expect(owner.email).toBe('beta@example.com');
+  expect(await fixture.sql`SELECT business_id FROM business_memberships WHERE owner_user_id=${owner.id}`).toHaveLength(0);
+  fixture.cookies.delete(OWNER_COOKIE);
+  expect((await complete(auth)).headers.get('location')).toContain('google=expired');
+  const loginAgain=await googleFlow();
+  await provider(loginAgain,'changed-contact@example.com','google-beta-owner');
+  expect((await complete(loginAgain)).headers.get('location')).toBe('https://halodesk.test/owner');
+ });
+ it('rejects a wrong nonce or invite and never links an existing account by email',async()=>{
+  for(const [email,nonce,status] of [['beta@example.com','wrong','unavailable'],['external@example.com','','invite'],['existing@example.com','','link_required']]){
+   const auth=await googleFlow();
+   await provider(auth,email,'unlinked-google-owner',nonce||auth.searchParams.get('nonce'));
+   const response=await complete(auth);
+   expect(response.headers.get('location')).toContain('google='+status);
+   expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
+  }
+ });
+ it('requires the same current owner session before linking a Google identity',async()=>{
+  fixture.cookies.set(OWNER_COOKIE,await makeOwnerToken(localOwner));
+  const abandoned=await googleFlow('link');
+  const googleFetch=await provider(abandoned,'existing@example.com','google-linked-owner');
+  fixture.cookies.delete(OWNER_COOKIE);
+  expect((await complete(abandoned)).headers.get('location')).toContain('google=conflict');
+  expect(googleFetch).not.toHaveBeenCalled();
+  fixture.cookies.set(OWNER_COOKIE,await makeOwnerToken(localOwner));
+  const authorized=await googleFlow('link');
+  await provider(authorized,'existing@example.com','google-linked-owner');
+  const response=await complete(authorized);
+  expect(response.headers.get('location')).toContain('/owner?google=linked');
+  expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
+  expect(await fixture.sql`SELECT owner_user_id FROM owner_oauth_identities WHERE provider='google' AND provider_subject='google-linked-owner'`)
+   .toEqual([{owner_user_id:localOwner.id}]);
  });
 });

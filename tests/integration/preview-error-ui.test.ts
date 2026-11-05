@@ -25,3 +25,12 @@ it('offers only the clearly labeled fictional example when the server is disable
  expect(document.getElementById('demoBusiness')!.textContent).toBe('Example business');
  expect(document.getElementById('readyStrip')!.hidden).toBe(true);
 });
+it('offers owner sign-in from both the website card and file drawer',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>({ok:false,json:async()=>({code:'PREVIEW_OWNER_REQUIRED',error:'Sign in first.'})})));
+ window.eval(readFileSync('public/halodesk-marketing/file-import.js','utf8'));
+ await host.HaloDeskPreview.analyze({url:'https://studio-one.com'});
+ expect(document.querySelector('#formError a')?.getAttribute('href')).toBe('/owner/login');
+ await host.HaloDeskPreview.analyze(new FormData());
+ expect(document.querySelector('#importResults a')?.getAttribute('href')).toBe('/owner/login');
+ expect(document.getElementById('readyStrip')!.hidden).toBe(true);
+});

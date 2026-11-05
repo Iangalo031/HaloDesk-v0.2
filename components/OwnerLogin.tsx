@@ -2,7 +2,8 @@
 import {useState} from 'react';
 import {useRouter} from 'next/navigation';
 import Link from 'next/link';
-export default function OwnerLogin(){
+import {GoogleOwnerAction, GoogleOwnerMessage} from './GoogleOwnerAction';
+export default function OwnerLogin({googleEnabled = false, googleStatus}: {googleEnabled?: boolean; googleStatus?: string}){
  const router=useRouter(),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function login(e:React.FormEvent){
   e.preventDefault();setBusy(true);setError('');
@@ -10,6 +11,8 @@ export default function OwnerLogin(){
   catch(e){setError(e instanceof Error?e.message:'Sign in failed.');}finally{setBusy(false);}
  }
  return <section className="login-card"><Link href="/" className="brand center-brand"><span className="brand-mark">✳</span> HaloDesk <span className="brand-mini">AI</span></Link><div className="eyebrow">BUSINESS OWNER PORTAL</div><h1>Welcome back.</h1><p>Sign in to manage your own business, receptionist and bookings.</p>
+  <GoogleOwnerMessage status={googleStatus}/>
+  {googleEnabled && <GoogleOwnerAction/>}
   <form action="/api/auth/facebook/start" method="post" className="facebook-login-form"><input type="hidden" name="intent" value="login"/><button type="submit" className="btn btn-secondary">Continue with Facebook</button><small>Use your verified Facebook identity to sign in or create your owner account. Page access is requested when you connect a Page.</small></form>
   <div className="facebook-login-divider">Or use your existing owner login</div>
   <form onSubmit={login}><label htmlFor="owner-email">Email address</label><input id="owner-email" type="email" autoComplete="username" value={email} maxLength={254} required onChange={e=>setEmail(e.target.value)} placeholder="you@business.com"/>

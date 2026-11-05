@@ -1,3 +1,5 @@
+> **v0.7 Google owner sign-in and website/file beta:** See [GOOGLE-OWNER-v0.7-SETUP.md](GOOGLE-OWNER-v0.7-SETUP.md) for the local migration, Google callback and private preview limits.
+
 > **v0.6 Facebook OAuth + owner login:** Start with [FACEBOOK-OAUTH-v0.6-SETUP.md](FACEBOOK-OAUTH-v0.6-SETUP.md). This release needs a staged development migration and your own Meta app configuration. Existing password login and approved v12.6 design are preserved.
 
 # HaloDesk AI v0.5.1 — real extraction, tech-grid reveal and neuron lights
@@ -38,6 +40,8 @@ For a completely empty disposable database, use this order:
 3. `db/migrate-v0.4.sql`.
 4. `db/migrate-v0.4.2.sql`.
 5. `db/migrate-v0.5.sql`.
+6. `db/migrate-v0.6.sql`.
+7. `db/migrate-v0.7.sql`.
 
 Set `DATABASE_URL`, `OPENAI_API_KEY`, `ADMIN_PASSWORD` (at least 12 characters) and a random `ADMIN_SESSION_SECRET` (at least 32 characters). Choose models available in your OpenAI account. Set `HALODESK_PUBLIC_PREVIEW_ENABLED=true` only in the development environment when ready to exercise live previews. It is off in the example configuration.
 
@@ -50,7 +54,7 @@ npm run build
 npm run dev
 ```
 
-Visit `http://localhost:3000`, `/login`, and `/owner/login`. The existing administrator provisions owners and assigns businesses. Self-service signup, social login and payment collection are not included.
+Visit `http://localhost:3000`, `/login`, and `/owner/login`. The existing administrator provisions owners and assigns businesses. Google beta enrollment requires an invitation. Facebook sign-in uses the configured Meta app. Payment collection is disabled.
 
 ## Exercise the live workflow
 
@@ -64,7 +68,7 @@ Visit `http://localhost:3000`, `/login`, and `/owner/login`. The existing admini
 
 ## Facebook and blocked websites
 
-There is **no Meta OAuth/Page connection in this package**. Facebook domains and short links are rejected before crawling, including redirect targets. The UI explains the need for authorized, permitted Meta access and offers uploads of your own Page screenshots/menu/documents. It does not scrape signed-in pages, bypass access controls, or import Messenger history. A production Meta connector would need its own approved permissions and tenant-scoped authorization flow.
+Facebook domains and short links use the separate [authorized Meta Page connection](FACEBOOK-OAUTH-v0.6-SETUP.md). The website crawler rejects them, including redirect targets. Owners can also upload their own Page screenshots, menus or documents.
 
 JavaScript-only sites, robots exclusions, login walls, unavailable IPv4, blocked responses or unreadable pages may prevent extraction. These produce a real error and an upload alternative. The landing’s **Try an example** control remains a clearly labeled fictional, scripted example, separate from real imports.
 
