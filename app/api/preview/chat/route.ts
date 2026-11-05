@@ -34,7 +34,7 @@ export async function POST(req:Request){
    text:{format:previewReplyFormat},
   });
   if(response.status!=='completed'||!response.output_text)throw new RequestError('AI could not complete this reply. Please try again.',503);
-  const {reply,links}=renderPreviewReply(facts,catalog,session.draft.products?session.sources[0]:null,JSON.parse(response.output_text));
+  const {reply,links}=renderPreviewReply(facts,catalog,session.draft.products?session.sources[0]:null,JSON.parse(response.output_text),session.draft.business.name);
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision}`;lease=undefined;
   return NextResponse.json({reply,links,remaining:limit-1-session.requests},{headers:noStore});

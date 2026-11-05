@@ -196,6 +196,9 @@ describe('guest website preview',()=>{
   ai({fact_ids:[999],product_ids:[],language:'fil',intent:'facts',needs_staff:true,localized_text:'Available lahat. Visit https://wrong.com.'});
   const unknown=await previewChat(json('/api/preview/chat',{message:'May stock pa ba sa size XL?'},'POST',cookie));
   expect(await unknown.json()).toMatchObject({reply:expect.stringContaining('Wala pa po akong kumpirmadong detalye'),links:[{label:'Bisitahin ang website',url:'https://studio-one.com/'}]});
+  ai({intent:'off_topic',language:'fil'});
+  const offTopic=await previewChat(json('/api/preview/chat',{message:'Nagbebenta ba kayo ng bike dito?'},'POST',cookie));
+  expect(await offTopic.json()).toMatchObject({reply:expect.stringContaining('tungkol sa Studio One'),links:[{label:'Bisitahin ang website',url:'https://studio-one.com/'}]});
  });
  it('keeps file imports owner-only and invited owner website previews private',async()=>{
   const files=new FormData();
@@ -238,6 +241,22 @@ describe('booking, human takeover and summaries',()=>{
   const unsafe=await (await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'What is the price?'}))).json();expect(unsafe.reply).not.toContain('99999');expect(unsafe.reply).toContain('verified information');
   fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'get_business_facts',call_id:'facts-test',arguments:JSON.stringify({fact_ids:[3],needs_staff:false})}]};
   const safe=await (await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'How much is consultation?'}))).json();expect(safe.reply).toContain('PHP 500');
+ });
+ it('phrases reviewed live facts naturally and redirects off-topic questions in Tagalog',async()=>{
+  const session=randomUUID();
+  const ask=async(message:string)=>(await chat(json('/api/chat',{slug:business.slug,session_id:session,message}))).json();
+  ai({intent:'off_topic',fields:[],language:'fil'});
+  const offTopic=await ask('Nagbebenta ba kayo ng bike dito?');
+  expect(offTopic.reply).toContain('Wala po akong kumpirmadong detalye');
+  expect(offTopic.reply).toContain(business.name);
+  fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'get_business_facts',call_id:'tagalog-facts',arguments:JSON.stringify({fact_ids:[3],needs_staff:false,language:'fil',localized_text:'PHP 500 po ang consultation.'})}]};
+  expect((await ask('Magkano po ang consultation?')).reply).toBe('PHP 500 po ang consultation.');
+  fixture.nextResponse.output[0].arguments=JSON.stringify({fact_ids:[3],needs_staff:false,language:'fil',localized_text:'PHP 99999 po ang consultation.'});
+  const invalid=await ask('Sigurado po ba ang presyo?');
+  expect(invalid.reply).toContain('PHP 500');
+  expect(invalid.reply).not.toContain('99999');
+  ai({intent:'urgent_care',fields:[],language:'fil'});
+  expect((await ask('Urgent po ito. Ano ang diagnosis?')).reply).toContain('humingi agad ng tulong');
  });
  it('requires a signed customer confirmation and makes replay idempotent',async()=>{
   const session=randomUUID(),date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;
