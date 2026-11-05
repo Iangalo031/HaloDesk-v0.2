@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {monthCalendar} from '@/lib/calendar';
 import {validateImport,isBookableImport} from '@/lib/import-draft';
 import {verifiedFacts,renderVerifiedReply} from '@/lib/verified-facts';
@@ -31,6 +31,17 @@ describe('source facts and security boundaries',()=>{
   await expect(boundedJson(new Request('https://halodesk.test',{method:'POST',body:JSON.stringify({value:'x'.repeat(500)})}),100)).rejects.toMatchObject({status:413});
   expect(isSameOrigin(new Request('https://halodesk.test',{headers:{'sec-fetch-site':'cross-site'}}))).toBe(false);
   expect(isSameOrigin(new Request('https://halodesk.test',{headers:{origin:'https://evil.test'}}))).toBe(false);
+ });
+ it('allows a development loopback alias only on the same port with browser origin proof',()=>{
+  const request=(origin:string,site='same-origin')=>new Request('http://localhost:3000/api/preview',{headers:{origin,'sec-fetch-site':site}});
+  vi.stubEnv('NODE_ENV','development');
+  try{
+   expect(isSameOrigin(request('http://127.0.0.1:3000'),true)).toBe(true);
+   expect(isSameOrigin(request('http://127.0.0.1:3001'),true)).toBe(false);
+   expect(isSameOrigin(request('http://127.0.0.1:3000','cross-site'),true)).toBe(false);
+   vi.stubEnv('NODE_ENV','production');
+   expect(isSameOrigin(request('http://127.0.0.1:3000'),true)).toBe(false);
+  }finally{vi.unstubAllEnvs();}
  });
  it('binds booking confirmation to business, session and a signed short-lived token',async()=>{
   process.env.ADMIN_SESSION_SECRET='local-test-secret-'.repeat(4);

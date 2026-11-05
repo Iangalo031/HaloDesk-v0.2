@@ -3,10 +3,36 @@ import {db} from './db';
 export class RequestError extends Error {
  constructor(message:string,public status=400,public code='INVALID_REQUEST'){super(message);}
 }
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 export function isSameOrigin(request:Request,requireOrigin=false){
- const origin=request.headers.get('origin');
- if(request.headers.get('sec-fetch-site')==='cross-site')return false;
- return origin===new URL(request.url).origin||(!requireOrigin&&!origin);
+ const origin = request.headers.get('origin');
+ const site = request.headers.get('sec-fetch-site');
+ if (site === 'cross-site') return false;
+ if (!origin) return !requireOrigin;
+
+ const target = new URL(request.url);
+ if (origin === target.origin) return true;
+ // A proxy or Next's bind address may differ from the public origin.
+ // Require the browser's same-origin assertion and a server-controlled origin.
+ if (site !== 'same-origin') return false;
+ try {
+  const configured = new URL(process.env.HALODESK_BASE_URL || '');
+  if (configured.protocol === 'https:' && configured.pathname === '/' &&
+      !configured.username && !configured.password && !configured.search && !configured.hash &&
+      configured.origin === origin) return true;
+ } catch {
+  // The direct match and local development paths work without deployment config.
+ }
+
+ if (process.env.NODE_ENV === 'production' || target.protocol !== 'http:' || !loopbackHosts.has(target.hostname)) return false;
+ try {
+  const local = new URL(origin);
+  return origin === local.origin && local.protocol === target.protocol &&
+    local.port === target.port && loopbackHosts.has(local.hostname);
+ } catch {
+  return false;
+ }
 }
 export function requireSameOrigin(request:Request){
  if(!isSameOrigin(request,true))throw new RequestError('Please use HaloDesk from this website.',403,'INVALID_ORIGIN');

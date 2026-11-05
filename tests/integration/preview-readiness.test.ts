@@ -35,6 +35,22 @@ describe('live preview configuration and source errors',()=>{
   expect(JSON.stringify(data)).not.toContain('DATABASE_URL');expect(JSON.stringify(data)).not.toContain(complete.ADMIN_SESSION_SECRET);
   expect(calls.db).not.toHaveBeenCalled();expect(calls.fetch).not.toHaveBeenCalled();
  });
+ it('recognizes a same-origin browser on the configured domain behind a proxy and rejects forged origins',async()=>{
+  vi.stubEnv('HALODESK_BASE_URL','https://halodesk-ai.netlify.app');
+  vi.stubEnv('HALODESK_PUBLIC_PREVIEW_ENABLED','false');
+  vi.stubEnv('HALODESK_OWNER_PREVIEW_ENABLED','true');
+  const submit=(origin:string,site?:string)=>POST(new Request('http://localhost:8888/api/preview',{
+   method:'POST',headers:{origin,'content-type':'application/json','x-forwarded-host':'halodesk-ai.netlify.app',...(site?{'sec-fetch-site':site}:{})},
+   body:JSON.stringify({url:'https://jocollection.com',consent:true}),
+  }));
+  const ownerRequired=await submit('https://halodesk-ai.netlify.app','same-origin');
+  expect(ownerRequired.status).toBe(401);
+  expect((await ownerRequired.json()).code).toBe('PREVIEW_OWNER_REQUIRED');
+  for(const [origin,site] of [['https://halodesk-ai.netlify.app','cross-site'],['https://halodesk-ai.netlify.app','same-site'],['https://halodesk-ai.netlify.app',undefined],['https://other.netlify.app','same-origin'],['null','same-origin']]){
+   const blocked=await submit(origin!,site);expect(blocked.status).toBe(403);expect((await blocked.json()).code).toBe('INVALID_ORIGIN');
+  }
+  expect(calls.db).not.toHaveBeenCalled();expect(calls.fetch).not.toHaveBeenCalled();
+ });
  it('rejects an incomplete security secret before database writes or AI analysis',async()=>{
   vi.stubEnv('ADMIN_SESSION_SECRET','too-short');const response=await POST(request('studio-one.com'));expect(response.status).toBe(503);
   expect((await response.json()).code).toBe('PREVIEW_NOT_CONFIGURED');expect(calls.db).not.toHaveBeenCalled();
