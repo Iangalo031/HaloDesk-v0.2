@@ -10,6 +10,7 @@ import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
 import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/owner-preview';
 import {previewConfiguration} from '@/lib/preview-config';
+import {matchWebsiteProducts,type PreviewDraft,type WebsiteLink} from '@/lib/preview-catalog';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 function configured(isWebsite:boolean){
@@ -38,9 +39,9 @@ export async function POST(req:Request){
   const guestWebsite=isJson&&config.guestWebsiteEnabled;
   const owner=config.ownerEnabled?await previewOwner(guestWebsite):null;
   await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
-  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],truncated=false;
+  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],truncated=false;
   if(isJson){
-   try{const result=await extractWebsite(websiteUrl);text=result.text;sources=result.pages;truncated=result.truncated;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+   try{const result=await extractWebsite(websiteUrl);text=result.text;sources=result.pages;productLinks=result.productLinks??[];truncated=result.truncated;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
   }else{
    if(!(req.headers.get('content-type')||'').includes('multipart/form-data'))throw new RequestError('Choose a supported file.',415);
    const request=await boundedRequest(req,6_000_000);
@@ -57,8 +58,9 @@ export async function POST(req:Request){
   const business={name:'Business being reviewed',category:'Unknown; use source only',ai_tier:'default'} as Business;
   if(owner)await reserveOwnerPreview(owner.id,'import');
   else if(guestWebsite)await reserveGuestWebsiteImport(req);
-  const draft=await structureImport(business,text,undefined,undefined,photos);
-  if(!draft.business.description&&!draft.services.length&&!draft.faqs.length&&!draft.staff.length&&!draft.business.open_time)
+  const draft=await structureImport(business,text,undefined,undefined,photos,isJson);
+  if(draft.products?.length)draft.products=matchWebsiteProducts(draft.products,productLinks,sources[0],text);
+  if(!draft.business.description&&!draft.services.length&&!draft.products?.length&&!draft.faqs.length&&!draft.staff.length&&!draft.business.open_time)
    throw new RequestError('No readable business information was found. Upload a menu, business document or clear screenshot instead.',422,'NO_BUSINESS_DATA');
   if(truncated)draft.warnings.push('This source was truncated. Review the original for omitted details.');
   draft.warnings.push('AI extraction can make mistakes. Verify every fact against your source. Unknown details stay unknown.');
@@ -82,7 +84,13 @@ export async function PATCH(req:Request){
  try{
   requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,160_000);
   if(body.reviewed!==true||body.revision!==session.revision)throw new RequestError('Confirm your review of the latest draft.',409);
-  const draft=validateImport(body.draft),sql=db();
+  const draft:PreviewDraft=validateImport(body.draft),sql=db();
+  // Only keep products originally found by this session's crawl. The client may remove them.
+  if(session.draft.products){
+   const selected=Array.isArray(body.product_names)?new Set(body.product_names):null;
+   draft.products=session.draft.products.filter(product=>!selected||selected.has(product.name));
+   if(draft.products.length)draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
+  }
   const rows=await sql`UPDATE preview_sessions SET draft=${JSON.stringify(draft)}::jsonb,reviewed=true,revision=revision+1,messages='[]'::jsonb
    WHERE id=${session.id} AND revision=${session.revision} AND expires_at>now() AND (busy_until IS NULL OR busy_until<now())
    RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;

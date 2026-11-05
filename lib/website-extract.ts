@@ -3,6 +3,7 @@ import {lookup} from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import {load} from 'cheerio';
+import {websiteSource,type WebsiteLink} from './preview-catalog';
 import {isPublicIPv4,isRestrictedIPv6,validatePublicWebsiteUrl} from './website-safety';
 
 const MAX_PAGE_BYTES=750_000;
@@ -63,19 +64,47 @@ async function requestPage(url:URL,redirects=0,robots=false,signal?:AbortSignal)
 function summarizeHtml(page:PageResponse){
  const $=load(page.html);
  const links:{href:string;score:number}[]=[];
+ const productLinks:WebsiteLink[]=[];
+ function recordLink(label:string, raw:string){
+  if(!label||!raw||productLinks.length>=100)return;
+  try{
+   const url=websiteSource(new URL(raw,page.url).href);
+   if(!url||url.origin!==page.url.origin||/\/(?:cart|checkout|account|login|admin|api)(?:\/|$)/i.test(url.pathname))return;
+   const query=new URLSearchParams();
+   for(const key of ['product','product_id','slug','variant']){
+    const value=url.searchParams.get(key);
+    if(value&&/^[\p{L}\p{N}_-]{1,120}$/u.test(value))query.set(key,value);
+   }
+   url.search=query.toString();
+   if(url.pathname==='/'&&!url.search)return;
+   productLinks.push({label:label.slice(0,150),url:url.href});
+  }catch{}
+ }
  $('a[href]').each((_idx,el)=>{
   const raw=$(el).attr('href');if(!raw||/^(#|mailto:|tel:|javascript:)/i.test(raw))return;
+  const anchor=$(el);
+  const title=anchor.find('h1,h2,h3,h4,[itemprop="name"]').first().text().trim();
+  const labelText=title||anchor.attr('aria-label')||anchor.attr('title')||anchor.text().trim()||anchor.find('img[alt]').first().attr('alt')||'';
   try{
    const u=validatePublicWebsiteUrl(new URL(raw,page.url).toString());
    if(u.origin!==page.url.origin||/\.(?:pdf|jpg|jpeg|png|webp|gif|zip|xml|ics)$/i.test(u.pathname))return;
+   recordLink(labelText,raw);
    u.search='';u.hash='';
    const label=($(el).text()+' '+u.pathname).toLowerCase();
-   const score=/\b(services?|menu|pricing|prices|rates?)\b/i.test(label)?10:/\b(hours?|contact|faq|about|team)\b/i.test(label)?6:0;
+   const score=/\b(services?|menu|pricing|prices|rates?)\b/i.test(label)?10:/\b(shop|store|collections?|catalog)\b/i.test(label)?8:/\b(hours?|contact|faq|about|team)\b/i.test(label)?6:0;
    if(score>0)links.push({href:u.toString(),score});
   }catch{}
  });
+ function structuredLinks(node:unknown, depth=0){
+  if(!node||typeof node!=='object'||depth>6||productLinks.length>=100)return;
+  if(Array.isArray(node)){for(const item of node.slice(0,100))structuredLinks(item,depth+1);return;}
+  const value=node as Record<string,unknown>;
+  const types=Array.isArray(value['@type'])?value['@type']:[value['@type']];
+  if(types.includes('Product')&&typeof value.name==='string'&&typeof value.url==='string')recordLink(value.name,value.url);
+  for(const key of ['@graph','itemListElement','item','mainEntity'])structuredLinks(value[key],depth+1);
+ }
  const ldJson:string[]=[];
- $('script[type="application/ld+json"]').slice(0,5).each((_idx,el)=>{const s=$(el).html()||'';if(s.length<5000)ldJson.push(s);});
+ $('script[type="application/ld+json"]').slice(0,5).each((_idx,el)=>{const s=$(el).html()||'';if(s.length<40_000)try{structuredLinks(JSON.parse(s));}catch{}if(s.length<5000)ldJson.push(s);});
  const meta=$('meta[name="description"]').attr('content')||'';
  const title=$('title').first().text();
  $('script,style,noscript,svg,iframe,form,button').remove();
@@ -85,12 +114,14 @@ function summarizeHtml(page:PageResponse){
   $(el).find('tr').slice(0,50).each((_j,row)=>{const cells=$(row).find('th,td').map((_k,c)=>$(c).text().replace(/\s+/g,' ').trim()).get();if(cells.length)lines.push(cells.join(' | '));});
   tables.push(lines.join('\n'));
  });
+ $('body').find('br').replaceWith(' ');
+ $('body').find('article,section,div,p,li,h1,h2,h3,h4,a,span,small,strong,del,ins').each((_i,el)=>{$(el).prepend(' ').append(' ');});
  const bodyText=($('main').length?$('main').first().text():$('body').text()).replace(/\s+/g,' ').trim();
  const pageFooter=$('footer').first().text().replace(/\s+/g,' ').trim().slice(0,3000);
  const text=`PAGE: ${page.url.toString()}\nTITLE: ${title}\nDESCRIPTION: ${meta}\nVISIBLE TEXT:\n${bodyText}\nFOOTER (may include hours and contact details):\n${pageFooter}\nTABLES:\n${tables.join('\n')}\nSTRUCTURED DATA:\n${ldJson.join('\n')}`;
- return {text:text.slice(0,18000),links};
+ return {text:text.slice(0,18000),links,productLinks};
 }
-export async function extractWebsite(urlInput:string):Promise<{text:string;truncated:boolean;source:string;pages:string[]}>{
+export async function extractWebsite(urlInput:string):Promise<{text:string;truncated:boolean;source:string;pages:string[];productLinks:WebsiteLink[]}>{
  const signal=AbortSignal.timeout(20_000);
  const root=validatePublicWebsiteUrl(urlInput);
  const robotsCache=new Map<string,ReturnType<typeof robotsParser>>();
@@ -102,21 +133,21 @@ export async function extractWebsite(urlInput:string):Promise<{text:string;trunc
  await permitted(root);
  const first=await requestPage(root,0,false,signal);
  if(first.url.origin!==root.origin)await permitted(first.url);
- const pages=[first.url.toString()];const visited=new Set(pages);
+ const pages=[first.url.toString()];
  const result=summarizeHtml(first);
  const candidates=[...new Map(result.links.sort((a,b)=>b.score-a.score).map(x=>[x.href,x])).values()].slice(0,MAX_PAGES-1);
- const parts=[result.text];
+ const parts=[result.text],productLinks=[...result.productLinks];
  // Secondary public pages are best-effort and parallel so a slow page does not
  // block all other pages or consume the entire serverless function time budget.
  const pageResults=await Promise.allSettled(candidates.map(async item=>{
   const next=validatePublicWebsiteUrl(item.href);await permitted(next);
   const page=await requestPage(next,0,false,signal);
   await permitted(page.url);
-  return page.url.origin===first.url.origin?{url:page.url.toString(),text:summarizeHtml(page).text}:null;
+  return page.url.origin===first.url.origin?{url:page.url.toString(),...summarizeHtml(page)}:null;
  }));
  for(const response of pageResults){
   if(response.status==='fulfilled'&&response.value&&!pages.includes(response.value.url)){
-   pages.push(response.value.url);parts.push(response.value.text);
+   pages.push(response.value.url);parts.push(response.value.text);productLinks.push(...response.value.productLinks);
   }
  }
  let text=parts.join('\n\n--- NEXT PAGE ---\n\n');
@@ -124,5 +155,5 @@ export async function extractWebsite(urlInput:string):Promise<{text:string;trunc
  if(truncated)text=text.slice(0,MAX_WEBSITE_TEXT_CHARS);
  if(text.replace(/PAGE:.*|TITLE:.*|DESCRIPTION:.*|VISIBLE TEXT:|TABLES:|STRUCTURED DATA:/g,'').trim().length<100)
   throw new Error('Not enough readable public text found. This site may require JavaScript or block automated visits. Upload screenshots or a PDF instead.');
- return {text,source:first.url.toString(),pages,truncated};
+ return {text,source:first.url.toString(),pages,truncated,productLinks};
 }

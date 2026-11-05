@@ -34,3 +34,19 @@ it('offers owner sign-in from both the website card and file drawer',async()=>{
  expect(document.querySelector('#importResults a')?.getAttribute('href')).toBe('/owner/login');
  expect(document.getElementById('readyStrip')!.hidden).toBe(true);
 });
+it('renders clickable product links and discards non-HTTP destinations',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({reply:'Heto po ang sample.',remaining:4,links:[
+  {label:'Angge',url:'https://studio-one.com/products/angge'},
+  {label:'Unsafe link',url:'javascript:alert(1)'},
+ ]})})));
+ document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Studio One'},products:[{name:'Angge'}]}}}));
+ document.querySelector<HTMLInputElement>('#chatMessage')!.value='May sample ba kayo ng leggings?';
+ document.querySelector('#chatForm')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ await vi.waitFor(()=>{
+  const link=document.querySelector<HTMLAnchorElement>('#messages a');
+  expect(link?.textContent).toBe('Angge');
+  expect(link?.href).toBe('https://studio-one.com/products/angge');
+  expect(link?.rel).toBe('noopener noreferrer');
+ });
+ expect(document.querySelectorAll('#messages a')).toHaveLength(1);
+});

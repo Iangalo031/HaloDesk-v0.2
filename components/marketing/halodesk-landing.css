@@ -105,6 +105,7 @@ body:has(#hd-marketing){margin:0;background:radial-gradient(ellipse at 75% 4%,#e
 #hd-marketing .context-dot{padding:0 5px}
 #hd-marketing .drawer-messages{padding:16px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:12px;min-height:100px;background:linear-gradient(180deg,#fdfcff,#f9f7ff)}
 #hd-marketing .message{max-width:87%;border:1px solid #e9e4fc;background:#fff;color:#302d4e;padding:12px 14px;border-radius:16px;font-size:13px;line-height:1.5;box-shadow:0 2px 7px #35287a09;white-space:pre-wrap}
+#hd-marketing .message-link{display:block;margin-top:6px;color:#5332ca;text-decoration:underline;font-weight:600;overflow-wrap:anywhere}
 #hd-marketing .message.user{align-self:flex-end;background:#eee9ff;border-color:#d7caff}
 #hd-marketing .message.system{align-self:center;background:transparent;border:0;box-shadow:none;font-size:11px;color:#7d70aa;text-align:center}
 #hd-marketing .quick-actions{padding:10px 15px 0;display:flex;gap:7px;overflow-x:auto}

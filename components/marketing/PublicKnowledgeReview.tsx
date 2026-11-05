@@ -2,21 +2,29 @@
 import {useEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import KnowledgeEditor from '@/components/KnowledgeEditor';
-import type {ImportDraft} from '@/lib/import-draft';
-type Preview={draft:ImportDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;expires_at:string;source_provider?:'facebook';has_workspace?:boolean};
+import type {PreviewDraft} from '@/lib/preview-catalog';
+type Preview={draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;expires_at:string;source_provider?:'facebook';has_workspace?:boolean};
 export default function PublicKnowledgeReview(){
  const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{const receive=(event:Event)=>{setPreview((event as CustomEvent<Preview>).detail);setConfirmed(false);setError('');};const clear=()=>setPreview(null);document.addEventListener('halodesk:review',receive);document.addEventListener('halodesk:clear-review',clear);return()=>{document.removeEventListener('halodesk:review',receive);document.removeEventListener('halodesk:clear-review',clear);};},[]);
  if(!preview)return null;
  const target=document.getElementById('knowledgeReviewRoot');if(!target)return null;
  async function approve(){if(!preview||!confirmed)return;setBusy(true);setError('');try{
-  const response=await fetch('/api/preview',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:preview.draft,revision:preview.revision,reviewed:true})});
+  const response=await fetch('/api/preview',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:preview.draft,product_names:preview.draft.products?.map(product=>product.name),revision:preview.revision,reviewed:true})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not save review.');setPreview(data);
   document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:data}));
  }catch(e){setError(e instanceof Error?e.message:'Review failed.');}finally{setBusy(false);}}
  return createPortal(<div className="public-knowledge-review"><h3>Review what HaloDesk found</h3><p>This stays private. It does not publish to customers or make appointments. Preview expires in one hour.</p>
   <details><summary>Sources and extracted text</summary><ul>{preview.sources.map((s,i)=><li key={i}>{s}</li>)}</ul><pre>{preview.excerpt||'Image extraction: compare these details with the images you uploaded.'}</pre></details>
   <KnowledgeEditor draft={preview.draft} disabled={busy} onChange={draft=>{setPreview({...preview,draft});setConfirmed(false);}}/>
+  {!!preview.draft.products?.length&&<fieldset className="knowledge-editor" disabled={busy}><legend>Review products</legend>
+   {preview.draft.products.map(product=><div className="knowledge-item" key={product.name}>
+    <strong>{product.name}</strong>{product.category&&<span> · {product.category}</span>}
+    {product.description&&<p>{product.description}</p>}
+    {product.url&&<p><a href={product.url} target="_blank" rel="noopener noreferrer">Open product page ↗</a></p>}
+    <button type="button" onClick={()=>{setPreview({...preview,draft:{...preview.draft,products:preview.draft.products?.filter(item=>item.name!==product.name)}});setConfirmed(false);}}>Remove product</button>
+   </div>)}
+  </fieldset>}
   <label className="knowledge-consent"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>I checked these details and removed anything uncertain.</label>
   {error&&<p role="alert">{error}</p>}
   <button className="btn primary" type="button" disabled={!confirmed||busy} onClick={()=>void approve()}>{busy?'Preparing…':'Use reviewed details in chatbot'} ↗</button>

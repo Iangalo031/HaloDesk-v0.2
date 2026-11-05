@@ -11,20 +11,31 @@
   };
   const state={scenario:'dental',messages:[],human:false,requestedSlot:null,lastTopic:'General inquiry',lastAction:'None',preview:null,busy:false,mode:'sample'};
   function getScenario(){return scenarios[state.scenario];}
-  function addMessage(role,content){const el=document.createElement('div');el.className='message '+role;el.textContent=content;$('#messages').append(el);state.messages.push({role,text:content});$('#messages').scrollTop=$('#messages').scrollHeight;}
+  function addMessage(role,content,links){
+    const el=document.createElement('div');el.className='message '+role;el.textContent=content;
+    if(Array.isArray(links))for(const link of links.slice(0,4)){
+      if(typeof link?.label!=='string'||typeof link.url!=='string')continue;
+      try{
+        const url=new URL(link.url);
+        if(!['https:','http:'].includes(url.protocol)||url.username||url.password)continue;
+        const a=document.createElement('a');a.className='message-link';a.href=url.href;a.textContent=link.label;a.target='_blank';a.rel='noopener noreferrer';el.append(a);
+      }catch{}
+    }
+    $('#messages').append(el);state.messages.push({role,text:content});$('#messages').scrollTop=$('#messages').scrollHeight;
+  }
   function status(text){$('#demoStatus').textContent=text;}
   function resetChat(){state.messages=[];state.human=false;$('#messages').replaceChildren();$('#summaryOverlay').hidden=true;$('#quickActions').replaceChildren();
     const real=state.mode==='reviewed';$('#demoBusiness').textContent=real?(state.preview.draft.business.name||'Your business'):'Example business';
     $('.drawer-context span:last-child').textContent=real?'Reviewed knowledge':'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
     $('#takeoverBtn').textContent=real?'About human takeover':'Human takeover';
     addMessage('ai',real?'Hello! Ask about the business details you reviewed. Unknown information will be referred to the business. This preview cannot make bookings.':getScenario().intro);
-    const questions=real?['What services do you offer?','What are your opening hours?','Can I book an appointment?']:getScenario().qs;
+    const questions=real&&state.preview.draft.products?.length?['What products do you have?','Can you show me a few examples?','Where can I shop?']:real?['What services do you offer?','What are your opening hours?','Can I book an appointment?']:getScenario().qs;
     for(const q of questions){const btn=document.createElement('button');btn.textContent=q;listen(btn,'click',()=>send(q));$('#quickActions').append(btn);}
   }
   async function send(text){const q=(text??$('#chatMessage').value).trim();if(!q||state.busy)return;addMessage('user',q);$('#chatMessage').value='';
     if(state.mode!=='reviewed'){const found=getScenario().answers.find(a=>a.re.test(q));addMessage('ai',found?found.text:'This is a fictional sample. Import your website or files for a real AI preview.');return;}
     state.busy=true;$('#chatForm button').disabled=true;status('AI is finding reviewed facts…');
-    try{const response=await fetch('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})});const data=await response.json();if(!response.ok)throw Error(data.error||'Reply unavailable.');addMessage('ai',data.reply);status(`AI · ${data.remaining} preview messages left`);}
+    try{const response=await fetch('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})});const data=await response.json();if(!response.ok)throw Error(data.error||'Reply unavailable.');addMessage('ai',data.reply,data.links);status(`AI · ${data.remaining} preview messages left`);}
     catch(e){addMessage('system',e.message||'Reply unavailable.');status('Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
   }
   function openDemo(){if(state.mode==='unreviewed'){if(state.preview)window.HaloDeskPreview.review(state.preview);else{$('#formError').textContent='Complete a website or file import first.';$('#formError').hidden=false;}return;}if(!state.messages.length)resetChat();$('#demoBackdrop').hidden=false;$('#demoDrawer').hidden=false;document.body.style.overflow='hidden';$('#chatMessage').focus();}

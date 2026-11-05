@@ -22,6 +22,16 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   expect(source.calls.every(c=>c.options.family===4)).toBe(true);
   const callback=vi.fn();source.calls[0].options.lookup('studio-one.com',{},callback);expect(callback).toHaveBeenCalledWith(null,'8.8.8.8',4);
  });
+ it('keeps catalog text readable and finds actual product destinations in HTML and structured data',async()=>{
+  source.pages.set('/',{body:'<main><a href="/products/angge?utm_source=homepage"><h3>Angge</h3><p>High-rise leggings for active days with a streamlined fit and comfortable stretch.</p></a><div><span>Short Leggings</span><span>₱2,229</span></div><a href="https://elsewhere.com/products/fake">Fake</a><a href="/checkout">Checkout</a></main><script type="application/ld+json">{"@graph":[{"@type":"Product","name":"Short Leggings","url":"/products/short-leggings"}]}</script>'});
+  const result=await extractWebsite('https://studio-one.com');
+  expect(result.text).toContain('Angge High-rise leggings');
+  expect(result.text).toContain('Short Leggings ₱2,229');
+  expect(result.productLinks).toEqual([
+   {label:'Angge',url:'https://studio-one.com/products/angge'},
+   {label:'Short Leggings',url:'https://studio-one.com/products/short-leggings'},
+  ]);
+ });
  it('denies private DNS and unsafe redirects before connecting to their targets',async()=>{
   source.dns=[{family:4,address:'127.0.0.1'}];await expect(extractWebsite('https://studio-one.com')).rejects.toThrow('blocked');expect(source.calls).toHaveLength(0);
   source.dns=[{family:4,address:'8.8.8.8'}];source.pages.set('/',{status:302,headers:{location:'http://169.254.169.254/secret'}});

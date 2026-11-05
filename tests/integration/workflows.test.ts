@@ -9,7 +9,7 @@ const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResp
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>name==='halodesk_owner_session'&&fixture.cookie?{value:fixture.cookie}:name==='halodesk_admin_v02'&&fixture.adminCookie?{value:fixture.adminCookie}:undefined})}));
 vi.mock('openai',()=>({default:class {responses={create:async()=>{fixture.calls++;return fixture.nextResponse;}}}}));
-vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00.',source:url,pages:[url],truncated:false})}));
+vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:[url],truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}]})}));
 import {makeToken} from '@/lib/auth';
 import * as adminOwners from '@/app/api/admin/owners/route';
 import * as adminBusiness from '@/app/api/admin/businesses/route';
@@ -174,6 +174,28 @@ describe('guest website preview',()=>{
   vi.stubEnv('HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED','false');
   expect((await send()).status).toBe(403);
   expect(fixture.calls).toBe(7);
+ });
+ it('answers Taglish catalog requests with reviewed names and links, and refers unknowns to the source website',async()=>{
+  ai({...extracted(),products:[
+   {name:'Angge',category:'Active leggings',description:'High-rise active leggings',url:'https://wrong.example/angge'},
+   {name:'Removed item',category:'Apparel',description:'Remove this before approving.'},
+   {name:'Invented product',category:'Apparel',description:'This was not in the source.'},
+  ]});
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(draft.draft.products[0]).toMatchObject({name:'Angge',url:'https://studio-one.com/products/angge'});
+  expect(draft.draft.products.map((product:{name:string})=>product.name)).toEqual(['Angge','Removed item']);
+  draft.draft.products[0].url='https://wrong.com/forged';
+  const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,product_names:['Angge','Invented product'],reviewed:true,revision:draft.revision},'PATCH',cookie));
+  expect(approved.status).toBe(200);
+  expect((await approved.json()).draft.products).toEqual([expect.objectContaining({name:'Angge',url:'https://studio-one.com/products/angge'})]);
+  ai({fact_ids:[],product_ids:[0,1,999],language:'fil',intent:'facts',needs_staff:false,localized_text:'https://wrong.com'});
+  const products=await previewChat(json('/api/preview/chat',{message:'May mga sample ba kayo ng leggings?'},'POST',cookie));
+  expect(await products.json()).toMatchObject({reply:expect.stringContaining('Heto ang ilang halimbawa'),links:[{label:'Angge',url:'https://studio-one.com/products/angge'}]});
+  ai({fact_ids:[999],product_ids:[],language:'fil',intent:'facts',needs_staff:true,localized_text:'Available lahat. Visit https://wrong.com.'});
+  const unknown=await previewChat(json('/api/preview/chat',{message:'May stock pa ba sa size XL?'},'POST',cookie));
+  expect(await unknown.json()).toMatchObject({reply:expect.stringContaining('Wala pa po akong kumpirmadong detalye'),links:[{label:'Bisitahin ang website',url:'https://studio-one.com/'}]});
  });
  it('keeps file imports owner-only and invited owner website previews private',async()=>{
   const files=new FormData();
