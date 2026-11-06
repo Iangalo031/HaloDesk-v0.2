@@ -1,3 +1,5 @@
+> **v0.8.3.1 build upgrade fix:** Read [UPGRADE-v0.8.3.1.md](UPGRADE-v0.8.3.1.md). Includes inert replacements for files that older installations may retain.
+
 > **Current: v0.8.3 conversation refactor (release candidate).** Read [RELIABILITY-v0.8.3.md](RELIABILITY-v0.8.3.md) for changes, verification limits and the real-model comparison. Older feature notes below describe project history.
 
 > **v0.7 Google owner sign-in and website/file beta:** See [GOOGLE-OWNER-v0.7-SETUP.md](GOOGLE-OWNER-v0.7-SETUP.md) for the local migration, Google callback and private preview limits.
