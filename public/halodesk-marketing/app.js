@@ -53,7 +53,8 @@
   function status(text){$('#demoStatus').textContent=text;}
   function resetChat(){state.messages=[];state.human=false;$('#messages').replaceChildren();$('#summaryOverlay').hidden=true;$('#quickActions').replaceChildren();
     const real=state.mode==='reviewed';$('#demoBusiness').textContent=real?(state.preview.draft.business.name||'Your business'):'Example business';
-    $('.drawer-context span:last-child').textContent=real?'Reviewed knowledge':'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
+    const category=real&&state.preview.receptionist_profile_label;
+    $('.drawer-context span:last-child').textContent=real?(category?'Reviewed knowledge · '+category:'Reviewed knowledge'):'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
     $('#takeoverBtn').textContent=real?'About human takeover':'Human takeover';
     addMessage('ai',real?'Hi! Ask me about the products, services, or policies you reviewed.':getScenario().intro);
     const questions=real?(state.preview.suggested_questions??['What can you tell me about this business?']):getScenario().qs;

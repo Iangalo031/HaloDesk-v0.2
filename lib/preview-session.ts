@@ -2,6 +2,7 @@ import {db} from './db';
 import {hashToken,RequestError} from './request-security';
 import type {PreviewDraft} from './preview-catalog';
 import {getOwner} from './owner-auth';
+import {isReceptionistProfile, receptionistProfiles, suggestReceptionistProfile} from './receptionist-style';
 export const PREVIEW_COOKIE='halodesk_preview';
 type PreviewMessage={role:'user'|'assistant';content:string;shopping?:unknown};
 export type PreviewSession={id:string;draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;messages:PreviewMessage[];requests:number;expires_at:string;owner_user_id?:string|null;facebook_page_id?:string|null;workspace_business_id?:string|null};
@@ -41,4 +42,17 @@ function suggestedQuestions(draft:PreviewDraft){
  for(const faq of draft.faqs)if(!questions.includes(faq.question)&&faq.question.length<=100)questions.push(faq.question);
  return questions.slice(0,3);
 }
-export function publicPreview(s:PreviewSession){return {draft:s.draft,sources:s.sources,excerpt:s.excerpt,reviewed:s.reviewed,revision:s.revision,expires_at:s.expires_at,...(s.reviewed?{suggested_questions:suggestedQuestions(s.draft)}:{}),...(s.facebook_page_id?{source_provider:'facebook',has_workspace:!!s.workspace_business_id}:{})};}
+export function previewReceptionistProfile(draft: PreviewDraft) {
+ return isReceptionistProfile(draft.receptionistProfile) ? draft.receptionistProfile : suggestReceptionistProfile(draft);
+}
+
+export function publicPreview(s: PreviewSession) {
+ const profile = previewReceptionistProfile(s.draft);
+ return {
+  draft: s.draft, sources: s.sources, excerpt: s.excerpt, reviewed: s.reviewed,
+  revision: s.revision, expires_at: s.expires_at,
+  receptionist_profile: profile, receptionist_profile_label: receptionistProfiles[profile].label,
+  ...(s.reviewed ? {suggested_questions: suggestedQuestions(s.draft)} : {}),
+  ...(s.facebook_page_id ? {source_provider: 'facebook', has_workspace: !!s.workspace_business_id} : {}),
+ };
+}

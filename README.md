@@ -1,4 +1,4 @@
-> **Current v0.8.6.** See [UPGRADE-v0.8.6.md](UPGRADE-v0.8.6.md) for readable chat replies and inline product links. This release retains the website knowledge changes from v0.8.5.
+> **Current v0.8.7.** See [UPGRADE-v0.8.7.md](UPGRADE-v0.8.7.md) for receptionist presets, the owner and preview flows, and the v0.8.6 comparison.
 
 > **Earlier: v0.8.4 — conversational guidance and opt-in availability alerts.** Start with [UPGRADE-v0.8.4.md](UPGRADE-v0.8.4.md). Alerts require a database migration, email configuration and explicit owner activation. Public website previews never subscribe visitors to alerts for scanned businesses.
 

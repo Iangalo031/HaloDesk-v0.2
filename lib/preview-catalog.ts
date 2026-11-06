@@ -1,4 +1,5 @@
 import type {ImportDraft} from './import-draft';
+import type {ReceptionistProfile} from './receptionist-style';
 import {validatePublicWebsiteUrl} from './website-safety';
 
 export type WebsiteLink = {label: string; url: string};
@@ -25,7 +26,7 @@ export type PreviewProduct = {
     sizeChart?: {measurements: string | null};
   };
 };
-export type PreviewDraft = ImportDraft;
+export type PreviewDraft = ImportDraft & {receptionistProfile?: ReceptionistProfile};
 
 export const catalogKey = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 

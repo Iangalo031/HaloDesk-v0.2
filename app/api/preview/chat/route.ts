@@ -2,11 +2,12 @@ import {NextResponse} from 'next/server';
 import OpenAI from 'openai';
 import {db} from '@/lib/db';
 import {GUEST_PREVIEW_CHAT_LIMIT,previewReplyMode,reservePreviewReply} from '@/lib/owner-preview';
-import {getPreview} from '@/lib/preview-session';
+import {getPreview, previewReceptionistProfile} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {websitePassages} from '@/lib/website-knowledge';
-import {conversationEvidence,conversationFormat,conversationInstructions,renderConversation,answerTrace} from '@/lib/conversation-answer';
+import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace} from '@/lib/conversation-answer';
+import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,clinicReferral,clinicRoutingInstructions,receptionistPolicyVersion} from '@/lib/receptionist-policy';
 import {apiError,noStore} from '@/lib/api-errors';
 import {messagePlainText} from '@/lib/chat-message';
 export const runtime='nodejs';export const dynamic='force-dynamic';
@@ -33,15 +34,18 @@ export async function POST(req:Request){
   const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messagePlainText(content):content}));
   const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.map(turn=>turn.content));
   const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog,{question:message,history});
+  const profile=previewReceptionistProfile(session.draft);
+  const clinic=profile==='clinic';
   const model=process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini';
   const started=Date.now();
   const response=await client.responses.create({model,store:false,max_output_tokens:1600,
-   instructions:conversationInstructions+'\nMode: preview. No tools, staff messages, or bookings are available.',
-   input:JSON.stringify({evidence,history,message}),text:{format:conversationFormat}});
-  if(response.status!=='completed'||!response.output_text)throw new RequestError('AI could not complete this reply. Please try again.',503);
-  let parsed:unknown;try{parsed=JSON.parse(response.output_text);}catch{throw new RequestError('AI returned an invalid reply. Please try again.',502);}
-  const {reply,links}=renderConversation(parsed,evidence);
-  const traceId=answerTrace('preview',model,evidence,{durationMs:Date.now()-started,usage:response.usage,replyCharacters:reply.length});
+   instructions:buildReceptionistInstructions({profile,mode:'preview'})+(clinic?'\n\n'+clinicRoutingInstructions:''),
+   input:JSON.stringify({evidence,history,message}),text:{format:clinic?clinicConversationFormat:conversationFormat}});
+  const parsed=parseConversationResponse(response);
+  const decision=clinic?clinicDecision(parsed):null;
+  const referral=decision?clinicReferral(decision):null;
+  const {reply,links}=referral??renderConversation(parsed,evidence);
+  const traceId=answerTrace('preview',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute:decision?.route,durationMs:Date.now()-started,usage:response.usage,replyCharacters:reply.length});
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply,shopping:null}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;
   return NextResponse.json({reply,links,trace_id:traceId,remaining:limit-1-session.requests},{headers:noStore});

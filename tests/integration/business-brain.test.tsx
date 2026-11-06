@@ -3,7 +3,9 @@ import {afterEach,it,expect,vi} from 'vitest';
 import {act} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import SmartImport from '@/components/SmartImport';
-import {suggestedReceptionistInstructions} from '@/lib/receptionist-style';
+import BusinessSettings from '@/components/BusinessSettings';
+import PublicKnowledgeReview from '@/components/marketing/PublicKnowledgeReview';
+import {validateImport} from '@/lib/import-draft';
 
 const refresh=vi.hoisted(()=>vi.fn());
 vi.mock('next/navigation',()=>({useRouter:()=>({refresh})}));
@@ -58,13 +60,45 @@ it('shows one question, hides the review form by default, and publishes only aft
   expect(refresh).toHaveBeenCalledOnce();
 });
 
-it('suggests the shared tone plus category-specific instructions',()=>{
-  const clinic=suggestedReceptionistInstructions('Dental clinic');
-  expect(clinic).toBe('Be polite, concise, and helpful. Never diagnose medical conditions. For urgent medical issues, advise professional care.');
-  const retail=suggestedReceptionistInstructions('Online apparel store');
-  expect(retail).toContain('Be polite, concise, and helpful.');
-  expect(retail).toContain('verified product details');
-  expect(retail).not.toContain('diagnose');
-  expect(suggestedReceptionistInstructions('Hair Salon')).toContain('verified service menu');
-  expect(suggestedReceptionistInstructions('Automotive repair')).toContain('turnaround times');
+it('shows the preset for an existing custom category and saves it independently of hours',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const save=vi.fn(async (_url:string,_request:RequestInit)=>Response.json({ok:true}));
+  vi.stubGlobal('fetch',save);
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
+  await act(async()=>root?.render(<BusinessSettings apiBase="/api/owner" initial={{
+    slug:'makeup-studio',name:'Maple Studio',category:'Makeup Artist',description:'',instructions:'',
+    timezone:'Asia/Manila',open_time:'09:00',close_time:'17:00',open_days:[],
+  }} initialServices={[]}/>));
+  expect(mount.textContent).toContain('Beauty & makeup preset.');
+  const button=[...mount.querySelectorAll('button')].find(el=>el.textContent==='Save AI receptionist settings')!;
+  await act(async()=>button.click());
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toEqual({section:'receptionist',category:'Makeup Artist',instructions:''});
+  expect(mount.textContent).toContain('AI receptionist settings saved.');
+});
+
+it('applies the chosen preview category only after the knowledge review is confirmed',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  document.body.innerHTML='<div id="mount"></div><div id="knowledgeReviewRoot"></div>';
+  root=createRoot(document.getElementById('mount')!);
+  const scan={draft:validateImport({business:{name:'Pace Apparel'}}),sources:[],excerpt:'',reviewed:false,
+    revision:1,expires_at:'',receptionist_profile:'retail'};
+  const request=vi.fn(async (_url:string,_options:RequestInit)=>({...scan,reviewed:true,revision:2,receptionist_profile:'general'}));
+  vi.stubGlobal('HaloDeskPreview',{request});
+  await act(async()=>root?.render(<PublicKnowledgeReview/>));
+  await act(async()=>document.dispatchEvent(new CustomEvent('halodesk:review',{detail:scan})));
+  const target=document.getElementById('knowledgeReviewRoot')!;
+  const select=target.querySelector('select')!;
+  expect(select.value).toBe('retail');
+  const checkbox=target.querySelector<HTMLInputElement>('.knowledge-consent input')!;
+  const approve=[...target.querySelectorAll('button')].find(button=>button.textContent?.includes('Use reviewed details'))!;
+  await act(async()=>checkbox.click());
+  await act(async()=>{
+    select.value='general';
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  expect(approve.disabled).toBe(true);
+  expect(request).not.toHaveBeenCalled();
+  await act(async()=>checkbox.click());
+  await act(async()=>approve.click());
+  expect(JSON.parse(String(request.mock.calls[0][1].body))).toMatchObject({receptionist_profile:'general',reviewed:true,revision:1});
 });

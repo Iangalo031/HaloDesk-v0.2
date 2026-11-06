@@ -11,6 +11,12 @@ export async function PATCH(req:Request,{params}:{params:Promise<{slug:string}>}
   try{
     const body=await boundedJson(req);
     const name=String(body.name||'').trim(),category=String(body.category||'').trim(),description=String(body.description||'').trim(),instructions=String(body.instructions||'').trim();
+    if(body.section==='receptionist'){
+      if(typeof body.category!=='string'||typeof body.instructions!=='string'||category.length<2||category.length>60||instructions.length>2500)
+        return NextResponse.json({error:'Invalid receptionist settings.'},{status:400});
+      const rows=await db()`UPDATE businesses SET category=${category},instructions=${instructions} WHERE slug=${slug} RETURNING id`;
+      return rows.length?NextResponse.json({ok:true}):NextResponse.json({error:'Business not found.'},{status:404});
+    }
     const timezone=String(body.timezone||'').trim();
     const open=String(body.open_time||''),close=String(body.close_time||'');
     const days=body.open_days;

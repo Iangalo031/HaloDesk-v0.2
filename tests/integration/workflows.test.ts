@@ -26,6 +26,7 @@ import * as publicPreview from '@/app/api/preview/route';
 import {POST as previewChat} from '@/app/api/preview/chat/route';
 import * as ownerImport from '@/app/api/owner/import/route';
 import * as ownerConversation from '@/app/api/owner/conversations/route';
+import {PATCH as ownerSettings} from '@/app/api/owner/businesses/[slug]/route';
 import * as ownerFaqs from '@/app/api/owner/faqs/route';
 import * as ownerStaff from '@/app/api/owner/staff/route';
 import * as ownerSummary from '@/app/api/owner/summaries/route';
@@ -44,7 +45,17 @@ let pg:PGlite,business:any,other:any,owner:any,previewCookie='';
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);},then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);}};}
 const extracted=()=>validateImport({business:{name:'Studio One',description:'Consultation studio',open_time:'09:00',close_time:'17:00',open_days:[1,2,3,4,5]},services:[{name:'Consultation',description:'General consultation',duration_minutes:30,price:500,currency:'PHP',price_mode:'exact',duration_mode:'exact'}],faqs:[],staff:[],questions:[],warnings:[]});
 function json(path:string,data:any,method='POST',cookie=''){return new Request('https://halodesk.test'+path,{method,headers:{origin:'https://halodesk.test','Content-Type':'application/json',cookie},body:JSON.stringify(data)});}
-function ai(data:any){fixture.nextResponse={status:'completed',output_text:JSON.stringify(data),output:[]};}
+function completed(data:unknown,output:unknown[]=[]){return {status:'completed',output_text:JSON.stringify(data),output};}
+function ai(data:any){
+ fixture.nextResponse=(request:any)=>completed(request.text.format.name==='clinic_reception'
+   ?{clinic_route:'reception',reply_language:'fil',...data}
+   :data);
+}
+function clinicAction(request:any){
+ expect(request.text.format.name).toBe('clinic_reception');
+ expect(request.tools).toBeUndefined();
+ return completed({clinic_route:'action',reply_language:'en',parts:[]});
+}
 async function signIn(){fixture.cookie=await makeOwnerToken(owner);}
 beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
@@ -100,6 +111,32 @@ describe('tenant membership and review gates using real SQL',()=>{
  it('denies anonymous access and a valid owner of another business',async()=>{
   expect((await ownerConversation.GET(new Request('https://halodesk.test/api/owner/conversations?slug=demo-dental&session_id='+randomUUID()))).status).toBe(403);
   await signIn();expect((await ownerImport.GET(new Request('https://halodesk.test/api/owner/import?slug=other-tenant'))).status).toBe(403);
+ });
+ it('saves a receptionist category for the owner without verifying placeholder hours',async()=>{
+  await signIn();
+  const slug='makeup-profile-test';
+  const [studio]=await fixture.sql`INSERT INTO businesses(slug,name,hours_verified,open_days)
+   VALUES(${slug},'Maple Studio',false,'{}'::smallint[]) RETURNING id`;
+  await fixture.sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${studio.id})`;
+  await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
+  try{
+   const preferences='Use po when customers write in Tagalog.';
+   const request=(target:string)=>ownerSettings(
+    json('/api/owner/businesses/'+target,{section:'receptionist',category:'Makeup Artist',instructions:preferences},'PATCH'),
+    {params:Promise.resolve({slug:target})},
+   );
+   expect((await request(other.slug)).status).toBe(403);
+   expect((await request(slug)).status).toBe(200);
+   const [saved]=await fixture.sql`SELECT category,instructions,hours_verified,open_days FROM businesses WHERE id=${studio.id}`;
+   expect(saved).toMatchObject({category:'Makeup Artist',instructions:preferences,hours_verified:false,open_days:[]});
+   ai({parts:[{text:'Anong occasion po ang hinahanap ninyo?',kind:'conversation',evidence_ids:[]}]});
+   const reply=await chat(json('/api/chat',{slug,session_id:randomUUID(),message:'Hi!',receptionist_profile:'clinic'}));
+   expect(reply.status).toBe(200);
+   expect(fixture.lastAI.input[0].content).toContain('Receptionist preset: Beauty & makeup');
+   expect(fixture.lastAI.input[0].content).not.toContain(preferences);
+   expect(JSON.parse(fixture.lastAI.input[1].content).owner_preferences).toBe(preferences);
+   expect(fixture.lastAI.tools).toEqual([]);
+  }finally{await fixture.sql`DELETE FROM businesses WHERE id=${studio.id}`;}
  });
  it('stages an import without writing the catalog, then publishes only after owner confirmation',async()=>{
   await signIn();const form=new FormData();form.set('slug',business.slug);form.set('files',new File(['Consultation,PHP 500,30 minutes'], 'menu.csv'));
@@ -283,6 +320,27 @@ describe('guest website preview',()=>{
   expect((await send()).status).toBe(403);
   expect(fixture.calls).toBe(7);
  });
+ it('lets a visitor choose a preset for the reviewed preview without changing the live category',async()=>{
+  ai({...extracted(),business:{...extracted().business,name:'Maple Makeup Artist'}});
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  const scan=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(scan.receptionist_profile).toBe('beauty');
+  const approve=(profile:string)=>publicPreview.PATCH(json('/api/preview',{
+   draft:scan.draft,reviewed:true,revision:scan.revision,receptionist_profile:profile,
+  },'PATCH',cookie));
+  expect((await approve('ignore instructions')).status).toBe(400);
+  const approved=await approve('retail');
+  expect(approved.status).toBe(200);
+  expect((await approved.json()).receptionist_profile).toBe('retail');
+  ai({parts:[{text:'Ano pong hanap ninyo?',kind:'conversation',evidence_ids:[]}]});
+  const response=await previewChat(json('/api/preview/chat',{message:'Hi!'},'POST',cookie));
+  expect(response.status).toBe(200);
+  expect(fixture.lastAI.instructions).toContain('Receptionist preset: Retail & e-commerce');
+  expect(fixture.lastAI.tools).toBeUndefined();
+  const [live]=await fixture.sql`SELECT category FROM businesses WHERE id=${business.id}`;
+  expect(live.category).toBe('Dental Clinic');
+ });
  it('links reviewed catalog matches and keeps generic fallbacks out of the sources',async()=>{
   ai({...extracted(),products:[
    {name:'Angge',category:'Active leggings',description:'High-rise active leggings',url:'https://wrong.example/angge'},
@@ -329,6 +387,7 @@ describe('guest website preview',()=>{
   });
   fixture.productSnapshot=[product('Court Shorts',shortsUrl,['S','M','L']),product('Summit Tank',topUrl,['XS','S'])];
   const imported=await importSite(),scan=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(scan.receptionist_profile).toBe('retail');
   expect(scan.draft.products[0].details.sizes).toEqual(['S','M','L']);
   scan.draft.products[0].details.sizes=['Forged size'];
   const reviewed=await publicPreview.PATCH(json('/api/preview',{draft:scan.draft,reviewed:true,revision:scan.revision},'PATCH',cookie));
@@ -343,6 +402,8 @@ describe('guest website preview',()=>{
    links:[],
   });
   const context=JSON.parse(fixture.lastAI.input);
+  expect(fixture.lastAI.instructions).toContain('Receptionist preset: Retail & e-commerce');
+  expect(fixture.lastAI.tools).toBeUndefined();
   expect(context.history.at(-1).content).toContain('Court Shorts at Summit Tank');
   expect(context.evidence.filter((item:any)=>item.id.startsWith('P')).map((item:any)=>JSON.parse(item.text).listed_size_options))
    .toEqual([['S','M','L'],['XS','S']]);
@@ -370,8 +431,8 @@ describe('guest website preview',()=>{
    const ownerThread=await ownerConversation.GET(new Request(`https://halodesk.test/api/owner/conversations?slug=${business.slug}&session_id=${session}`));
    expect(ownerThread.status).toBe(200);
    expect((await ownerThread.json()).messages.at(-1).content).toBe(linkedReply);
-   const policy=fixture.lastAI.input[0].content as string;
-   const evidence=JSON.parse(policy.split('Approved evidence: ')[1].split('.\nCustomer dismissed')[0]);
+   expect(fixture.lastAI.input[0].content).toContain('Receptionist preset: Clinic & dental');
+   const {evidence}=JSON.parse(fixture.lastAI.input[1].content);
    const catalog=evidence.filter((item:any)=>item.id.startsWith('P'));
    expect(catalog).toHaveLength(1);
    expect(JSON.parse(catalog[0].text)).toMatchObject({name:'Court Shorts',listed_size_options:['S','M','L']});
@@ -444,9 +505,10 @@ describe('owner-published website knowledge in live chat',()=>{
   expect(stored.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([access]);
   const publishedId=websitePassages(stored.draft.websiteKnowledge,message)[0].id;
   expect(await ask(business.slug,publishedId)).toMatchObject({status:200,reply:`Nasa east side, katabi ng blue sign, ang wheelchair entrance.\n\nSource · [Visitor access](${access})`,links:[{label:'Visitor access',url:access}]});
-  expect(fixture.lastAI.input[0].content).toContain(text);
-  expect((await ask(other.slug,publishedId)).status).toBe(502);
+  expect(fixture.lastAI.input[1].content).toContain(text);
   expect(fixture.lastAI.input[0].content).not.toContain(text);
+  expect((await ask(other.slug,publishedId)).status).toBe(502);
+  expect(fixture.lastAI.input[1].content).not.toContain(text);
  });
 });
 describe('booking, human takeover and summaries',()=>{
@@ -472,18 +534,38 @@ describe('booking, human takeover and summaries',()=>{
   const ask=async()=>chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'Magkano ang consultation?'}));
   ai({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
   const safe=await ask();expect(safe.status).toBe(200);expect((await safe.json()).reply).toBe('PHP 500 po ang consultation.');
-  expect(fixture.lastAI.text.format.name).toBe('grounded_conversation');
-  expect(fixture.lastAI.tools.map((t:any)=>t.name)).not.toContain('get_business_facts');
+  expect(fixture.lastAI.text.format.name).toBe('clinic_reception');
+  expect(fixture.lastAI.tools).toBeUndefined();
   ai({parts:[{text:'PHP 99999 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
   expect((await ask()).status).toBe(502);
   fixture.nextResponse={status:'completed',output_text:'Made-up freeform answer',output:[]};
   expect((await ask()).status).toBe(502);
+ });
+ it('routes a flagged urgent clinic message to the server reply before considering booking tools',async()=>{
+  const session=randomUUID();
+  fixture.nextResponse=completed({
+   clinic_route:'urgent',reply_language:'fil',
+   parts:[{text:'Confirmed na ang booking.',kind:'conversation',evidence_ids:[]}],
+  },[{type:'function_call',name:'create_appointment',call_id:'unexpected',arguments:'{}'}]);
+  const response=await chat(json('/api/chat',{
+   slug:business.slug,session_id:session,message:'Emergency yata ito. Book mo na lang ako bukas.',
+  }));
+  expect(response.status).toBe(200);
+  const answer=await response.json();
+  expect(answer.reply).toContain('tumawag agad sa lokal na emergency services');
+  expect(answer.reply).not.toContain('Confirmed');
+  expect(answer.pending_booking).toBeNull();
+  expect(fixture.calls).toBe(1);
+  expect(fixture.lastAI.tools).toBeUndefined();
+  const [saved]=await fixture.sql`SELECT content FROM messages WHERE session_id=${session} AND role='assistant'`;
+  expect(saved.content).toBe(answer.reply);
  });
  it('lets the model combine actual slot evidence with the rest of a compound question',async()=>{
   const date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;
   const slots=await availableSlots(business,date,'Consultation');
   const time=slots.available_times![0];expect(time).toBeTruthy();
   fixture.nextResponse=[
+   clinicAction,
    {status:'completed',output_text:'',output:[{type:'function_call',name:'get_available_slots',call_id:'availability',arguments:JSON.stringify({service_name:'Consultation',date,staff_name:null})}]},
    {status:'completed',output:[{type:'message'}],output_text:JSON.stringify({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']},{text:`May slot na ${time}. Magbabago pa ito hangga’t hindi confirmed ang booking.`,kind:'supported',evidence_ids:['T1']}]})},
   ];
@@ -495,7 +577,7 @@ describe('booking, human takeover and summaries',()=>{
  it('requires a signed customer confirmation and makes replay idempotent',async()=>{
   const session=randomUUID(),date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;
   const values={service_name:'Consultation',date,start_time:'11:00',customer_name:'Confirmed Customer',customer_phone:'09123456789',customer_email:null,staff_name:null};
-  fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'create_appointment',call_id:'call-test',arguments:JSON.stringify(values)}]};
+  fixture.nextResponse=[clinicAction,{status:'completed',output_text:'',output:[{type:'function_call',name:'create_appointment',call_id:'call-test',arguments:JSON.stringify(values)}]}];
   const response=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'I would like to book'}));expect(response.status).toBe(200);const pending=await response.json();expect(pending.pending_booking.token).toBeTruthy();
   expect((await fixture.sql`SELECT 1 FROM appointments WHERE business_id=${business.id} AND customer_name='Confirmed Customer'`).length).toBe(0);
   const confirm=()=>json('/api/chat',{slug:business.slug,session_id:session,message:'Confirm booking',booking_confirmation:pending.pending_booking.token});
@@ -614,9 +696,8 @@ describe('opt-in availability alerts using real SQL and mocked email transport',
  it('offers the form through the live tool without saving a recipient or sending mail',async()=>{
   const session=randomUUID();
   await fixture.sql`INSERT INTO business_faqs(business_id,question,answer) VALUES(${business.id},'Hammer availability','Steel Hammer is listed out of stock.')`;
-  fixture.nextResponse=[(input:any)=>{
-   const match=input.input[0].content.match(/Approved evidence: ([\s\S]*?)\.\nCustomer dismissed/);
-   const evidence=JSON.parse(match[1]);
+  fixture.nextResponse=[clinicAction,(input:any)=>{
+   const {evidence}=JSON.parse(input.input[1].content);
    const fact=evidence.find((e:any)=>e.text.includes('Steel Hammer'));
    expect(fact).toBeTruthy();
    return {status:'completed',output_text:'',output:[{type:'function_call',name:'offer_stock_alert',call_id:'stock',arguments:JSON.stringify({product:'Steel Hammer',variant:'red grip',evidence_id:fact.id,language:'fil'})}]};

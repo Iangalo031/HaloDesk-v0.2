@@ -14,6 +14,7 @@ import {matchWebsiteProducts,type PreviewDraft,type PreviewProduct,type WebsiteL
 import {readWebsiteBusinessFacts,type WebsiteBusinessPage} from '@/lib/website-business';
 import {buildWebsiteKnowledge} from '@/lib/website-knowledge';
 import {reviewedWebsiteFields} from '@/lib/website-review';
+import {isReceptionistProfile, suggestReceptionistProfile} from '@/lib/receptionist-style';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 function configured(isWebsite:boolean){
@@ -112,6 +113,9 @@ export async function PATCH(req:Request){
   requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,160_000);
   if(body.reviewed!==true||body.revision!==session.revision)throw new RequestError('Confirm your review of the latest draft.',409);
   const draft:PreviewDraft={...validateImport(body.draft),...reviewedWebsiteFields(session.draft,body)},sql=db();
+  if(body.receptionist_profile !== undefined && !isReceptionistProfile(body.receptionist_profile))
+   throw new RequestError('Choose a valid receptionist category.');
+  draft.receptionistProfile = body.receptionist_profile ?? session.draft.receptionistProfile ?? suggestReceptionistProfile(draft);
   if(draft.products?.length||draft.websiteFacts?.length||draft.websiteKnowledge?.length)
    draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
   const rows=await sql`UPDATE preview_sessions SET draft=${JSON.stringify(draft)}::jsonb,reviewed=true,revision=revision+1,messages='[]'::jsonb

@@ -1,16 +1,32 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useEffect,useId,useState} from 'react';
 import {createPortal} from 'react-dom';
 import KnowledgeEditor from '@/components/KnowledgeEditor';
 import WebsiteDetailsReview from '@/components/WebsiteDetailsReview';
 import type {WebsiteReviewSelection} from '@/lib/website-review';
 import type {PreviewDraft} from '@/lib/preview-catalog';
-type Preview={draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;expires_at:string;source_provider?:'facebook';has_workspace?:boolean;partial_website_analysis?:boolean};
+import {isReceptionistProfile,receptionistProfiles,type ReceptionistProfile} from '@/lib/receptionist-style';
+type Preview={draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;expires_at:string;receptionist_profile?:ReceptionistProfile;source_provider?:'facebook';has_workspace?:boolean;partial_website_analysis?:boolean};
 type PreviewClient={request(path:string,options:RequestInit,fallback:string):Promise<Preview>};
 export default function PublicKnowledgeReview(){
  const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [selection,setSelection]=useState<WebsiteReviewSelection>({});
- useEffect(()=>{const receive=(event:Event)=>{setPreview((event as CustomEvent<Preview>).detail);setConfirmed(false);setError('');setSelection({});};const clear=()=>setPreview(null);document.addEventListener('halodesk:review',receive);document.addEventListener('halodesk:clear-review',clear);return()=>{document.removeEventListener('halodesk:review',receive);document.removeEventListener('halodesk:clear-review',clear);};},[]);
+ const [profile,setProfile]=useState<ReceptionistProfile>('general');
+ const profileId=useId();
+ useEffect(()=>{
+  const receive=(event:Event)=>{
+   const data=(event as CustomEvent<Preview>).detail;
+   setPreview(data);setConfirmed(false);setError('');setSelection({});
+   setProfile(isReceptionistProfile(data.receptionist_profile)?data.receptionist_profile:'general');
+  };
+  const clear=()=>setPreview(null);
+  document.addEventListener('halodesk:review',receive);
+  document.addEventListener('halodesk:clear-review',clear);
+  return()=>{
+   document.removeEventListener('halodesk:review',receive);
+   document.removeEventListener('halodesk:clear-review',clear);
+  };
+ },[]);
  if(!preview)return null;
  const target=document.getElementById('knowledgeReviewRoot');if(!target)return null;
  async function approve(){if(!preview||!confirmed)return;setBusy(true);setError('');try{
@@ -19,13 +35,24 @@ export default function PublicKnowledgeReview(){
   if(!client)throw new Error('Could not save review. Refresh HaloDesk and try again.');
   const data=await client.request('/api/preview',{
    method:'PATCH',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({draft:businessDraft,...selection,revision:preview.revision,reviewed:true}),
+   body:JSON.stringify({draft:businessDraft,...selection,receptionist_profile:profile,revision:preview.revision,reviewed:true}),
   },'Could not save review. Please try again.');
   setPreview(data);setSelection({});setConfirmed(false);
   document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:data}));
  }catch(e){setError(e instanceof Error?e.message:'Review failed.');}finally{setBusy(false);}}
  return createPortal(<div className="public-knowledge-review"><h3>Review what HaloDesk found</h3><p>This stays private. It does not publish to customers or make appointments. Preview expires in one hour.</p>
   {preview.partial_website_analysis&&<p role="status">AI extraction took too long. You can review the pages we read and try the chatbot with those details.</p>}
+  <div className="knowledge-editor">
+   <label htmlFor={profileId}>Receptionist category
+    <select id={profileId} value={profile} disabled={busy} onChange={e=>{
+     const value=e.target.value;
+     if(isReceptionistProfile(value)){setProfile(value);setConfirmed(false);}
+    }}>
+     {Object.entries(receptionistProfiles).map(([key,preset])=><option value={key} key={key}>{preset.label}</option>)}
+    </select>
+   </label>
+   <p>HaloDesk suggests a category from the scanned details. Choose the role for this private preview. To change the category used with customers, save it in your owner workspace settings.</p>
+  </div>
   <details><summary>Sources and extracted text</summary><ul>{preview.sources.map((s,i)=><li key={i}>{s}</li>)}</ul><pre>{preview.excerpt||'Image extraction: compare these details with the images you uploaded.'}</pre></details>
   <KnowledgeEditor draft={preview.draft} disabled={busy} onChange={draft=>{setPreview({...preview,draft});setConfirmed(false);}}/>
   <WebsiteDetailsReview draft={preview.draft} selection={selection} disabled={busy} onChange={next=>{setSelection(next);setConfirmed(false);}}/>

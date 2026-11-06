@@ -1,14 +1,14 @@
 {
-  "release": "0.8.6",
+  "release": "0.8.7",
   "security_checks_passed": 40,
-  "integration_checks_passed": 165,
+  "integration_checks_passed": 171,
   "production_build": "passed",
-  "ui_replay": "passed with synthetic model replies in the actual preview UI, persisted live chat UI, and shared React/DOM renderer",
-  "database_roundtrip": "passed with ephemeral PGlite and mocked model, including preview approval, owner publication, live reply persistence, session reload and owner transcript",
-  "cloud_browser_baseline": "previous release investigation reproduced missing sizes on the current Netlify site; this release also used the customer-supplied presentation screenshots",
-  "cloud_browser_candidate": "not run; requires an HTTPS deployment of this candidate",
-  "real_model_evaluation": "not run for candidate; 20 synthetic scenarios provided for opt-in evaluation",
+  "preview_and_owner_ui": "passed with simulated input and responses",
+  "database_roundtrip": "passed with ephemeral PostgreSQL and mocked model, including tenant authorization, live category selection, booking confirmation, and urgent referral routing",
+  "comparison_harness": "verified with local mock responses, matching model and inputs for v0.8.6 and preset variants",
+  "evaluation_scenarios": 22,
+  "real_model_evaluation": "not run: workspace has no configured OpenAI API key",
+  "clinic_routing": "workflow checks with simulated decisions; real-model behavior and clinic review pending",
   "quality_score": null,
-  "model_configuration_changed": false,
   "deployment": "not_performed"
 }
