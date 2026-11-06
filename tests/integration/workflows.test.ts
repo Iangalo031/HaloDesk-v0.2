@@ -281,7 +281,7 @@ describe('guest website preview',()=>{
   expect((await send()).status).toBe(403);
   expect(fixture.calls).toBe(7);
  });
- it('answers Taglish catalog requests with reviewed names and links, and refers unknowns to the source website',async()=>{
+ it('links reviewed catalog matches and keeps generic fallbacks out of the sources',async()=>{
   ai({...extracted(),products:[
    {name:'Angge',category:'Active leggings',description:'High-rise active leggings',url:'https://wrong.example/angge'},
    {name:'Removed item',category:'Apparel',description:'Remove this before approving.'},
@@ -301,10 +301,10 @@ describe('guest website preview',()=>{
   expect(await products.json()).toMatchObject({reply:expect.stringContaining('Heto ang ilang halimbawa'),links:[{label:'Angge',url:'https://studio-one.com/products/angge'}]});
   ai({fact_ids:[999],product_ids:[],language:'fil',intent:'facts',needs_staff:true,localized_text:'Available lahat. Visit https://wrong.com.'});
   const unknown=await previewChat(json('/api/preview/chat',{message:'May stock pa ba sa size XL?'},'POST',cookie));
-  expect(await unknown.json()).toMatchObject({reply:expect.stringContaining('Wala pa po akong kumpirmadong detalye'),links:[{label:'Bisitahin ang website',url:'https://studio-one.com/'}]});
+  expect(await unknown.json()).toMatchObject({reply:expect.stringContaining('Wala pa po akong kumpirmadong detalye'),links:[]});
   ai({intent:'off_topic',language:'fil'});
   const offTopic=await previewChat(json('/api/preview/chat',{message:'Nagbebenta ba kayo ng bike dito?'},'POST',cookie));
-  expect(await offTopic.json()).toMatchObject({reply:expect.stringContaining('tungkol sa Studio One'),links:[{label:'Bisitahin ang website',url:'https://studio-one.com/'}]});
+  expect(await offTopic.json()).toMatchObject({reply:expect.stringContaining('tungkol sa Studio One'),links:[]});
  });
  it('answers the Jo Collection-style five-turn conversation from reviewed variant evidence',async()=>{
   const item=(name:string,slug:string,amount:number,color:string,stock:'in_stock'|'out_of_stock')=>{
@@ -394,24 +394,80 @@ describe('guest website preview',()=>{
   ai({intent:'facts',language:'en',fact_ids:[],needs_staff:true,website_topics:['owner'],localized_text:'Mina is the owner.'});
   const send=async(message:string)=>(await previewChat(json('/api/preview/chat',{message},'POST',cookie))).json();
   const ownerAndContact=await send('sino pinaka may ari nito at pano ko kayo makocontact?');
-  expect(ownerAndContact.reply).toContain('Mina Santos sa website bilang public contact');
-  expect(ownerAndContact.reply).toContain('kung sino ang owner');
-  expect(ownerAndContact.reply).toContain('Puwede po kayong mag-email sa makeup@example.org');
-  expect(ownerAndContact.reply).toContain('Magkakaiba ang phone numbers');
-  expect(ownerAndContact.reply).not.toMatch(/310\.555|Mina is the owner|Forged Owner/);
-  expect(ownerAndContact.links).toEqual([{label:'Contact page',url:contact}]);
+  expect(ownerAndContact.reply).toContain('Mina Santos bilang makeup at hair artist');
+  expect(ownerAndContact.reply).toContain('kung sino ang may-ari');
+  expect(ownerAndContact.reply).toContain('mag-email sa makeup@example.org');
+  expect(ownerAndContact.reply).toContain('tumawag sa 310.555.0118, ang nakalistang mobile number');
+  expect(ownerAndContact.reply).toContain('Nakalista rin ang 310.555.0107.');
+  expect(ownerAndContact.reply).not.toMatch(/Mina is the owner|Forged Owner/);
+  expect(ownerAndContact.links).toEqual([{label:'Professional profile',url:home},{label:'Contact page',url:contact}]);
 
   ai({intent:'facts',language:'fil',fact_ids:[],needs_staff:true,website_topics:[]});
   const teamAndHome=await send('ilan kayong makeupartist and nakakapag home service ba kayo?');
-  expect(teamAndHome.reply).toContain('Wala pong nakalistang bilang ng makeup artists');
+  expect(teamAndHome.reply).toContain('Wala pong nakalistang kabuuang bilang ng makeup artists');
   expect(teamAndHome.reply).toContain(travel);
   expect(teamAndHome.reply).toContain('location at date');
-  expect(teamAndHome.links).toEqual([{label:'Service details',url:services},{label:'Contact page',url:contact}]);
+  expect(teamAndHome.links).toEqual([{label:'Professional profile',url:home},{label:'Service details',url:services},{label:'Contact page',url:contact}]);
 
   ai({intent:'facts',language:'en',fact_ids:[],needs_staff:true});
   const english=await send('Who is your manager or owner of this business?');
-  expect(english.reply).toContain('Mina Santos in its public contact');
-  expect(english.reply).toContain('does not confirm who the owner or manager is');
+  expect(english.reply).toContain('Mina Santos as a makeup and hair artist');
+  expect(english.reply).toContain('does not say who the owner or manager is');
+ });
+ it('gives usable next steps and independent answers across the four website-preview questions',async()=>{
+  const home='https://studio-one.com/', contact=home+'contact', bio=home+'bio';
+  const introduction='Mina Santos Professional makeup artist and hair stylist.';
+  const career='Before establishing my base in Los Angeles over the past decade, I worked as a freelance makeup artist in several cities.';
+  const header=introduction+' makeup@example.org 310.555.0107';
+  const contactText='Contact Mina Santos. Los Angeles, CA M 310.555.0118 Email: makeup@example.org';
+  fixture.businessPages=[
+   {url:home,title:'Home | Studio One',text:header},
+   {url:contact,title:'Contact | Studio One',text:header+' '+contactText},
+   {url:bio,title:'Bio | Studio One',text:header+' '+career,knowledgeText:introduction+'\n'+career},
+  ];
+  ai({...extracted(),products:[],website_facts:[
+   {kind:'contact_name',value:'Mina Santos',quote:contactText,source_url:contact},
+  ]});
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  const preview=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(preview.draft.websiteFacts).toContainEqual({kind:'professional_history',value:career,quote:career,url:bio});
+  expect(preview.draft.websiteFacts.some((fact:{kind:string})=>fact.kind==='business_history')).toBe(false);
+  const approved=await publicPreview.PATCH(json('/api/preview',{draft:preview.draft,reviewed:true,revision:preview.revision},'PATCH',cookie));
+  expect(approved.status).toBe(200);
+  async function ask(message:string,choice:Record<string,unknown>){
+   ai({intent:'facts',language:'fil',fact_ids:[],needs_staff:true,website_topics:[],...choice});
+   const response=await previewChat(json('/api/preview/chat',{message},'POST',cookie));
+   expect(response.status).toBe(200);
+   return response.json();
+  }
+  const schedule=await ask('Hi anong available schedules nyo for this month?',{intent:'booking'});
+  expect(schedule.reply).toMatch(/serbisyo at mga petsa o oras[\s\S]*live na calendar[\s\S]*310\.555\.0118/);
+  expect(schedule.reply).not.toContain('310.555.0107');
+  expect(schedule.links).toEqual([{label:'Contact page',url:contact}]);
+  const team=await ask('ilang makeupartist ang meron kayo at may business permit ba kayo?',{
+   website_answers:[{topic:'business permit',status:'missing',evidence:[]}],
+  });
+  expect(team.reply).toContain('Mina Santos bilang makeup at hair artist');
+  expect(team.reply).toContain('Wala pong nakalistang kabuuang bilang');
+  expect(team.reply).toContain('“business permit”');
+  expect(team.links).toEqual([{label:'Professional profile',url:bio}]);
+  const owner=await ask('sino ba may ari nito at gano na katagal itong business nato?',{
+   website_topics:['owner'],website_answers:[{topic:'gano na katagal itong business nato?',status:'missing',evidence:[]}],
+  });
+  expect(owner.reply).toContain('Mina Santos bilang makeup at hair artist');
+  expect(owner.reply).toContain('Wala pong nakasaad kung sino ang may-ari.');
+  expect(owner.reply).toContain('Los Angeles over the past decade');
+  expect(owner.reply).toContain('Walang nakasaad na founding date');
+  expect(owner.reply).not.toContain('Wala pong kumpirmadong detalye');
+  const phone=await ask('anong contact details ang maibibigay mo sakin para direct akong makatawag sainyo?',{
+   language:'en',website_topics:[],
+  });
+  expect(phone.reply).toMatch(/^Puwede po kayong tumawag sa 310\.555\.0118, ang nakalistang mobile number/);
+  expect(phone.reply).toContain('310.555.0107');
+  expect(phone.reply).toContain('makeup@example.org');
+  expect(phone.remaining).toBe(1);
+  expect(fixture.calls).toBe(5);
  });
  it('keeps file imports owner-only and invited owner website previews private',async()=>{
   const files=new FormData();

@@ -77,6 +77,20 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   ];
   expect(readWebsiteBusinessFacts(pages,claims)).toEqual([{kind:'owner',value:'Mina Santos',quote:'The studio is owned by Mina Santos.',url:bio}]);
  });
+ it('keeps published contact labels and separates a company milestone from professional experience',async()=>{
+  const root='https://studio-one.com',about=root+'/about',contact=root+'/contact';
+  source.pages.set('/',{body:'<main>Studio One is a photography business. Visit our website for more information about our team and service options.</main><a href="/about">About</a><a href="/contact">Contact</a>'});
+  source.pages.set('/about',{body:'<title>About | Studio One</title><main><p>Our studio opened in 2014.</p><p>I have worked as a photographer for 18 years.</p></main>'});
+  source.pages.set('/contact',{body:'<title>Contact | Studio One</title><main><p>Mobile: +63 917 555 0118</p><p hidden>Phone: +63 917 555 0199</p></main>'});
+  const result=await extractWebsite(root,{includeCatalog:true});
+  const facts=readWebsiteBusinessFacts(result.businessPages,[]);
+  expect(facts).toEqual(expect.arrayContaining([
+   {kind:'phone',value:'+63 917 555 0118',quote:'Mobile: +63 917 555 0118',url:contact},
+   {kind:'business_history',value:'Our studio opened in 2014.',quote:'Our studio opened in 2014.',url:about},
+   {kind:'professional_history',value:'I have worked as a photographer for 18 years.',quote:'I have worked as a photographer for 18 years.',url:about},
+  ]));
+  expect(facts.some(fact=>fact.value.includes('0199'))).toBe(false);
+ });
  it('reads variant offers from bounded product pages and ties a badge to its own card',async()=>{
   const root='https://studio-one.com';
   source.pages.set('/robots.txt',{body:'User-agent: *\nDisallow: /products/private'});

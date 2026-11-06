@@ -117,7 +117,7 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
  for(const product of products)if(product.url)recordLink(product.name,product.url);
  const meta=$('meta[name="description"]').attr('content')||'';
  const title=$('title').first().text();
- $('script,style,noscript,svg,iframe,form,button').remove();
+ $('script,style,noscript,svg,iframe,form,button,[hidden]').remove();
  const tables:string[]=[];
  $('table').slice(0,20).each((_idx,el)=>{
   const lines:string[]=[];

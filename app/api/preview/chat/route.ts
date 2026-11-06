@@ -41,27 +41,34 @@ export async function POST(req:Request){
   const response=await client.responses.create({
    model:process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini',
    store:false,max_output_tokens:passages.length?1050:640,instructions,
-   input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),shopping_context:shoppingContext,website_sources:passages,history,message}),
+   input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),shopping_context:shoppingContext,website_profile:websiteFacts??[],website_sources:passages,history,message}),
    text:{format:previewReplyFormat},
   });
   if(response.status!=='completed'||!response.output_text)throw new RequestError('AI could not complete this reply. Please try again.',503);
   const choice=JSON.parse(response.output_text) as PreviewChoice;
   const shopping=catalog.length&&['facts','clarify','off_topic'].includes(String(choice.intent))
    ? planShopping(message,choice.shopping,choice.product_ids,catalog,shoppingContext) : null;
-  const filipino=choice.language==='fil'||/\b(?:sino|ilan|paano|pano|makocontact|kayong)\b/i.test(message);
+  const filipino=choice.language==='fil'||/\b(?:sino|ilan|paano|pano|makocontact|makatawag|kayong|nyo|niyo|gano|gaano)\b/i.test(message);
+  const offerContact=choice.intent==='booking'||choice.intent==='human';
   const profile=websiteFacts&&choice.intent!=='urgent_care'
-   ? websiteBusinessReply(message,choice.website_topics,websiteFacts,session.sources,filipino) : null;
-  const actionOnly=['urgent_care','booking','human'].includes(String(choice.intent));
-  const websiteAnswer=shopping||actionOnly?null:renderWebsiteAnswers(choice.website_answers,passages,message,filipino);
+   ? websiteBusinessReply(message,choice.website_topics,websiteFacts,session.sources,filipino,offerContact) : null;
+  const actionOnly=offerContact||choice.intent==='urgent_care';
   const selectedFacts=Array.isArray(choice.fact_ids)?choice.fact_ids:[];
   const hasStructuredAnswer=choice.intent==='facts'&&facts.some(fact=>selectedFacts.includes(fact.id));
-  const regularChoice=(profile||websiteAnswer)&&hasStructuredAnswer?{...choice,needs_staff:false,localized_text:profile?'':choice.localized_text}:choice;
+  const websiteAnswer=shopping||actionOnly?null:renderWebsiteAnswers(choice.website_answers,passages,message,filipino,
+   topic=>topic?profile?.covers(topic)===true:!!profile||hasStructuredAnswer);
+  const regularChoice={...choice,language:filipino?'fil':choice.language};
+  if((profile||websiteAnswer)&&hasStructuredAnswer){
+   regularChoice.needs_staff=false;
+   if(profile)regularChoice.localized_text='';
+  }
   const regular=shopping
-   ? shoppingReply(shopping.action,shopping.context,catalog,source,choice.language==='fil')
+   ? shoppingReply(shopping.action,shopping.context,catalog,source,filipino)
    : renderPreviewReply(facts,catalog,source,regularChoice,session.draft.business.name);
   const answers=[profile,websiteAnswer].filter(answer=>answer!==null);
-  if(!answers.length||shopping||actionOnly||hasStructuredAnswer)answers.push(regular);
-  const reply=answers.map(answer=>answer.reply).join('\n\n');
+  if(actionOnly)answers.unshift(regular);
+  else if(!answers.length||shopping||hasStructuredAnswer)answers.push(regular);
+  const reply=answers.map(answer=>answer.reply).filter(Boolean).join('\n\n');
   const links=[...new Map(answers.flatMap(answer=>answer.links).map(link=>[link.url,link])).values()].slice(0,4);
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply,shopping:shopping?.context??null}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;

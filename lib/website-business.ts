@@ -3,7 +3,7 @@ export type WebsiteBusinessPage = {url: string; title: string; text: string; kno
 export const websiteClaimKinds = ['contact_name', 'professional', 'owner', 'founder', 'manager', 'team', 'on_location'] as const;
 type WebsiteClaimKind = typeof websiteClaimKinds[number];
 export type WebsiteBusinessFact = {
-  kind: WebsiteClaimKind | 'email' | 'phone';
+  kind: WebsiteClaimKind | 'email' | 'phone' | 'business_history' | 'professional_history';
   value: string;
   quote: string;
   url: string;
@@ -12,11 +12,12 @@ export type WebsiteBusinessFact = {
 export const websiteFactLabels: Record<WebsiteBusinessFact['kind'], string> = {
   contact_name: 'Public contact', professional: 'Professional profile', owner: 'Owner', founder: 'Founder', manager: 'Manager',
   team: 'Team size', on_location: 'Travel or on-location service', email: 'Business email', phone: 'Business phone',
+  business_history: 'Business history', professional_history: 'Professional experience',
 };
 
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/[\u200B\uFEFF]/g, '').replace(/\s+/g, ' ').trim() : '';
 const contactPattern = /\b(?:contact(?: us)?|get in touch|reach us|makipag ugnayan)\b/i;
-const bioPattern = /\b(?:about(?: us)?|bio(?:graphy)?|our story|our team|team|who we are|meet (?:us|the team)|founder)\b/i;
+const bioPattern = /\b(?:about(?: us)?|bio(?:graphy)?|our (?:story|history|team)|team|who we are|meet (?:us|the team)|founder)\b/i;
 const reviewPattern = /\b(?:reviews?|testimonials?|blog|news|portfolio)\b/i;
 const servicePattern = /\b(?:services?|menu|pricing|prices|rates?|mobile services?)\b/i;
 
@@ -44,9 +45,28 @@ function pagePurpose(page: WebsiteBusinessPage) {
 const namePattern = /^[\p{L}][\p{L}\p{M} .’'-]{1,99}$/u;
 const emailPattern = /\b[A-Z0-9][A-Z0-9._%+-]{0,63}@[A-Z0-9.-]+\.[A-Z]{2,24}\b/gi;
 const formattedPhone = /(?:\+1[-. ]?)?(?:\(\d{3}\)|\b\d{3})[-. ]\d{3}[-. ]\d{4}\b/g;
-const labeledPhone = /\b(?:telephone|tel|phone|mobile|call(?: us)?|m)\s*[:.]?\s*(\+?[\d(][\d(). -]{5,23}\d)/gi;
+const labeledPhone = /\b(?:telephone|tel|phone|mobile|cell|office (?:number|phone)|call(?: us)?|m)\s*[:.]?\s*(\+?[\d(][\d(). -]{5,23}\d)(?!\d)/gi;
 const travelNote = /\btravel fee\s*\([^()]{3,175}\)/i;
 const travelTopic = /\b(?:travel fee|on[ -](?:site|location)|home (?:service|visits?)|house calls?|mobile (?:service|makeup)|travel to|come to (?:you|your)|service area)\b/i;
+const historyPeriod = /\b(?:(?:18|19|20)\d{2}|\d{1,3}\s+(?:years?|months?|decades?)|(?:past|last|a|one|two|three)\s+(?:years?|decades?))\b/i;
+const businessHistory = /^(?:founded|established)\s+in\s+\d{4}\b|\b(?:we(?:'ve| have) been in business|(?:our|this) (?:business|company|practice|studio|shop|brand|salon|restaurant) (?:was |has been )?(?:founded|established|opened|started|operating))(?: its doors)? (?:back )?(?:in|on|since|for)\b/i;
+const professionalHistory = /\b(?:my (?:base|career|practice|experience)|i (?:have )?(?:worked|been based)|years? of (?:professional )?experience)\b/i;
+const profileTitle = /^\s*(?:[,–—:]\s*)?(?:professional\s+)?(?:makeup artist|hair (?:artist|stylist)|artist|stylist|practitioner|photographer|consultant|trainer|dentist|therapist|chef|florist|technician)\b(?:\s+(?:and|&)\s+hair (?:artist|stylist)\b)?/i;
+
+export function businessPhoneKey(value: string) {
+  const digits = value.replace(/\D/g, '');
+  return digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+}
+
+export function mobilePhone(fact: WebsiteBusinessFact) {
+  return /^(?:mobile|cell|m)\b/i.test(fact.quote) && fact.quote !== fact.value;
+}
+
+export function contactFactPriority(fact: WebsiteBusinessFact) {
+  const path = new URL(fact.url).pathname;
+  const contactPage = websiteLinkPriority('', path).score === 13;
+  return (contactPage ? 2 : 0) + (fact.kind === 'phone' && fact.quote !== fact.value ? 1 : 0);
+}
 
 function exactRole(kind: 'owner' | 'founder' | 'manager', name: string, quote: string, surrounding: string) {
   if (/\b(?:not|former|previous|retired|ex[- ]|alleged|unconfirmed|no longer|may be|might be)\b/i.test(surrounding)) return false;
@@ -60,23 +80,35 @@ function exactRole(kind: 'owner' | 'founder' | 'manager', name: string, quote: s
 export function readWebsiteBusinessFacts(pages: WebsiteBusinessPage[], claims: unknown) {
   const facts = new Map<string, WebsiteBusinessFact>();
   const add = (kind: WebsiteBusinessFact['kind'], value: string, quote: string, url: string) => {
-    const digits = value.replace(/\D/g, '');
-    const key = kind === 'phone' ? (digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits) : value.toLowerCase();
+    const key = kind === 'phone' ? businessPhoneKey(value) : value.toLowerCase();
     const identity = `${kind}:${key}`;
-    if (!facts.has(identity)) facts.set(identity, {kind, value, quote, url});
+    const next = {kind, value, quote, url};
+    const previous = facts.get(identity);
+    const isContact = kind === 'email' || (kind === 'phone' && quote !== value);
+    if (!previous || (isContact && contactFactPriority(next) > contactFactPriority(previous))) {
+      facts.set(identity, next);
+    }
   };
   const normalized = pages.map(page => ({...page, text: clean(page.text), purpose: pagePurpose(page)}));
-  for (const {url, text, purpose} of normalized) {
+  for (const {url, text, knowledgeText, purpose} of normalized) {
     if (purpose.review) continue;
     if (purpose.contact || purpose.bio || purpose.home) {
       const emails = [...text.matchAll(emailPattern)].slice(0, 4);
       for (const [email] of emails) add('email', email, email, url);
-      const phones = [...text.matchAll(labeledPhone)].map(match => match[1]);
-      if (purpose.contact || emails.length) phones.push(...[...text.matchAll(formattedPhone)].map(match => match[0]));
-      for (const phone of phones.slice(0, 6)) {
-        const count = phone.replace(/\D/g, '').length;
-        if (count >= 7 && count <= 15) add('phone', phone, phone, url);
+      const phones = [...text.matchAll(labeledPhone)].map(([quote, number]) => ({quote, number}));
+      if (purpose.contact || emails.length) phones.push(...[...text.matchAll(formattedPhone)].map(([number]) => ({quote: number, number})));
+      for (const {number, quote} of phones.slice(0, 8)) {
+        const count = businessPhoneKey(number).length;
+        if (count >= 7 && count <= 15) add('phone', number, quote, url);
       }
+    }
+    if (purpose.home || purpose.bio) {
+      const sentences = (knowledgeText ?? text).split(/(?<=[.!?])\s+|\n+/).map(clean);
+      const dated = sentences.filter(sentence => sentence.length <= 340 && text.includes(sentence) && historyPeriod.test(sentence));
+      const business = dated.find(sentence => businessHistory.test(sentence));
+      if (business) add('business_history', business, business, url);
+      const experience = dated.find(sentence => !businessHistory.test(sentence) && professionalHistory.test(sentence));
+      if (experience) add('professional_history', experience, experience, url);
     }
     const travel = text.match(travelNote)?.[0];
     if (travel) add('on_location', travel, travel, url);
@@ -106,6 +138,19 @@ export function readWebsiteBusinessFacts(pages: WebsiteBusinessPage[], claims: u
       const after = /[.!?]$/.test(quote) ? '' : page.text.slice(index + quote.length, index + quote.length + 28).split(/[.!?]\s+/)[0];
       const surrounding = before + quote + after;
       if ((page.purpose.home || page.purpose.bio || page.purpose.contact) && exactRole(kind, value, quote, surrounding)) add(kind, value, quote, page.url);
+    }
+  }
+  const profilePages = normalized.filter(page => !page.purpose.review && (page.purpose.home || page.purpose.bio || page.purpose.contact))
+    .sort((a, b) => Number(b.purpose.bio) - Number(a.purpose.bio));
+  for (const contact of [...facts.values()].filter(fact => fact.kind === 'contact_name')) {
+    for (const page of profilePages) {
+      const start = page.text.indexOf(contact.value);
+      if (start < 0) continue;
+      const title = page.text.slice(start + contact.value.length).match(profileTitle);
+      if (title) {
+        add('professional', contact.value, contact.value + title[0], page.url);
+        break;
+      }
     }
   }
   return [...facts.values()].slice(0, 24);
