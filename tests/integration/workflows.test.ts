@@ -6,11 +6,11 @@ import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {DateTime} from 'luxon';
 import {renderToStaticMarkup} from 'react-dom/server';
-const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0,productSnapshot:[] as import('@/lib/preview-catalog').PreviewProduct[],lastAI:null as any}));
+const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0,productSnapshot:[] as import('@/lib/preview-catalog').PreviewProduct[],businessPages:[] as import('@/lib/website-business').WebsiteBusinessPage[],lastAI:null as any}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>name==='halodesk_owner_session'&&fixture.cookie?{value:fixture.cookie}:name==='halodesk_admin_v02'&&fixture.adminCookie?{value:fixture.adminCookie}:undefined})}));
 vi.mock('openai',()=>({default:class {responses={create:async(input:unknown)=>{fixture.calls++;fixture.lastAI=input;return fixture.nextResponse;}}}}));
-vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:[url],truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}],products:fixture.productSnapshot})}));
+vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:fixture.businessPages.length?fixture.businessPages.map(page=>`PAGE: ${page.url}\n${page.text}`).join('\n'):'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:fixture.businessPages.length?fixture.businessPages.map(page=>page.url):[url],businessPages:fixture.businessPages,truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}],products:fixture.productSnapshot})}));
 import {makeToken} from '@/lib/auth';
 import * as adminOwners from '@/app/api/admin/owners/route';
 import * as adminBusiness from '@/app/api/admin/businesses/route';
@@ -26,6 +26,7 @@ import {makeOwnerToken} from '@/lib/owner-auth';
 import {createBooking,availableSlots,rescheduleBooking,cancelBooking} from '@/lib/booking';
 import {learnFromNewStaffReply} from '@/lib/learning';
 import {validateImport} from '@/lib/import-draft';
+import {websitePassages} from '@/lib/website-knowledge';
 import OwnerBusinessPage from '@/app/owner/[slug]/page';
 let pg:PGlite,business:any,other:any,owner:any,previewCookie='';
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);},then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);}};}
@@ -45,7 +46,7 @@ beforeAll(async()=>{
  await sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${business.id})`;
 },30000);
 afterAll(async()=>{await pg?.close();});
-beforeEach(()=>{fixture.cookie='';fixture.adminCookie='';fixture.calls=0;fixture.productSnapshot=[];fixture.lastAI=null;ai(extracted());});
+beforeEach(()=>{fixture.cookie='';fixture.adminCookie='';fixture.calls=0;fixture.productSnapshot=[];fixture.businessPages=[];fixture.lastAI=null;ai(extracted());});
 describe('tenant membership and review gates using real SQL',()=>{
  it('renders real workspace metrics and protects other tenants’ dashboard data',async()=>{
   const sql=fixture.sql,session=randomUUID(),outside=randomUUID(),aiSession=randomUUID(),appointmentId=randomUUID();
@@ -186,6 +187,41 @@ describe('guest website preview',()=>{
  });
  afterEach(()=>vi.unstubAllEnvs());
  const importSite=()=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}));
+ it('answers unseen questions from approved pages even when the extraction produced no FAQs',async()=>{
+  const home='https://studio-one.com/', policy=home+'before-your-visit', removed=home+'older-details';
+  const publishedText='Customers must bring a signed release form before a commercial shoot.';
+  fixture.businessPages=[
+   {url:home,title:'Studio One',text:'Studio One offers photography sessions for commercial clients.'},
+   {url:policy,title:'Before your visit',text:publishedText},
+   {url:removed,title:'Older details',text:'An old equipment rental policy is listed on this page.'},
+  ];
+  ai({business:{},services:[],staff:[],faqs:[],questions:[],warnings:[],products:[],website_facts:[]});
+  const imported=await importSite();expect(imported.status).toBe(200);
+  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(draft.draft.faqs).toEqual([]);
+  expect(draft.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([home,policy,removed]);
+  const message='Anong dapat dalhin sa commercial shoot at may shuttle ba?';
+  const send=()=>previewChat(json('/api/preview/chat',{message},'POST',cookie));
+  expect((await send()).status).toBe(409);
+  draft.draft.websiteKnowledge[1].text='A forged answer sent from the browser.';
+  const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision,excluded_website_pages:[removed]},'PATCH',cookie));
+  expect(approved.status).toBe(200);
+  const reviewed=await approved.json();
+  const passages=websitePassages(reviewed.draft.websiteKnowledge,message);
+  const id=passages.find(passage=>passage.url===policy)!.id;
+  ai({intent:'facts',language:'fil',needs_staff:true,fact_ids:[],website_answers:[
+   {topic:'commercial shoot',status:'answered',evidence:[{passage_id:id,quote:publishedText}]},
+   {topic:'shuttle',status:'missing',evidence:[]},
+  ]});
+  const response=await send();expect(response.status).toBe(200);
+  const data=await response.json();
+  expect(data.reply).toContain(publishedText);
+  expect(data.reply).toContain('Wala pong kumpirmadong detalye tungkol sa “shuttle”');
+  expect(data.links).toEqual([{label:'Before your visit',url:policy}]);
+  expect(JSON.parse(fixture.lastAI.input).website_sources.map((page:{url:string})=>page.url)).toEqual([home,policy]);
+  expect(fixture.lastAI.input).not.toContain('forged answer');
+  expect(fixture.calls).toBe(2);
+ });
  it('analyzes and chats without an owner, with durable guest caps',async()=>{
   const imported=await importSite();
   expect(imported.status).toBe(200);
@@ -294,6 +330,53 @@ describe('guest website preview',()=>{
   expect(answer.reply).toContain('could not confirm L + black');
   expect(answer.reply).not.toMatch(/in stock|800|Bestseller/);
  });
+ it('answers both parts of owner/contact and team/home-service questions from the reviewed source',async()=>{
+  const home='https://studio-one.com/', contact=home+'contact', services=home+'services-2-1';
+  const contactText='Mina Santos Los Angeles, CA M 310.555.0118 Email: makeup@example.org';
+  const travel='Travel fee (starting at $35 within 8 miles of Los Angeles)';
+  fixture.businessPages=[
+   {url:home,title:'Home | Studio One',text:'Mina Santos Professional makeup artist and hair stylist. makeup@example.org 310.555.0107'},
+   {url:contact,title:'Contact | Studio One',text:contactText},
+   {url:services,title:'Services | Studio One',text:`Bridal makeup. ${travel}`},
+  ];
+  ai({...extracted(),products:[],website_facts:[
+   {kind:'contact_name',value:'Mina Santos',quote:contactText,source_url:contact},
+   {kind:'owner',value:'Mina Santos',quote:contactText,source_url:contact},
+   {kind:'manager',value:'Unlisted Manager',quote:'Manager: Unlisted Manager',source_url:contact},
+  ]});
+  const imported=await importSite();expect(imported.status).toBe(200);
+  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(draft.draft.websiteFacts.map((fact:{kind:string})=>fact.kind)).toEqual(expect.arrayContaining(['email','phone','contact_name','on_location']));
+  expect(draft.draft.websiteFacts.some((fact:{kind:string})=>fact.kind==='owner'||fact.kind==='manager')).toBe(false);
+  draft.draft.websiteFacts.push({kind:'owner',value:'Forged Owner',quote:'Forged Owner',url:contact});
+  const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie));
+  expect(approved.status).toBe(200);
+  const reviewed=await approved.json();
+  expect(reviewed.draft.websiteFacts.some((fact:{kind:string})=>fact.kind==='owner')).toBe(false);
+  expect(reviewed.suggested_questions).toContain('How can I contact you?');
+
+  ai({intent:'facts',language:'en',fact_ids:[],needs_staff:true,website_topics:['owner'],localized_text:'Mina is the owner.'});
+  const send=async(message:string)=>(await previewChat(json('/api/preview/chat',{message},'POST',cookie))).json();
+  const ownerAndContact=await send('sino pinaka may ari nito at pano ko kayo makocontact?');
+  expect(ownerAndContact.reply).toContain('Mina Santos sa website bilang public contact');
+  expect(ownerAndContact.reply).toContain('kung sino ang owner');
+  expect(ownerAndContact.reply).toContain('Puwede po kayong mag-email sa makeup@example.org');
+  expect(ownerAndContact.reply).toContain('Magkakaiba ang phone numbers');
+  expect(ownerAndContact.reply).not.toMatch(/310\.555|Mina is the owner|Forged Owner/);
+  expect(ownerAndContact.links).toEqual([{label:'Contact page',url:contact}]);
+
+  ai({intent:'facts',language:'fil',fact_ids:[],needs_staff:true,website_topics:[]});
+  const teamAndHome=await send('ilan kayong makeupartist and nakakapag home service ba kayo?');
+  expect(teamAndHome.reply).toContain('Wala pong nakalistang bilang ng makeup artists');
+  expect(teamAndHome.reply).toContain(travel);
+  expect(teamAndHome.reply).toContain('location at date');
+  expect(teamAndHome.links).toEqual([{label:'Service details',url:services},{label:'Contact page',url:contact}]);
+
+  ai({intent:'facts',language:'en',fact_ids:[],needs_staff:true});
+  const english=await send('Who is your manager or owner of this business?');
+  expect(english.reply).toContain('Mina Santos in its public contact');
+  expect(english.reply).toContain('does not confirm who the owner or manager is');
+ });
  it('keeps file imports owner-only and invited owner website previews private',async()=>{
   const files=new FormData();
   files.set('consent','true');
@@ -310,6 +393,44 @@ describe('guest website preview',()=>{
   expect((await read()).status).toBe(200);
   fixture.cookie='';
   expect((await read()).status).toBe(403);
+ });
+});
+describe('owner-published website knowledge in live chat',()=>{
+ it('uses the approved source for its business only after publishing',async()=>{
+  await signIn();
+  const home='https://studio-one.com/', access=home+'visit';
+  const text='The wheelchair entrance is on the east side beside the blue sign.';
+  fixture.businessPages=[
+   {url:home,title:'Studio One',text:'Studio One offers consultations at its Los Angeles facility.'},
+   {url:access,title:'Visitor access',text},
+  ];
+  await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
+  ai({business:{},services:[],staff:[],faqs:[],questions:[],warnings:[]});
+  const staged=await ownerImport.POST(json('/api/owner/import',{slug:business.slug,url:home}));
+  expect(staged.status).toBe(200);
+  const draft=await staged.json();
+  expect(draft.preview.websiteKnowledge).toHaveLength(2);
+  const message='Saan ang entrance para sa wheelchair?';
+  const id=websitePassages(draft.preview.websiteKnowledge,message).find(page=>page.url===access)!.id;
+  const ask=async(slug:string,passageId=id)=>{
+   fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'get_business_facts',call_id:'website-evidence',arguments:JSON.stringify({fact_ids:[],needs_staff:false,language:'fil',localized_text:'',website_answers:[{topic:'entrance',status:'answered',evidence:[{passage_id:passageId,quote:text}]}]})}]};
+   const response=await chat(json('/api/chat',{slug,session_id:randomUUID(),message}));
+   expect(response.status).toBe(200);
+   return response.json();
+  };
+  expect((await ask(business.slug)).reply).not.toContain(text);
+  const publish={slug:business.slug,job_id:draft.job_id,revision:draft.revision,action:'finish'};
+  expect((await ownerImport.PATCH(json('/api/owner/import',publish,'PATCH'))).status).toBe(400);
+  const applied=await ownerImport.PATCH(json('/api/owner/import',{...publish,confirmed:true,excluded_website_pages:[home]},'PATCH'));
+  expect(applied.status).toBe(200);
+  const stored=(await fixture.sql`SELECT draft,status FROM import_jobs WHERE id=${draft.job_id}`)[0];
+  expect(stored.status).toBe('applied');
+  expect(stored.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([access]);
+  const publishedId=websitePassages(stored.draft.websiteKnowledge,message)[0].id;
+  expect((await ask(business.slug,publishedId)).reply).toContain(`“${text}”\n\nSource · ${access}`);
+  expect(fixture.lastAI.input[0].content).toContain(text);
+  expect((await ask(other.slug,publishedId)).reply).not.toContain(text);
+  expect(fixture.lastAI.input[0].content).not.toContain(text);
  });
 });
 describe('booking, human takeover and summaries',()=>{

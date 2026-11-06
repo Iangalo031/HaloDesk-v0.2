@@ -7,6 +7,8 @@ vi.mock('node:https',()=>({default:{request:(...args:any[])=>source.request(...a
 import {extractWebsite} from '@/lib/website-extract';
 import {matchWebsiteProducts} from '@/lib/preview-catalog';
 import {websiteProductData} from '@/lib/website-products';
+import {readWebsiteBusinessFacts} from '@/lib/website-business';
+import {buildWebsiteKnowledge} from '@/lib/website-knowledge';
 beforeEach(()=>{
  source.dns=[{family:4,address:'8.8.8.8'}];source.calls=[];source.pages=new Map();
  source.request=(url:URL,options:any,callback:any)=>{
@@ -33,6 +35,47 @@ describe('public crawler with controlled HTTP/DNS',()=>{
    {label:'Angge',url:'https://studio-one.com/products/angge'},
    {label:'Short Leggings',url:'https://studio-one.com/products/short-leggings'},
   ]);
+ });
+ it('prioritizes Contact and follows a linked Bio found on a services page',async()=>{
+  const root='https://studio-one.com';
+  source.pages.set('/',{body:'<main>Studio One offers bridal makeup and styling in Los Angeles. For policies and personal consultation, browse the site.</main><a href="/services-2">Reviews</a><a href="/services-2-1">Services</a><a href="/contact">Contact</a>'});
+  source.pages.set('/services-2-1',{body:'<title>Services | Studio One</title><main>Bridal makeup. Travel fee (starting at $35 within 8 miles of Los Angeles)</main><a href="/bio">Bio</a>'});
+  source.pages.set('/contact',{body:'<title>Contact | Studio One</title><main><h2>Mina Santos</h2><p>M 310.555.0118</p><p>Email: makeup@example.org</p></main>'});
+  source.pages.set('/bio',{body:'<title>Bio | Studio One</title><main><h2>Mina Santos</h2><p>Professional makeup artist and hair stylist.</p></main>'});
+  const result=await extractWebsite(root,{includeCatalog:true});
+  expect(result.pages).toEqual([root+'/',root+'/contact',root+'/services-2-1',root+'/bio']);
+  expect(source.calls.some(call=>call.url===root+'/services-2')).toBe(false);
+  const facts=readWebsiteBusinessFacts(result.businessPages,[{kind:'professional',value:'Mina Santos',quote:'Mina Santos Professional makeup artist and hair stylist.',source_url:root+'/bio'}]);
+  expect(facts).toEqual(expect.arrayContaining([
+   expect.objectContaining({kind:'email',value:'makeup@example.org',url:root+'/contact'}),
+   expect.objectContaining({kind:'phone',value:'310.555.0118',url:root+'/contact'}),
+   expect.objectContaining({kind:'professional',value:'Mina Santos',url:root+'/bio'}),
+  ]));
+ });
+ it('keeps unfamiliar pages linked from a scanned page and omits hidden and navigation content',async()=>{
+  const root='https://studio-one.com';
+  source.pages.set('/',{body:'<main>Our studio has a variety of workshops for professional artists. Visit the service pages for details about courses and instructions.</main><a href="/services">Services</a>'});
+  source.pages.set('/services',{body:'<main>We host studio sessions for small groups.</main><a href="/bring">Before your visit</a><a href="/logout">Log out</a>'});
+  source.pages.set('/bring',{body:'<title>Before your visit</title><main><h1>What to bring</h1><p>Each guest should bring a signed release.</p><p hidden>Staff-only security code.</p><nav>Home Services</nav></main>'});
+  const result=await extractWebsite(root,{includeKnowledge:true});
+  expect(result.pages).toContain(root+'/bring');
+  expect(source.calls.some(call=>call.url===root+'/logout')).toBe(false);
+  const policy=buildWebsiteKnowledge(result.businessPages,result.source).find(page=>page.url===root+'/bring');
+  expect(policy?.text).toContain('Each guest should bring a signed release.');
+  expect(policy?.text).not.toMatch(/security code|Home Services/);
+ });
+ it('requires explicit business-role evidence and rejects testimonials, former roles, and outside citations',()=>{
+  const bio='https://studio-one.com/bio',reviews='https://studio-one.com/reviews';
+  const about='Former owner: Nora Tan. The studio is owned by Mina Santos. The website is managed by Juno Reyes.';
+  const pages=[{url:bio,title:'Bio',text:about},{url:reviews,title:'Reviews',text:'My favorite artist. Owner: Juno Reyes.'}];
+  const claims=[
+   {kind:'owner',value:'Nora Tan',quote:'owner: Nora Tan',source_url:bio},
+   {kind:'owner',value:'Mina Santos',quote:'The studio is owned by Mina Santos.',source_url:bio},
+   {kind:'manager',value:'Juno Reyes',quote:'The website is managed by Juno Reyes.',source_url:bio},
+   {kind:'owner',value:'Juno Reyes',quote:'Owner: Juno Reyes.',source_url:reviews},
+   {kind:'owner',value:'Juno Reyes',quote:'Owner: Juno Reyes.',source_url:'https://other.com/about'},
+  ];
+  expect(readWebsiteBusinessFacts(pages,claims)).toEqual([{kind:'owner',value:'Mina Santos',quote:'The studio is owned by Mina Santos.',url:bio}]);
  });
  it('reads variant offers from bounded product pages and ties a badge to its own card',async()=>{
   const root='https://studio-one.com';

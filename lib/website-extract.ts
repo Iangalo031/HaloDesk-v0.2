@@ -5,10 +5,12 @@ import https from 'node:https';
 import {load} from 'cheerio';
 import {catalogUrl,isProductUrl,type PreviewProduct,type WebsiteLink} from './preview-catalog';
 import {websiteProductData} from './website-products';
+import {websiteLinkPriority,type WebsiteBusinessPage} from './website-business';
 import {isPublicIPv4,isRestrictedIPv6,validatePublicWebsiteUrl} from './website-safety';
 
 const MAX_PAGE_BYTES=750_000;
 const MAX_PAGES=4;
+const MAX_FOLLOWUP_PAGES=3;
 const MAX_PRODUCT_PAGES=6;
 const MAX_WEBSITE_TEXT_CHARS=42000;
 const MAX_REDIRECTS=3;
@@ -64,7 +66,7 @@ async function requestPage(url:URL,redirects=0,robots=false,signal?:AbortSignal,
  if(result.headers['content-encoding']&&result.headers['content-encoding']!=='identity')throw new Error('Website uses an unsupported compressed response. Try uploading a page screenshot.');
  return {url,html:result.body.toString('utf8')};
 }
-function summarizeHtml(page:PageResponse,includeCatalog:boolean){
+function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge:boolean){
  const $=load(page.html);
  const links:{href:string;score:number}[]=[];
  const productLinks:WebsiteLink[]=[];
@@ -99,9 +101,13 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean){
     if(bestseller)badges.push({name:title.slice(0,90),category:'',description:'',url:productUrl.href,bestseller:{url:catalogUrl(page.url.href,page.url)?.href??page.url.origin,checkedAt}});
    }
    u.search='';u.hash='';
-   const label=($(el).text()+' '+u.pathname).toLowerCase();
-   const score=/\b(services?|menu|pricing|prices|rates?)\b/i.test(label)?10:/\b(shop|store|collections?|catalog)\b/i.test(label)?8:/\b(hours?|contact|faq|about|team)\b/i.test(label)?6:0;
-   if(score>0)links.push({href:u.toString(),score});
+   const priority=websiteLinkPriority(labelText,u.pathname);
+   const policy=includeKnowledge&&/\b(?:policies|returns?|shipping|delivery|deposits?|cancellations?|accessibility|parking|directions|requirements|terms)\b/i.test(labelText+' '+u.pathname.replace(/[^a-z0-9]+/gi,' '));
+   const otherPage=includeKnowledge&&labelText.length>=3&&!isProductUrl(u)&&!/\b(?:reviews?|testimonials?|blog|news|portfolio)\b/i.test(labelText);
+   if(links.length<200&&!/\/(?:account|cart|checkout|admin|wp-admin|api|login|logout|register|search)(?:\/|$)/i.test(u.pathname)){
+    const score=Math.max(priority.score,policy?9:0,otherPage?1:0);
+    if(score>0)links.push({href:u.toString(),score});
+   }
   }catch{}
  });
  const ldJson:string[]=[];
@@ -122,10 +128,18 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean){
  $('body').find('article,section,div,p,li,h1,h2,h3,h4,a,span,small,strong,del,ins').each((_i,el)=>{$(el).prepend(' ').append(' ');});
  const bodyText=($('main').length?$('main').first().text():$('body').text()).replace(/\s+/g,' ').trim();
  const pageFooter=$('footer').first().text().replace(/\s+/g,' ').trim().slice(0,3000);
+ const businessPage:WebsiteBusinessPage={url:page.url.href,title,text:$('body').text().replace(/\s+/g,' ').trim().slice(0,18_000)};
+ if(includeKnowledge){
+  const readable=($('main').length?$('main').first():$('body')).clone();
+  readable.find('nav,header,footer,[hidden],[aria-hidden="true"]').remove();
+  readable.find('td,th').append(' | ');
+  readable.find('h1,h2,h3,h4,h5,p,div,li,section,article,tr').append('\n');
+  businessPage.knowledgeText=readable.text().trim().slice(0,18_000);
+ }
  const text=`PAGE: ${page.url.toString()}\nTITLE: ${title}\nDESCRIPTION: ${meta}\nVISIBLE TEXT:\n${bodyText}\nFOOTER (may include hours and contact details):\n${pageFooter}\nTABLES:\n${tables.join('\n')}\nSTRUCTURED DATA:\n${ldJson.join('\n')}`;
- return {text:text.slice(0,18000),links,productLinks,products:includeCatalog?[...products,...badges]:[]};
+ return {text:text.slice(0,18000),links,productLinks,products:includeCatalog?[...products,...badges]:[],businessPage};
 }
-export async function extractWebsite(urlInput:string,{includeCatalog=false}={}):Promise<{text:string;truncated:boolean;source:string;pages:string[];productLinks:WebsiteLink[];products:PreviewProduct[]}>{
+export async function extractWebsite(urlInput:string,{includeCatalog=false,includeKnowledge=includeCatalog}:{includeCatalog?:boolean;includeKnowledge?:boolean}={}):Promise<{text:string;truncated:boolean;source:string;pages:string[];productLinks:WebsiteLink[];products:PreviewProduct[];businessPages:WebsiteBusinessPage[]}>{
  const signal=AbortSignal.timeout(20_000);
  const root=validatePublicWebsiteUrl(urlInput);
  const robotsCache=new Map<string,ReturnType<typeof robotsParser>>();
@@ -137,9 +151,11 @@ export async function extractWebsite(urlInput:string,{includeCatalog=false}={}):
  await permitted(root);
  const first=await requestPage(root,0,false,signal,permitted);
  const pages=[first.url.toString()];
- const result=summarizeHtml(first,includeCatalog);
- const candidates=[...new Map(result.links.sort((a,b)=>b.score-a.score).map(x=>[x.href,x])).values()].slice(0,MAX_PAGES-1);
+ const result=summarizeHtml(first,includeCatalog,includeKnowledge);
+ const preferredLinks=(links:typeof result.links)=>[...new Set(links.sort((a,b)=>b.score-a.score).map(link=>link.href))];
+ const candidates=preferredLinks(result.links.filter(link=>link.href!==first.url.href)).slice(0,MAX_PAGES-1);
  const parts=[result.text],productLinks=[...result.productLinks];
+ const businessPages=[result.businessPage];
  const fetchSecondary=async (href:string,deadline=signal,productOnly=false)=>{
   const next=validatePublicWebsiteUrl(href);await permitted(next);
   const page=await requestPage(next,0,false,deadline,async target=>{
@@ -150,9 +166,9 @@ export async function extractWebsite(urlInput:string,{includeCatalog=false}={}):
    }
    await permitted(target);
   });
-  return {url:page.url.href,...summarizeHtml(page,includeCatalog)};
+  return {url:page.url.href,...summarizeHtml(page,includeCatalog,includeKnowledge)};
  };
- const productPages=new Set([first.url.href,...candidates.map(item=>item.href)]);
+ const productPages=new Set([first.url.href,...candidates]);
  function readProductPages(found:WebsiteLink[],limit:number){
   if(!includeCatalog||limit<=0||signal.aborted)return [];
   const selected:string[]=[];
@@ -169,20 +185,28 @@ export async function extractWebsite(urlInput:string,{includeCatalog=false}={}):
  // Secondary public pages are best-effort and parallel so a slow page does not
  // block all other pages or consume the entire serverless function time budget.
  const productReads=readProductPages(result.productLinks,MAX_PRODUCT_PAGES);
- const [pageResults,productResults]=await Promise.all([Promise.allSettled(candidates.map(item=>fetchSecondary(item.href))),Promise.allSettled(productReads)]);
+ const [pageResults,productResults]=await Promise.all([Promise.allSettled(candidates.map(href=>fetchSecondary(href))),Promise.allSettled(productReads)]);
  const secondaryProducts:PreviewProduct[]=[];
- for(const response of pageResults){
-  if(response.status==='fulfilled'&&!pages.includes(response.value.url)){
-   pages.push(response.value.url);parts.push(response.value.text);productLinks.push(...response.value.productLinks);
-   secondaryProducts.push(...response.value.products);
-  }
+ const discovered:typeof result.links=[];
+ function collect(page:Awaited<ReturnType<typeof fetchSecondary>>){
+  if(pages.includes(page.url))return;
+  pages.push(page.url);parts.push(page.text);productLinks.push(...page.productLinks);
+  secondaryProducts.push(...page.products);businessPages.push(page.businessPage);
+  discovered.push(...page.links);
  }
- const extraProducts=await Promise.allSettled(readProductPages(productLinks,MAX_PRODUCT_PAGES-productReads.length));
+ for(const response of pageResults)if(response.status==='fulfilled')collect(response.value);
+ const followupUrls=includeKnowledge&&!signal.aborted?preferredLinks([...result.links,...discovered].filter(link=>!productPages.has(link.href)&&!pages.includes(link.href)&&!isProductUrl(new URL(link.href)))).slice(0,MAX_FOLLOWUP_PAGES):[];
+ const profileDeadline=AbortSignal.any([signal,AbortSignal.timeout(6000)]);
+ const [profileResults,extraProducts]=await Promise.all([
+  Promise.allSettled(followupUrls.map(href=>fetchSecondary(href,profileDeadline))),
+  Promise.allSettled(readProductPages(productLinks,MAX_PRODUCT_PAGES-productReads.length)),
+ ]);
+ for(const response of profileResults)if(response.status==='fulfilled')collect(response.value);
  const detailProducts=[...productResults,...extraProducts].flatMap(response=>response.status==='fulfilled'?response.value.products:[]);
  let text=parts.join('\n\n--- NEXT PAGE ---\n\n');
  const truncated=text.length>MAX_WEBSITE_TEXT_CHARS;
  if(truncated)text=text.slice(0,MAX_WEBSITE_TEXT_CHARS);
  if(text.replace(/PAGE:.*|TITLE:.*|DESCRIPTION:.*|VISIBLE TEXT:|TABLES:|STRUCTURED DATA:/g,'').trim().length<100)
   throw new Error('Not enough readable public text found. This site may require JavaScript or block automated visits. Upload screenshots or a PDF instead.');
- return {text,source:first.url.toString(),pages,truncated,productLinks,products:[...detailProducts,...result.products,...secondaryProducts]};
+ return {text,source:first.url.toString(),pages,truncated,productLinks,products:[...detailProducts,...result.products,...secondaryProducts],businessPages};
 }

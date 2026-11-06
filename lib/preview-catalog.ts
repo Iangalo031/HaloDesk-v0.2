@@ -1,5 +1,6 @@
 import type {ImportDraft} from './import-draft';
 import {validatePublicWebsiteUrl} from './website-safety';
+import type {WebsiteBusinessFact} from './website-business';
 
 export type WebsiteLink = {label: string; url: string};
 export type WebsiteObservation = {url: string; checkedAt: string};
@@ -19,7 +20,7 @@ export type PreviewProduct = {
   variants?: PreviewVariant[];
   bestseller?: WebsiteObservation;
 };
-export type PreviewDraft = ImportDraft & {products?: PreviewProduct[]};
+export type PreviewDraft = ImportDraft & {products?: PreviewProduct[]; websiteFacts?: WebsiteBusinessFact[]};
 
 export const catalogKey = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 

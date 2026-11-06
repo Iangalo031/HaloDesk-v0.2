@@ -33,6 +33,8 @@ function suggestedQuestions(draft:PreviewDraft){
   else if(products.some(product=>product.bestseller))questions.push('Which products have a Bestseller badge?');
  }
  if(draft.services.length)questions.push('What services do you offer?');
+ if(draft.websiteFacts?.some(fact=>fact.kind==='email'||fact.kind==='phone'))questions.push('How can I contact you?');
+ if(draft.websiteFacts?.some(fact=>fact.kind==='on_location'))questions.push('Do you offer home or on-location service?');
  if(draft.business.open_time&&draft.business.close_time&&draft.business.open_days.length)questions.push('What are your opening hours?');
  for(const faq of draft.faqs)if(!questions.includes(faq.question)&&faq.question.length<=100)questions.push(faq.question);
  return questions.slice(0,3);

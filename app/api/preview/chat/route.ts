@@ -5,8 +5,10 @@ import {GUEST_PREVIEW_CHAT_LIMIT,previewReplyMode,reservePreviewReply} from '@/l
 import {getPreview} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts} from '@/lib/verified-facts';
-import {previewReplyFormat,previewReplyInstructions,previewShoppingInstructions,renderPreviewReply,type PreviewChoice} from '@/lib/preview-reply';
+import {previewReplyFormat,previewReplyInstructions,previewBusinessInstructions,previewShoppingInstructions,renderPreviewReply,type PreviewChoice} from '@/lib/preview-reply';
 import {planShopping,shoppingReply} from '@/lib/preview-shopping';
+import {websiteBusinessReply} from '@/lib/preview-business';
+import {renderWebsiteAnswers,websiteAnswerInstructions,websitePassages} from '@/lib/website-knowledge';
 import {businessReceptionistGuidance} from '@/lib/receptionist-style';
 import {apiError,noStore} from '@/lib/api-errors';
 export const runtime='nodejs';export const dynamic='force-dynamic';
@@ -29,23 +31,38 @@ export async function POST(req:Request){
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   const catalog=session.draft.products??[];
+  const websiteFacts=session.draft.websiteFacts;
+  const history=session.messages.slice(-8).map(({role,content})=>({role,content}));
+  const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.filter(turn=>turn.role==='user').map(turn=>turn.content));
   const source=session.draft.products?session.sources[0]:null;
   const last=session.messages.at(-1);
   const shoppingContext=last?.role==='assistant'?last.shopping??null:null;
-  const instructions=[previewReplyInstructions,businessReceptionistGuidance(catalog.length?'Retail':[session.draft.business.name,session.draft.business.description].filter(Boolean).join(' ')),catalog.length?previewShoppingInstructions:'Set shopping=null.'].join('\n');
+  const instructions=[previewReplyInstructions,businessReceptionistGuidance(catalog.length?'Retail':[session.draft.business.name,session.draft.business.description].filter(Boolean).join(' ')),catalog.length?previewShoppingInstructions:'Set shopping=null.',websiteFacts?previewBusinessInstructions:'Set website_topics to an empty array.',passages.length?websiteAnswerInstructions:'Set website_answers to an empty array.'].join('\n');
   const response=await client.responses.create({
    model:process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini',
-   store:false,max_output_tokens:640,instructions,
-   input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),shopping_context:shoppingContext,history:session.messages.slice(-8).map(({role,content})=>({role,content})),message}),
+   store:false,max_output_tokens:passages.length?1050:640,instructions,
+   input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),shopping_context:shoppingContext,website_sources:passages,history,message}),
    text:{format:previewReplyFormat},
   });
   if(response.status!=='completed'||!response.output_text)throw new RequestError('AI could not complete this reply. Please try again.',503);
   const choice=JSON.parse(response.output_text) as PreviewChoice;
   const shopping=catalog.length&&['facts','clarify','off_topic'].includes(String(choice.intent))
    ? planShopping(message,choice.shopping,choice.product_ids,catalog,shoppingContext) : null;
-  const {reply,links}=shopping
+  const filipino=choice.language==='fil'||/\b(?:sino|ilan|paano|pano|makocontact|kayong)\b/i.test(message);
+  const profile=websiteFacts&&choice.intent!=='urgent_care'
+   ? websiteBusinessReply(message,choice.website_topics,websiteFacts,session.sources,filipino) : null;
+  const actionOnly=['urgent_care','booking','human'].includes(String(choice.intent));
+  const websiteAnswer=shopping||actionOnly?null:renderWebsiteAnswers(choice.website_answers,passages,message,filipino);
+  const selectedFacts=Array.isArray(choice.fact_ids)?choice.fact_ids:[];
+  const hasStructuredAnswer=choice.intent==='facts'&&facts.some(fact=>selectedFacts.includes(fact.id));
+  const regularChoice=(profile||websiteAnswer)&&hasStructuredAnswer?{...choice,needs_staff:false,localized_text:profile?'':choice.localized_text}:choice;
+  const regular=shopping
    ? shoppingReply(shopping.action,shopping.context,catalog,source,choice.language==='fil')
-   : renderPreviewReply(facts,catalog,source,choice,session.draft.business.name);
+   : renderPreviewReply(facts,catalog,source,regularChoice,session.draft.business.name);
+  const answers=[profile,websiteAnswer].filter(answer=>answer!==null);
+  if(!answers.length||shopping||actionOnly||hasStructuredAnswer)answers.push(regular);
+  const reply=answers.map(answer=>answer.reply).join('\n\n');
+  const links=[...new Map(answers.flatMap(answer=>answer.links).map(link=>[link.url,link])).values()].slice(0,4);
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply,shopping:shopping?.context??null}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;
   return NextResponse.json({reply,links,remaining:limit-1-session.requests},{headers:noStore});

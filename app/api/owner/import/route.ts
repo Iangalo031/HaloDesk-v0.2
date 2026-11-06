@@ -7,13 +7,14 @@ import {MAX_IMPORT_FILE_BYTES,extractUpload} from '@/lib/file-extract';
 import {MAX_TOTAL_PHOTOS_BYTES,MAX_PHOTO_BYTES,MAX_PHOTOS,preparePhotos,type ImportPhoto} from '@/lib/photo-extract';
 import {extractWebsite} from '@/lib/website-extract';
 import {applyImportedDraft,detectConflicts,structureImport,validateImport,type ImportDraft,type ImportQuestion} from '@/lib/import-engine';
+import {buildWebsiteKnowledge,retainWebsiteKnowledge,type WebsiteKnowledgePage} from '@/lib/website-knowledge';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function summary(draft:ImportDraft){return {services:draft.services.length,informational:draft.services.filter(s=>s.duration_minutes===null||s.price===null||s.price_mode!=='exact'||s.duration_mode!=='exact').length,staff:draft.staff.length,faqs:draft.faqs.length,hours:!!(draft.business.open_time||draft.business.open_days.length),warnings:draft.warnings};}
 export async function GET(req:Request){
  const url=new URL(req.url),access=await ownerBusiness(url.searchParams.get('slug')||'');
  if(!access)return NextResponse.json({error:'Not authorized.'},{status:403});
- const sql=db();const jobs=await sql`SELECT id,revision,filename,status,questions,draft,answers,owner_chat,report,created_at,applied_at FROM import_jobs WHERE business_id=${access.business.id} AND owner_user_id=${access.owner.id} ORDER BY created_at DESC LIMIT 12`;
+ const sql=db();const jobs=await sql`SELECT id,revision,filename,status,questions,CASE WHEN status='review' THEN draft ELSE draft-'websiteKnowledge' END AS draft,answers,owner_chat,report,created_at,applied_at FROM import_jobs WHERE business_id=${access.business.id} AND owner_user_id=${access.owner.id} ORDER BY created_at DESC LIMIT 12`;
  return NextResponse.json({jobs},{headers:{'Cache-Control':'no-store'}});
 }
 async function importedTooOften(access:NonNullable<Awaited<ReturnType<typeof ownerBusiness>>>):Promise<boolean>{
@@ -41,12 +42,18 @@ export async function POST(req:Request){
    if(body.preview===true){
     const preview=await getPreview(req);
     if(!preview.reviewed)return NextResponse.json({error:'Review the preview first.'},{status:409});
-    return await stageDraft(access,validateImport(preview.draft),'Reviewed public preview');
+    const draft=validateImport(preview.draft);
+    if(preview.draft.websiteKnowledge){
+     draft.websiteKnowledge=preview.draft.websiteKnowledge;
+     if(draft.websiteKnowledge.length)draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');
+    }
+    return await stageDraft(access,draft,'Reviewed public preview');
    }
-   const website=await extractWebsite(String(body.url||''));
+   const website=await extractWebsite(String(body.url||''),{includeKnowledge:true});
    text=website.text;truncated=website.truncated;inspectedPages=website.pages;
    filename=`Website: ${website.source}`.slice(0,150);sourceType='website';
-   return await stageImport(access,{filename,text,truncated,photos,sourceType,inspectedPages});
+   const websiteKnowledge=buildWebsiteKnowledge(website.businessPages??[],website.source);
+   return await stageImport(access,{filename,text,truncated,photos,sourceType,inspectedPages,websiteKnowledge});
   }
   if(!contentType.includes('multipart/form-data'))return NextResponse.json({error:'Submit a business file, photo, or website URL.'},{status:415});
   const form=await req.formData();slug=String(form.get('slug')||'');
@@ -77,11 +84,15 @@ export async function POST(req:Request){
 }
 async function stageImport(
  access:NonNullable<Awaited<ReturnType<typeof ownerBusiness>>>,
- params:{filename:string;text:string;truncated:boolean;photos:ImportPhoto[];sourceType:'website'|'photo'|'file';inspectedPages:string[]}
+ params:{filename:string;text:string;truncated:boolean;photos:ImportPhoto[];sourceType:'website'|'photo'|'file';inspectedPages:string[];websiteKnowledge?:WebsiteKnowledgePage[]}
 ){
- const {filename,text,truncated,photos,sourceType,inspectedPages}=params;
+ const {filename,text,truncated,photos,sourceType,inspectedPages,websiteKnowledge}=params;
  const draft=await structureImport(access.business,text,undefined,undefined,photos);
- if(!draft.services.length&&!draft.staff.length&&!draft.faqs.length&&!draft.business.description&&!draft.business.open_time&&!draft.business.open_days.length){
+ if(websiteKnowledge?.length){
+  draft.websiteKnowledge=websiteKnowledge;
+  draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');
+ }
+ if(!draft.services.length&&!draft.staff.length&&!draft.faqs.length&&!draft.business.description&&!draft.business.open_time&&!draft.business.open_days.length&&!draft.websiteKnowledge?.length){
   return NextResponse.json({error:'No usable business data found. Upload a clearer source or a document containing services, FAQs or schedules.'},{status:422});
  }
  if(truncated)draft.warnings.push('Source was too long; only the first 42,000 characters were analyzed.');
@@ -110,7 +121,8 @@ export async function PATCH(req:Request){
   if(body.revision!==Number(rows[0].revision))return NextResponse.json({error:'The draft changed in another tab. Refresh and review it again.'},{status:409});
   const job=rows[0],answers:Record<string,string>={...(job.answers||{})},current=job.questions as ImportQuestion[];
   const chat:Array<{role:string;content:string}>=Array.isArray(job.owner_chat)?job.owner_chat:[];
-  let draft=job.draft as ImportDraft;
+  const {websiteKnowledge,...businessDraft}=job.draft as ImportDraft;
+  let draft:ImportDraft=businessDraft;
   if(action==='finish'&&body.confirmed!==true)return NextResponse.json({error:'Confirm that you reviewed these facts before publishing.'},{status:400});
   if(action==='edit'){draft=validateImport(body.draft);for(const key of Object.keys(answers))delete answers[key];}
   else if(action==='chat'){
@@ -142,6 +154,10 @@ export async function PATCH(req:Request){
     draft=await structureImport(access.business,'',draft,clarifications);
     for(const key of Object.keys(clarifications))delete answers[key];
    }
+  }
+  if(websiteKnowledge){
+   draft.websiteKnowledge=retainWebsiteKnowledge(websiteKnowledge,body.excluded_website_pages);
+   if(draft.websiteKnowledge.length)draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');
   }
   const refreshed=await detectConflicts(access.business,draft);
   const pending=refreshed.filter(q=>q.kind==='clarify'||(q.kind==='conflict'&&!['update','keep'].includes(answers[q.id]||'')));

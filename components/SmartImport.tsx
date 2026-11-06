@@ -1,5 +1,6 @@
 'use client';
 import KnowledgeEditor from '@/components/KnowledgeEditor';
+import WebsiteKnowledgeReview from '@/components/WebsiteKnowledgeReview';
 import type {ImportDraft} from '@/lib/import-draft';
 import {useEffect,useId,useState,type FormEvent} from 'react';
 import {useRouter} from 'next/navigation';
@@ -21,6 +22,7 @@ export default function SmartImport({slug}:{slug:string}){
  const [mode,setMode]=useState<'files'|'website'>('files'),[files,setFiles]=useState<File[]>([]),[website,setWebsite]=useState(''),[history,setHistory]=useState<{id:string;filename:string;status:string;created_at:string}[]>([]);
  const [loading,setLoading]=useState(true),[dragging,setDragging]=useState(false);
  const [job,setJob]=useState<Job|null>(null),[message,setMessage]=useState(''),[decision,setDecision]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[edited,setEdited]=useState<ImportDraft|null>(null),[confirmed,setConfirmed]=useState(false);
+ const [excludedWebsitePages,setExcludedWebsitePages]=useState<string[]>([]);
  useEffect(()=>{let live=true;void (async()=>{try{const r=await fetch(`/api/owner/import?slug=${encodeURIComponent(slug)}`,{cache:'no-store'});const data=await r.json();if(!live)return;if(!r.ok)throw Error('Could not load imports.');const jobs=Array.isArray(data.jobs)?data.jobs:[];setHistory(jobs);const pending=jobs.find((x:{status:string})=>x.status==='review');
   if(pending)setJob({revision:Number(pending.revision),status:'review',job_id:pending.id,filename:pending.filename,questions:pending.questions||[],preview:pending.draft,owner_chat:pending.owner_chat||[],summary:{services:pending.draft?.services?.length||0,informational:pending.draft?.services?.filter((s:Service)=>s.price===null||s.duration_minutes===null||s.price_mode!=='exact'||s.duration_mode!=='exact').length||0,staff:pending.draft?.staff?.length||0,faqs:pending.draft?.faqs?.length||0,hours:!!pending.draft?.business?.open_time,warnings:pending.draft?.warnings||[]},message:'Resume your unfinished import.'});
  }catch{if(live)setError('Could not load recent imports. Try refreshing this page.');}
@@ -37,7 +39,7 @@ export default function SmartImport({slug}:{slug:string}){
   setFiles(next);
  }
  function showJob(next:Job){
-  setJob(next);setEdited(null);setConfirmed(false);setMessage('');setDecision('');
+  setJob(next);setEdited(null);setConfirmed(false);setMessage('');setDecision('');setExcludedWebsitePages([]);
   setHistory(items=>items.some(item=>item.id===next.job_id)
    ?items.map(item=>item.id===next.job_id?{...item,status:next.status}:item)
    :[{id:next.job_id,filename:next.filename,status:next.status,created_at:new Date().toISOString()},...items].slice(0,20));
@@ -48,7 +50,9 @@ export default function SmartImport({slug}:{slug:string}){
   const data=await r.json();if(!r.ok)throw Error(data.error||'Import failed');showJob(data);
  }catch(e){setError(e instanceof Error?e.message:'Import failed');}finally{setBusy(false);}}
  async function update(action:'chat'|'answer'|'finish'|'edit',text=''){if(!job)return;setBusy(true);setError('');try{
-  const current=job.questions?.[0];const body:any={slug,job_id:job.job_id,revision:job.revision,action};if(action==='finish')body.confirmed=confirmed;if(action==='edit')body.draft=edited;
+  const current=job.questions?.[0];const body:any={slug,job_id:job.job_id,revision:job.revision,action,excluded_website_pages:excludedWebsitePages};
+  if(action==='finish')body.confirmed=confirmed;
+  if(action==='edit'&&edited){const {websiteKnowledge,...structured}=edited;body.draft=structured;}
   if(action==='chat')body.message=text;
   if(action==='answer'&&current)body.answers={[current.id]:decision};
   const r=await fetch('/api/owner/import',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -122,6 +126,7 @@ export default function SmartImport({slug}:{slug:string}){
       <div className={styles.reviewContent}>
        {job.summary&&<p className={styles.fine}>{job.summary.services} services · {job.summary.staff} staff · {job.summary.faqs} FAQs</p>}
        {job.preview&&<KnowledgeEditor draft={edited||job.preview} disabled={busy} onChange={draft=>{setEdited(draft);setConfirmed(false);}}/>}
+       <WebsiteKnowledgeReview pages={job.preview?.websiteKnowledge??[]} excluded={excludedWebsitePages} disabled={busy} onChange={pages=>{setExcludedWebsitePages(pages);setConfirmed(false);}}/>
        {edited&&<button type="button" className="btn" disabled={busy} onClick={()=>void update('edit')}>Save corrections</button>}
        <label className="knowledge-consent"><input type="checkbox" checked={confirmed} disabled={busy||!!edited} onChange={e=>setConfirmed(e.target.checked)}/>I reviewed these details and approve publishing them.</label>
        <button type="button" className="btn" disabled={busy||!confirmed||!!edited} onClick={()=>void update('finish')}>Publish verified details</button>

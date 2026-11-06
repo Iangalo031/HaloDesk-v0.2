@@ -1,3 +1,5 @@
+import type {WebsiteKnowledgePage} from './website-knowledge';
+
 export type ImportQuestion={id:string;question:string;kind:'clarify'|'conflict';options?:string[]};
 export type ImportDraft={
  business:{name:string|null;description:string|null;open_time:string|null;close_time:string|null;open_days:number[];timezone:string|null};
@@ -6,6 +8,7 @@ export type ImportDraft={
  faqs:{question:string;answer:string}[];
  questions:ImportQuestion[];
  warnings:string[];
+ websiteKnowledge?:WebsiteKnowledgePage[];
 };
 const nameKey=(s:string)=>s.trim().toLocaleLowerCase('en-US');
 const priceModes=['exact','starts_at','range','upon_assessment','variable','not_provided'] as const;

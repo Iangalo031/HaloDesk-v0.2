@@ -2,23 +2,35 @@
 import {useEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import KnowledgeEditor from '@/components/KnowledgeEditor';
+import WebsiteKnowledgeReview from '@/components/WebsiteKnowledgeReview';
 import type {PreviewDraft} from '@/lib/preview-catalog';
+import {websiteFactLabels} from '@/lib/website-business';
 type Preview={draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;expires_at:string;source_provider?:'facebook';has_workspace?:boolean};
 export default function PublicKnowledgeReview(){
  const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [excludedDetails,setExcludedDetails]=useState<string[]>([]);
- useEffect(()=>{const receive=(event:Event)=>{setPreview((event as CustomEvent<Preview>).detail);setConfirmed(false);setError('');setExcludedDetails([]);};const clear=()=>setPreview(null);document.addEventListener('halodesk:review',receive);document.addEventListener('halodesk:clear-review',clear);return()=>{document.removeEventListener('halodesk:review',receive);document.removeEventListener('halodesk:clear-review',clear);};},[]);
+ const [excludedWebsiteFacts,setExcludedWebsiteFacts]=useState<number[]>([]);
+ const [excludedWebsitePages,setExcludedWebsitePages]=useState<string[]>([]);
+ useEffect(()=>{const receive=(event:Event)=>{setPreview((event as CustomEvent<Preview>).detail);setConfirmed(false);setError('');setExcludedDetails([]);setExcludedWebsiteFacts([]);setExcludedWebsitePages([]);};const clear=()=>setPreview(null);document.addEventListener('halodesk:review',receive);document.addEventListener('halodesk:clear-review',clear);return()=>{document.removeEventListener('halodesk:review',receive);document.removeEventListener('halodesk:clear-review',clear);};},[]);
  if(!preview)return null;
  const target=document.getElementById('knowledgeReviewRoot');if(!target)return null;
  async function approve(){if(!preview||!confirmed)return;setBusy(true);setError('');try{
-  const {products,...businessDraft}=preview.draft;
-  const response=await fetch('/api/preview',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:businessDraft,product_names:products?.map(product=>product.name),excluded_product_details:excludedDetails,revision:preview.revision,reviewed:true})});
+  const {products,websiteFacts,websiteKnowledge,...businessDraft}=preview.draft;
+  const response=await fetch('/api/preview',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:businessDraft,product_names:products?.map(product=>product.name),excluded_product_details:excludedDetails,excluded_website_facts:excludedWebsiteFacts,excluded_website_pages:excludedWebsitePages,revision:preview.revision,reviewed:true})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not save review.');setPreview(data);
   document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:data}));
  }catch(e){setError(e instanceof Error?e.message:'Review failed.');}finally{setBusy(false);}}
  return createPortal(<div className="public-knowledge-review"><h3>Review what HaloDesk found</h3><p>This stays private. It does not publish to customers or make appointments. Preview expires in one hour.</p>
   <details><summary>Sources and extracted text</summary><ul>{preview.sources.map((s,i)=><li key={i}>{s}</li>)}</ul><pre>{preview.excerpt||'Image extraction: compare these details with the images you uploaded.'}</pre></details>
   <KnowledgeEditor draft={preview.draft} disabled={busy} onChange={draft=>{setPreview({...preview,draft});setConfirmed(false);}}/>
+  <WebsiteKnowledgeReview pages={preview.draft.websiteKnowledge??[]} excluded={excludedWebsitePages} disabled={busy} onChange={pages=>{setExcludedWebsitePages(pages);setConfirmed(false);}}/>
+  {!!preview.draft.websiteFacts?.length&&<fieldset className="knowledge-editor" disabled={busy}><legend>Review public business details</legend>
+   {preview.draft.websiteFacts.map((fact,index)=><div className="knowledge-item" key={index}>
+    <label><input type="checkbox" checked={!excludedWebsiteFacts.includes(index)} onChange={event=>{setExcludedWebsiteFacts(current=>event.target.checked?current.filter(item=>item!==index):[...current,index]);setConfirmed(false);}}/>{websiteFactLabels[fact.kind]} · {fact.value}</label>
+    {fact.quote!==fact.value&&<p>{fact.quote}</p>}
+    <a href={fact.url} target="_blank" rel="noopener noreferrer">Source ↗</a>
+   </div>)}
+  </fieldset>}
   {!!preview.draft.products?.length&&<fieldset className="knowledge-editor" disabled={busy}><legend>Review products</legend>
    {preview.draft.products.map(product=><div className="knowledge-item" key={product.name}>
     <strong>{product.name}</strong>{product.category&&<span> · {product.category}</span>}

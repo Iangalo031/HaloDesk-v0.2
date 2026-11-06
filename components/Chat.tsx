@@ -1,7 +1,16 @@
 'use client';
-import { useEffect,useRef,useState } from 'react';
+import { Fragment,useEffect,useRef,useState } from 'react';
 type Entry={role:'assistant'|'user'|'staff',content:string};
 type PublicService={name:string;price:string;currency:string;duration_minutes:number};
+function assistantContent(content:string){
+ if(!content.includes('\nSource · '))return content;
+ return content.split('\n').map((line,index)=>{
+  const value=line.match(/^Source · (https?:\/\/\S+)$/)?.[1];
+  let link:URL|null=null;
+  if(value)try{const url=new URL(value);if(!url.username&&!url.password)link=url;}catch{}
+  return <Fragment key={index}>{index>0?'\n':''}{link?<a href={link.href} target="_blank" rel="noopener noreferrer">Source · {link.hostname}{link.pathname}</a>:line}</Fragment>;
+ });
+}
 export default function Chat({slug,name,category,description,services,embedded=false}:{slug:string;name:string;category:string;description:string;services:PublicService[];embedded?:boolean}){
   const welcome:Entry={role:'assistant',content:`Hi there! Welcome to ${name}. 👋 I can help with services, questions, and appointments. What can I do for you today?`};
   const [messages,setMessages]=useState<Entry[]>([welcome]);
@@ -38,7 +47,7 @@ export default function Chat({slug,name,category,description,services,embedded=f
     <header className="chat-header"><span className="chat-avatar">✳</span><div><strong>{name}</strong><small><span className="pulse-dot"/> {mode==='human'?'Live staff conversation':'AI receptionist · Available online'}</small></div><span className="chat-header-menu">✦</span></header>
     {!embedded&&<div className="business-summary"><div className="eyebrow">WELCOME TO {category.toUpperCase()}</div><h1>How can we help today?</h1><p>{description}</p><div className="service-tags">{services.slice(0,4).map(s=><button key={s.name} type="button" onClick={()=>send(`Can you tell me about ${s.name}?`)} disabled={busy||!session}>{s.name}</button>)}</div></div>}
     {mode==='human'&&<div className="human-notice">A team member has joined. Your messages go to the business staff, not the AI.</div>}
-    <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.content}</div></div>)}
+    <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.role==='assistant'?assistantContent(msg.content):msg.content}</div></div>)}
       {busy&&<div className="chat-line from-ai"><div className="line-avatar">✳</div><div className="message-bubble"><div className="typing"><i/><i/><i/></div></div></div>}<div ref={bottom}/></div>
     {pending&&mode==='ai'&&<div className="usage-notice"><strong>Review appointment</strong><p>{pending.values.service_name} · {pending.values.date} · {pending.values.start_time}</p><p>{pending.values.customer_name} · {pending.values.customer_phone}</p><button className="btn" disabled={busy} onClick={()=>void send('Confirm the displayed booking',pending.token)}>Confirm booking</button><button className="btn btn-secondary" disabled={busy} onClick={()=>setPending(null)}>Cancel request</button><small>Nothing is booked until confirmation succeeds. This request expires in 5 minutes.</small></div>}
     <form className="chat-compose" onSubmit={e=>{e.preventDefault();void send();}}><input aria-label="Message" value={input} onChange={e=>setInput(e.target.value)} placeholder={mode==='human'?'Message the team…':'Ask a question or book an appointment…'} maxLength={1600} disabled={busy}/><button type="submit" disabled={busy||!input.trim()||!session} aria-label="Send message">➤</button></form>
