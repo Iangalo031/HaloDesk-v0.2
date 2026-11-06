@@ -1,7 +1,8 @@
 import type {WebsiteBusinessPage} from './website-business';
 import {validatePublicWebsiteUrl} from './website-safety';
+import {normalizeGalleryPhotos, type GalleryPhoto} from './product-media';
 
-export type WebsiteKnowledgePage = {url: string; title: string; text: string};
+export type WebsiteKnowledgePage = {url: string; title: string; text: string; galleryPhotos?: GalleryPhoto[]};
 export type WebsitePassage = WebsiteKnowledgePage & {id: string};
 
 const maxPages = 7;
@@ -30,9 +31,15 @@ export function buildWebsiteKnowledge(pages: WebsiteBusinessPage[], startUrl: st
     if (!url || url.origin !== origin || seen.has(url.href)) continue;
     const text = (page.knowledgeText ?? page.text).split('\n').map(space)
       .filter(line => line && !promptLike.test(line)).join('\n');
-    if (text.length < 20) continue;
+    const galleryPhotos = normalizeGalleryPhotos(page.galleryPhotos);
+    if (text.length < 20 && !galleryPhotos.length) continue;
     seen.add(url.href);
-    sources.push({url: url.href, title: space(page.title).slice(0, 140) || url.pathname, text});
+    sources.push({
+      url: url.href,
+      title: space(page.title).slice(0, 140) || url.pathname,
+      text: text.length >= 20 ? text : 'This page contains a work sample photo gallery.',
+      ...(galleryPhotos.length ? {galleryPhotos} : {}),
+    });
   }
   const pageBudget = Math.min(maxPageText, Math.floor(maxSourceText / Math.max(1, sources.length)));
   return sources.map(page => {
@@ -45,9 +52,14 @@ export function buildWebsiteKnowledge(pages: WebsiteBusinessPage[], startUrl: st
   });
 }
 
-export function retainWebsiteKnowledge(pages: WebsiteKnowledgePage[], excluded: unknown) {
+export function retainWebsiteKnowledge(pages: WebsiteKnowledgePage[], excluded: unknown, excludedPhotos?: unknown) {
   const omitted = new Set(Array.isArray(excluded) ? excluded.filter(url => typeof url === 'string') : []);
-  return pages.filter(page => !omitted.has(page.url));
+  const textOnly = new Set(Array.isArray(excludedPhotos) ? excludedPhotos.filter(url => typeof url === 'string') : []);
+  return pages.filter(page => !omitted.has(page.url)).map(page => {
+    if (!textOnly.has(page.url)) return page;
+    const {url,title,text} = page;
+    return {url,title,text};
+  });
 }
 
 function passagesFor(page: WebsiteKnowledgePage, index: number): WebsitePassage[] {

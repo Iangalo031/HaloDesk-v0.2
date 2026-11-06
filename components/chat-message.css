@@ -15,6 +15,18 @@
   background: #faf7ff; text-decoration: none;
 }
 .hd-answer .hd-answer-sources a:hover, #hd-marketing .hd-answer .hd-answer-sources a:hover { background: #f1e9ff; }
+.hd-answer-galleries { display: grid; gap: 8px; }
+.hd-answer .hd-answer-gallery, #hd-marketing .hd-answer .hd-answer-gallery {
+  display: block; padding: 6px; border: 1px solid #e7def7; border-radius: 12px;
+  background: #faf7ff; text-decoration: none;
+}
+.hd-gallery-photos { display: flex; flex-wrap: wrap; gap: 5px; }
+.hd-gallery-photo {
+  flex: 1 1 65px; width: 0; min-width: 65px; max-width: 220px; aspect-ratio: 1;
+  object-fit: contain; border-radius: 7px; background: white;
+}
+.hd-gallery-photo[hidden] { display: none; }
+.hd-gallery-name { display: block; padding: .35em .3em .1em; font-size: .9em; }
 .v4-msg .hd-answer { font-size: 13px; line-height: 1.45; color: #302c47; }
 .transcript-item > .hd-answer { margin-top: 7px; line-height: 1.55; }
 

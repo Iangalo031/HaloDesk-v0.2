@@ -6,6 +6,7 @@ import {load} from 'cheerio';
 import {catalogUrl,isProductUrl,productUrlKey,type PreviewProduct,type WebsiteLink} from './preview-catalog';
 import {websiteProductData,websiteProductPage} from './website-products';
 import {websiteLinkPriority,type WebsiteBusinessPage} from './website-business';
+import {galleryPageHint,readWebsiteGallery} from './website-gallery';
 import {isPublicIPv4,isRestrictedIPv6,validatePublicWebsiteUrl} from './website-safety';
 
 const MAX_PAGE_BYTES=750_000;
@@ -114,7 +115,8 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
    const policy=includeKnowledge&&/\b(?:policies|returns?|shipping|delivery|deposits?|cancellations?|accessibility|parking|directions|requirements|terms|payments?|size (?:guide|chart)|sizing)\b/i.test(subject);
    const otherPage=includeKnowledge&&labelText.length>=3&&!isProductUrl(u)&&!/\b(?:reviews?|testimonials?|blog|news|journal|portfolio)\b/i.test(subject);
    if(links.length<200&&!/\/(?:account|cart|checkout|admin|wp-admin|api|login|logout|register|search)(?:\/|$)/i.test(u.pathname)){
-    const score=Math.max(priority.score,policy?9:0,otherPage?1:0);
+    const gallery=includeKnowledge&&!isProductUrl(u)&&galleryPageHint.test(subject);
+    const score=Math.max(priority.score,policy?9:0,gallery?6:0,otherPage?1:0);
     if(score>0)links.push({href:u.toString(),score});
    }
   }catch{}
@@ -128,6 +130,7 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
  for(const product of products)if(product.url)recordLink(product.name,product.url);
  const meta=$('meta[name="description"]').attr('content')||'';
  const title=$('title').first().text();
+ const galleryPhotos=includeKnowledge?readWebsiteGallery($,page.url,title):[];
  $('script,style,noscript,template,svg,iframe,form,button,[hidden],[inert],[aria-hidden="true"]').remove();
  const tables:string[]=[];
  $('table').slice(0,20).each((_idx,el)=>{
@@ -139,7 +142,8 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
  $('body').find('article,section,div,p,li,h1,h2,h3,h4,a,span,small,strong,del,ins').each((_i,el)=>{$(el).prepend(' ').append(' ');});
  const bodyText=($('main').length?$('main').first().text():$('body').text()).replace(/\s+/g,' ').trim();
  const pageFooter=$('footer').first().text().replace(/\s+/g,' ').trim().slice(0,3000);
- const businessPage:WebsiteBusinessPage={url:page.url.href,title,text:$('body').text().replace(/\s+/g,' ').trim().slice(0,18_000)};
+ const businessPage:WebsiteBusinessPage={url:page.url.href,title,text:$('body').text().replace(/\s+/g,' ').trim().slice(0,18_000),
+  ...(galleryPhotos.length?{galleryPhotos}:{})};
  if(includeKnowledge){
   const readable=($('main').length?$('main').first():$('body')).clone();
   readable.find('nav,header,footer,[hidden],[aria-hidden="true"]').remove();
@@ -241,7 +245,8 @@ export async function extractWebsite(urlInput:string,{includeCatalog=false,inclu
  let text=parts.join('\n\n--- NEXT PAGE ---\n\n');
  const truncated=text.length>MAX_WEBSITE_TEXT_CHARS;
  if(truncated)text=text.slice(0,MAX_WEBSITE_TEXT_CHARS);
- if(text.replace(/PAGE:.*|TITLE:.*|DESCRIPTION:.*|VISIBLE TEXT:|TABLES:|STRUCTURED DATA:/g,'').trim().length<100)
+ if(text.replace(/PAGE:.*|TITLE:.*|DESCRIPTION:.*|VISIBLE TEXT:|TABLES:|STRUCTURED DATA:/g,'').trim().length<100 &&
+    !businessPages.some(page=>page.galleryPhotos?.length))
   throw new Error('Not enough readable public text found. This site may require JavaScript or block automated visits. Upload screenshots or a PDF instead.');
  return {text,source:first.url.toString(),pages,truncated,productLinks,products:[...detailProducts,...result.products,...secondaryProducts],businessPages,coverage};
 }

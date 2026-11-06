@@ -1,4 +1,6 @@
-export type WebsiteBusinessPage = {url: string; title: string; text: string; knowledgeText?: string};
+import type {GalleryPhoto} from './product-media';
+
+export type WebsiteBusinessPage = {url: string; title: string; text: string; knowledgeText?: string; galleryPhotos?: GalleryPhoto[]};
 
 export const websiteClaimKinds = ['contact_name', 'professional', 'owner', 'founder', 'manager', 'team', 'on_location'] as const;
 type WebsiteClaimKind = typeof websiteClaimKinds[number];

@@ -60,6 +60,24 @@ describe('public crawler with controlled HTTP/DNS',()=>{
    expect.objectContaining({kind:'professional',value:'Mina Santos',url:root+'/bio'}),
   ]));
  });
+ it('captures work samples from the reviewed gallery region and leaves other page graphics out',async()=>{
+  const root='https://studio-one.com';
+  source.pages.set('/',{body:'<main>Studio One offers makeup and hairstyling for weddings, studio photos, and creative events.</main><a href="/portfolio">Portfolio</a>'});
+  source.pages.set('/portfolio',{body:'<title>Beauty Gallery | Studio One</title><main><h1>Beauty</h1>'
+   +'<img src="/hero.jpg" alt="Home banner"><section data-gallery><figure>'
+   +'<img src="/work/bridal.jpg" srcset="/work/bridal-small.jpg 240w, /work/bridal.jpg 960w" alt="Bridal makeup"></figure>'
+   +'<img src="/work/daytime.jpg" alt="Daytime makeup"><img src="/work/bridal.jpg" alt="Duplicate">'
+   +'<img src="/logo.jpg" alt="Studio logo"><img src="https://127.0.0.1/photo.jpg" alt="Private image">'
+   +'<img hidden src="/work/hidden.jpg"><img width="1" height="1" src="/pixel.jpg"></section></main>'});
+  const result=await extractWebsite(root,{includeKnowledge:true});
+  const page=result.businessPages.find(item=>item.url===root+'/portfolio');
+  expect(page?.galleryPhotos).toEqual([
+   {url:root+'/work/bridal.jpg',thumbnailUrl:root+'/work/bridal-small.jpg',alt:'Bridal makeup'},
+   {url:root+'/work/daytime.jpg',alt:'Daytime makeup'},
+  ]);
+  expect(result.businessPages[0].galleryPhotos).toBeUndefined();
+  expect(source.calls.some(call=>/\.jpg$/.test(call.url))).toBe(false);
+ });
  it('keeps unfamiliar pages linked from a scanned page and omits hidden and navigation content',async()=>{
   const root='https://studio-one.com';
   source.pages.set('/',{body:'<main>Our studio has a variety of workshops for professional artists. Visit the service pages for details about courses and instructions.</main><a href="/services">Services</a>'});

@@ -6,9 +6,9 @@ import type {VerifiedFact} from './verified-facts';
 import type {WebsitePassage} from './website-knowledge';
 import type {WebsiteBusinessFact} from './website-business';
 import {catalogKey,type PreviewProduct} from './preview-catalog';
-import {maxProductCards, normalizeProductCards, normalizeProductPhoto, type ProductCard} from './product-media';
-import {messageLink} from './chat-message';
-export type Evidence={id:string;text:string;url?:string;label?:string};
+import {maxGalleryPhotos, maxProductCards, normalizeGalleryCards, normalizeGalleryPhotos, normalizeProductCards, normalizeProductPhoto, type GalleryCard, type MessageMedia, type ProductCard} from './product-media';
+import {messageLink,withoutListOrdinals} from './chat-message';
+export type Evidence={id:string;text:string;url?:string;label?:string;serviceName?:string};
 export const conversationSchema={type:'object',additionalProperties:false,required:['parts'],properties:{parts:{type:'array',items:{type:'object',additionalProperties:false,required:['text','kind','evidence_ids'],properties:{text:{type:'string'},kind:{type:'string',enum:['supported','uncertain','conversation']},evidence_ids:{type:'array',items:{type:'string'}}}}}}} as const;
 export const conversationFormat={type:'json_schema',name:'grounded_conversation',strict:true,schema:conversationSchema} as const;
 export const productCardInstructions = `When a customer wants to see, explore, or compare specific products, select relevant product evidence IDs in product_ids. Use the exact product name in the reply and cite its ID. Select up to eight products, in the order discussed. Product cards are optional and useful for browsing, picture requests and comparisons. Use an empty array for greetings, policy questions, or a clarification without a known item. A recent "Product cards shown" list records the order in which the customer saw items. Use that order for references such as "the second one" or "yung pangalawa", then confirm the item against current evidence. The app attaches the reviewed product photo or a direct product link. Never write an image URL or say a photo was sent. If only a general catalog photo is available for a requested variant, describe it as a product photo without promising the exact color, size or stock.`;
@@ -76,12 +76,26 @@ function productEvidence(products: PreviewProduct[], focus?: ConversationFocus):
  });
 }
 
-export function conversationEvidence(facts:VerifiedFact[],passages:WebsitePassage[],profile:WebsiteBusinessFact[]=[],products:PreviewProduct[]=[],focus?:ConversationFocus):Evidence[]{
+const websiteLabel=(title:string)=>title.split(/\s+\|\s+/,1)[0].trim()||title;
+
+export function conversationGalleries(passages:WebsitePassage[]): GalleryCard[] {
+ const galleries=new Map<string,GalleryCard>();
+ for(const passage of passages){
+  if(galleries.has(passage.url)||!passage.galleryPhotos?.length)continue;
+  const photos=normalizeGalleryPhotos(passage.galleryPhotos);
+  if(photos.length)galleries.set(passage.url,{name:websiteLabel(passage.title),url:passage.url,photos});
+ }
+ return [...galleries.values()];
+}
+
+export function conversationEvidence(facts:VerifiedFact[],passages:WebsitePassage[],profile:WebsiteBusinessFact[]=[],products:PreviewProduct[]=[],focus?:ConversationFocus,galleries:GalleryCard[]=[]):Evidence[]{
  return [
-  ...facts.map(f=>({id:`F${f.id}`,text:f.text})),
+  ...facts.map(({id,...fact})=>({id:`F${id}`,...fact})),
   ...profile.map((fact,index)=>({id:`B${index}`,text:JSON.stringify(fact),url:fact.url,label:'Business details'})),
   ...productEvidence(products,focus),
-  ...passages.map(p=>({id:p.id,text:p.text,url:p.url,label:p.title.split(/\s+\|\s+/,1)[0].trim()||p.title})),
+  ...galleries.map((gallery,index)=>({id:`G${index}`,url:gallery.url,label:gallery.name,
+   text:JSON.stringify({reviewed_gallery_photos:gallery.name,captions:gallery.photos.flatMap(photo=>photo.alt?[photo.alt]:[])})})),
+  ...passages.map(p=>({id:p.id,text:p.text,url:p.url,label:websiteLabel(p.title)})),
  ];
 }
 
@@ -113,9 +127,9 @@ function supportedNumbers(text:string,support:string){
  const allowed=new Set(numericTokens(support));
  return numericTokens(withoutPhones).every(n=>allowed.has(n));
 }
-type ConversationReply = {reply: string; links: {label: string; url: string}[]; product_cards?: ProductCard[]};
+type ConversationReply = {reply: string; links: {label: string; url: string}[]} & MessageMedia;
 
-export function renderConversation(raw:unknown,evidence:Evidence[],catalog:PreviewProduct[]=[]): ConversationReply {
+export function renderConversation(raw:unknown,evidence:Evidence[],catalog:PreviewProduct[]=[],{galleries=[],question=''}:{galleries?:GalleryCard[];question?:string}={}): ConversationReply {
  const parts=(raw as any)?.parts;
  if(!Array.isArray(parts)||!parts.length||parts.length>8)throw new RequestError('The AI reply was incomplete. Please try again.',502,'INVALID_AI_REPLY');
  const byId=new Map(evidence.map(e=>[e.id,e])),links=new Map<string,{label:string;url:string;product:boolean}>();
@@ -132,17 +146,35 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
  const selectedIds=(raw as {product_ids?:unknown})?.product_ids;
  const requested=new Set(Array.isArray(selectedIds)?selectedIds.slice(0,maxProductCards):[]);
  const selectedCards:ProductCard[]=[];
+ const galleryRefs=new Set<string>();
+ const serviceNames=new Set<string>();
+ let omittedNumbers=false;
  for(const p of parts){
   if(!p||typeof p.text!=='string'||!p.text.trim()||p.text.length>2400||!['supported','uncertain','conversation'].includes(p.kind)||!Array.isArray(p.evidence_ids)||p.evidence_ids.some((id:unknown)=>typeof id!=='string'||!byId.has(id)))throw new RequestError('The AI reply could not be validated. Please try again.',502,'INVALID_AI_REPLY');
   const sources=p.evidence_ids.map((id:string)=>byId.get(id)!);
   if(p.kind==='supported'&&!sources.length)throw new RequestError('The AI reply did not include its evidence. Please try again.',502,'MISSING_AI_EVIDENCE');
   // Mechanical checks do not pretend to verify whether a citation entails a sentence.
-  const support=sources.map((s:Evidence)=>s.text).join('\n');
+  const support=sources.filter((s:Evidence)=>!s.id.startsWith('G')).map((s:Evidence)=>s.text).join('\n');
   const text=cleanReplyText(p.text);
   if(/<[^>]+>/.test(text))throw new RequestError('The AI reply could not be read. Please try again.',502,'INVALID_AI_REPLY');
   const emails=text.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi)??[];
   if(emails.some((email:string)=>!support.includes(email)))throw new RequestError('The AI reply contained an unsupported contact.',502,'INVALID_AI_EVIDENCE');
-  if(p.kind==='supported'&&!supportedNumbers(text,support))throw new RequestError('The AI reply contained an unsupported number.',502,'INVALID_AI_EVIDENCE');
+  for(const source of sources)if(source.url){try{
+   const url=validatePublicWebsiteUrl(source.url).href,product=source.id.startsWith('P');
+   if(!links.has(url)||product)links.set(url,{label:source.label||'Source',url,product});
+   if(/^G\d+$/.test(source.id))galleryRefs.add(source.id);
+  }catch{}}
+  if(p.kind==='supported'&&!supportedNumbers(withoutListOrdinals(text),support)){
+   omittedNumbers=true;
+   // Keep the independently reviewed service names. Drop the whole statement
+   // so a missing number never changes a price, range, or its conditions.
+   const mentioned=` ${catalogKey(text)} `;
+   for(const fact of evidence)if(fact.serviceName&&mentioned.includes(` ${catalogKey(fact.serviceName)} `)){
+    const name=cleanReplyText(fact.serviceName).replace(/[\r\n<>]+/g,' ').trim();
+    if(name)serviceNames.add(name);
+   }
+   continue;
+  }
   const mentions:{start:number;end:number;url:string;id:string}[]=[];
   // Match longer product names first so "Court Shorts" is not linked as "Court".
   const candidates=(sources as Evidence[]).filter(s=>s.id.startsWith('P')&&s.label&&s.url).sort((a,b)=>b.label!.length-a.label!.length);
@@ -169,16 +201,29 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
    linked=linked.slice(0,mention.start)+messageLink(text.slice(mention.start,mention.end),mention.url)+linked.slice(mention.end);
   }
   if(linked)texts.push(linked);
-  for(const source of sources)if(source.url){try{
-   const url=validatePublicWebsiteUrl(source.url).href,product=source.id.startsWith('P');
-   if(!links.has(url)||product)links.set(url,{label:source.label||'Source',url,product});
-  }catch{}}
+ }
+ const selectedGalleries=[...galleryRefs].slice(0,maxGalleryPhotos).flatMap(id=>{
+  const gallery=galleries[Number(id.slice(1))];
+  const source=byId.get(id);
+  return gallery&&gallery.url===source?.url&&gallery.name===source.label?[gallery]:[];
+ });
+ const galleryCards=normalizeGalleryCards(selectedGalleries.length>1
+  ? selectedGalleries.map(gallery=>({...gallery,photos:gallery.photos.slice(0,1)}))
+  : selectedGalleries);
+ for(const gallery of galleryCards)inlined.add(gallery.url);
+ if(omittedNumbers){
+  const fil=/\b(?:ano|anong|magkano|ilang|mayroon|kayo|nyo|ninyo|mga|pwede|puwede|po)\b/i.test(question);
+  const written=` ${catalogKey(texts.join(' '))} `;
+  const names=[...serviceNames].filter(name=>!written.includes(` ${catalogKey(name)} `)).slice(0,6);
+  if(names.length)texts.unshift((fil?'Heto ang mga serbisyong nakalista.':'Here are the listed services.')+'\n\n'+names.map(name=>'- '+name).join('\n'));
+  texts.push(fil?'May ilang detalyeng kailangan pang kumpirmahin.':'Some figures still need confirmation.');
  }
  const orderedLinks=[...links.values()].filter(link=>!inlined.has(link.url)).sort((a,b)=>Number(b.product)-Number(a.product)).slice(0,4);
- const reply=texts.join('\n\n')||(orderedLinks.length?'You can open the reviewed pages below.':'I don’t have a reviewed link to share for that.');
+ const reply=texts.join('\n\n')||(galleryCards.length?'Here are some reviewed work samples.':orderedLinks.length?'You can open the reviewed pages below.':'I don’t have a reviewed link to share for that.');
  if(reply.length>6000)throw new RequestError('The AI reply was too long. Please try again.',502,'INVALID_AI_REPLY');
  const cards=normalizeProductCards(selectedCards);
- return {reply,links:orderedLinks.map(({label,url})=>({label,url})),...(cards.some(card=>card.photo)?{product_cards:cards}:{})};
+ return {reply,links:orderedLinks.map(({label,url})=>({label,url})),...(cards.some(card=>card.photo)?{product_cards:cards}:{}),
+  ...(galleryCards.length?{gallery_cards:galleryCards}:{})};
 }
 export function answerTrace(mode:'preview'|'live',model:string,evidence:Evidence[],details:Record<string,unknown>={}){
  const traceId=randomUUID();

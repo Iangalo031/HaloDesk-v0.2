@@ -3,6 +3,7 @@ import {retainWebsiteKnowledge} from './website-knowledge';
 
 export type WebsiteReviewSelection = {
   excluded_website_pages?: string[];
+  excluded_gallery_photos?: string[];
   excluded_website_facts?: number[];
   excluded_products?: string[];
   excluded_product_details?: string[];
@@ -14,7 +15,7 @@ export function reviewedWebsiteFields(source: ImportDraft, selection: Record<str
   const result: Pick<ImportDraft, 'products' | 'websiteFacts' | 'websiteKnowledge' | 'websiteCoverage'> = {};
   if (source.websiteCoverage) result.websiteCoverage = source.websiteCoverage;
   if (source.websiteKnowledge) {
-    result.websiteKnowledge = retainWebsiteKnowledge(source.websiteKnowledge, selection.excluded_website_pages);
+    result.websiteKnowledge = retainWebsiteKnowledge(source.websiteKnowledge, selection.excluded_website_pages, selection.excluded_gallery_photos);
   }
   if (source.websiteFacts) {
     const excluded = new Set(Array.isArray(selection.excluded_website_facts) ? selection.excluded_website_facts : []);

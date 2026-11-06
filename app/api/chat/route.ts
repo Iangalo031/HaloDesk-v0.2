@@ -8,11 +8,11 @@ import {validateImport} from '@/lib/import-draft';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {apiError} from '@/lib/api-errors';
 import {messageLink,messageForConversation} from '@/lib/chat-message';
-import {storeProductCards} from '@/lib/product-media';
+import {storeMessageMedia} from '@/lib/product-media';
 import type {PreviewProduct} from '@/lib/preview-catalog';
 
 import {websitePassages} from '@/lib/website-knowledge';
-import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
+import {conversationEvidence,conversationGalleries,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
 import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,clinicReferral,clinicRoutingInstructions,receptionistPolicyVersion} from '@/lib/receptionist-policy';
 import {profileForCategory} from '@/lib/receptionist-style';
 import { DateTime } from 'luxon';
@@ -112,7 +112,8 @@ export async function POST(req: Request){
     const passages=websitePassages(site?.knowledge??[],message,history.map(turn=>turn.content));
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
-    const evidence=conversationEvidence(knownFacts,passages,site?.profile??[],catalog,{question:message,history});
+    const galleries=conversationGalleries(passages);
+    const evidence=conversationEvidence(knownFacts,passages,site?.profile??[],catalog,{question:message,history},galleries);
     const alertsEnabled=stockAlertsAvailable(business);
     if(alertsEnabled){
       const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests WHERE business_id=${business.id} AND session_id=${session} ORDER BY consent_at DESC LIMIT 5`;
@@ -162,7 +163,7 @@ export async function POST(req: Request){
       natural=clinicReferral(decision);
       useTools=decision.route==='action'&&activeTools.length>0;
       if(useTools)response=await requestReply();
-      else if(!natural)natural=renderConversation(parsed,evidence,catalog);
+      else if(!natural)natural=renderConversation(parsed,evidence,catalog,{galleries,question:message});
     }
     for(let loop=0;useTools&&loop<4;loop++){
       const calls=response.output.filter(o=>o.type==='function_call');
@@ -202,13 +203,13 @@ export async function POST(req: Request){
     }
     const latestControl=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
     if(latestControl[0]?.mode==='human')return NextResponse.json({reply:null,mode:'human',notice:'Staff has taken over this conversation.'});
-    if(!pendingBooking&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog);
+    if(!pendingBooking&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog,{galleries,question:message});
     const replyText=pendingBooking?`Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
     const answer=replyText+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
-    const cards=natural?.product_cards;
+    const {product_cards,gallery_cards}=natural??{};
     const traceId=answerTrace('live',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute,replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||toolEvidenceCount)});
-    await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES (${business.id},${session},'assistant',${storeProductCards(answer,cards)})`;
-    return NextResponse.json({reply:answer,links:natural?.links??[],...(cards?{product_cards:cards}:{}),trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});
+    await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES (${business.id},${session},'assistant',${storeMessageMedia(answer,{product_cards,gallery_cards})})`;
+    return NextResponse.json({reply:answer,links:natural?.links??[],product_cards,gallery_cards,trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});
   }catch(e){
     return apiError(e);
   }finally{if(lease){const sql=db();await sql`DELETE FROM chat_leases WHERE business_id=${lease.business} AND session_id=${lease.session} AND lease_token=${lease.token}`.catch(()=>{});}}

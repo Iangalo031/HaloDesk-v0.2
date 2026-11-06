@@ -21,7 +21,7 @@ describe('source facts and security boundaries',()=>{
   const evidence=conversationEvidence(verifiedFacts(draft({price:100,duration_minutes:30,currency:'PHP'})),[]);
   const answer=(text:string,ids:string[])=>renderConversation({parts:[{text,kind:'supported',evidence_ids:ids}]},evidence);
   expect(answer('PHP 100 po ang consultation.',['F1']).reply).toBe('PHP 100 po ang consultation.');
-  expect(()=>answer('PHP 8888 po.',['F1'])).toThrow();
+  expect(answer('PHP 8888 po.',['F1']).reply).toBe('Some figures still need confirmation.');
   expect(()=>answer('PHP 100 po.',['F8888'])).toThrow();
   expect(answer('PHP 100 po ang consultation. https://unknown.com',['F1']))
    .toEqual({reply:'PHP 100 po ang consultation.',links:[]});

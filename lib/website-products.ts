@@ -14,7 +14,7 @@ const text = (value: unknown, limit: number) => typeof value === 'string' ? valu
 const typeName = (value: unknown) => typeof value === 'string' ? value.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, '') : '';
 const hasType = (item: Record<string, unknown>, type: string) => asList(item['@type']).some(value => typeName(value) === type);
 
-function resolvePhoto(value: unknown, page: URL): string | null {
+export function resolvePhoto(value: unknown, page: URL): string | null {
   if (typeof value !== 'string' || !value.trim() || value.length > 1_024) return null;
   try {
     return productPhotoUrl(new URL(value, page).href);
@@ -33,7 +33,7 @@ function structuredPhoto(value: unknown, page: URL): ProductPhotoAsset | undefin
   }
 }
 
-function responsivePhotos(srcset: string | undefined, page: URL) {
+export function responsivePhotos(srcset: string | undefined, page: URL) {
   if (!srcset || srcset.length > 12_000) return [];
   return [...srcset.matchAll(/(?:^|,\s*)(\S+)\s+(\d{1,5})w\s*(?=,|$)/g)]
     .slice(0, 24)

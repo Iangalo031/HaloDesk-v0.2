@@ -6,11 +6,11 @@ import {getPreview, previewReceptionistProfile} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {websitePassages} from '@/lib/website-knowledge';
-import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
+import {conversationEvidence,conversationGalleries,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
 import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,clinicReferral,clinicRoutingInstructions,receptionistPolicyVersion} from '@/lib/receptionist-policy';
 import {apiError,noStore} from '@/lib/api-errors';
 import {messageForConversation} from '@/lib/chat-message';
-import {storeProductCards} from '@/lib/product-media';
+import {storeMessageMedia} from '@/lib/product-media';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
  let lease:{id:string;turn:number}|undefined;
@@ -35,7 +35,8 @@ export async function POST(req:Request){
   const websiteFacts=session.draft.websiteFacts;
   const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messageForConversation(content):content}));
   const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.map(turn=>turn.content));
-  const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog,{question:message,history});
+  const galleries=conversationGalleries(passages);
+  const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog,{question:message,history},galleries);
   const profile=previewReceptionistProfile(session.draft);
   const clinic=profile==='clinic';
   const model=process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini';
@@ -46,10 +47,10 @@ export async function POST(req:Request){
   const parsed=parseConversationResponse(response);
   const decision=clinic?clinicDecision(parsed):null;
   const referral=decision?clinicReferral(decision):null;
-  const answer:ReturnType<typeof renderConversation>=referral??renderConversation(parsed,evidence,catalog);
-  const {reply,product_cards}=answer;
+  const answer:ReturnType<typeof renderConversation>=referral??renderConversation(parsed,evidence,catalog,{galleries,question:message});
+  const {reply}=answer;
   const traceId=answerTrace('preview',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute:decision?.route,durationMs:Date.now()-started,usage:response.usage,replyCharacters:reply.length});
-  const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:storeProductCards(reply,product_cards),shopping:null}].slice(-40);
+  const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:storeMessageMedia(reply,answer),shopping:null}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;
   return NextResponse.json({...answer,trace_id:traceId,remaining:limit-1-session.requests},{headers:noStore});
  }catch(e){return apiError(e);}finally{if(lease){const sql=db();await sql`UPDATE preview_sessions SET busy_until=NULL WHERE id=${lease.id} AND requests=${lease.turn}`.catch(()=>{});}}

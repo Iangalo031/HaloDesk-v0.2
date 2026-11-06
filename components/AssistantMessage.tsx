@@ -1,6 +1,6 @@
 import {Fragment} from 'react';
 import {messagePresentation, type MessageLink, type MessageSpan} from '@/lib/chat-message';
-import {productCardPhoto, visibleProductCards, type ProductCard} from '@/lib/product-media';
+import {productCardPhoto, visibleProductCards, type GalleryCard, type ProductCard} from '@/lib/product-media';
 
 function spans(items: MessageSpan[]) {
   return items.map((item, index) => item.url
@@ -22,8 +22,10 @@ function ProductList({cards, start, single}: {cards: ProductCard[]; start: numbe
   })}</ol>;
 }
 
-export default function AssistantMessage({content, links, products}: {content: string; links?: MessageLink[]; products?: ProductCard[]}) {
-  const result = messagePresentation(content, links, products);
+export default function AssistantMessage({content, links, products, galleries}: {
+  content: string; links?: MessageLink[]; products?: ProductCard[]; galleries?: GalleryCard[];
+}) {
+  const result = messagePresentation(content, links, products, galleries);
   return <div className="hd-answer">
     {result.blocks.map((block, index) => {
       if (block.kind === 'paragraph') return <p key={index}>{spans(block.spans)}</p>;
@@ -38,6 +40,16 @@ export default function AssistantMessage({content, links, products}: {content: s
         <summary>Show {result.cards.length - visibleProductCards} more</summary>
         <ProductList cards={result.cards.slice(visibleProductCards)} start={visibleProductCards+1} single={false}/>
       </details>}
+    </div>}
+    {!!result.galleries.length && <div className="hd-answer-galleries" aria-label="Work samples">
+      {result.galleries.map(gallery => <a key={gallery.url} className="hd-answer-gallery"
+        href={gallery.url} target="_blank" rel="noopener noreferrer">
+        <span className="hd-gallery-photos">{gallery.photos.map(photo => <img key={photo.url}
+          className="hd-gallery-photo" alt={photo.alt ?? 'Work sample from ' + gallery.name}
+          loading="lazy" decoding="async" referrerPolicy="no-referrer" src={photo.thumbnailUrl ?? photo.url}
+          onError={event=>{event.currentTarget.hidden=true;}}/>)}</span>
+        <span className="hd-gallery-name">{gallery.name} ↗</span>
+      </a>)}
     </div>}
     {!!result.links.length && <div className="hd-answer-sources" aria-label="Sources">{result.links.map(link =>
       <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer">{link.label}</a>

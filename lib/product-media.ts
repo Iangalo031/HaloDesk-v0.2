@@ -1,8 +1,12 @@
 export type ProductPhotoAsset = {url: string; thumbnailUrl?: string};
 export type ProductCard = {name: string; url: string; photo?: ProductPhotoAsset};
+export type GalleryPhoto = ProductPhotoAsset & {alt?: string};
+export type GalleryCard = {name: string; url: string; photos: GalleryPhoto[]};
+export type MessageMedia = {product_cards?: ProductCard[]; gallery_cards?: GalleryCard[]};
 
 export const maxProductCards = 8;
 export const visibleProductCards = 3;
+export const maxGalleryPhotos = 3;
 const storageMarker = '\n\nHaloDesk product cards v1 · ';
 
 function publicUrl(value: unknown): URL | null {
@@ -55,31 +59,74 @@ export function normalizeProductCards(value: unknown): ProductCard[] {
   return cards;
 }
 
-export function storeProductCards(content: string, cards: unknown): string {
-  const reviewed = normalizeProductCards(cards);
-  return reviewed.length ? content + storageMarker + JSON.stringify(reviewed) : content;
+export function normalizeGalleryPhotos(value: unknown): GalleryPhoto[] {
+  if (!Array.isArray(value)) return [];
+  const photos: GalleryPhoto[] = [];
+  const seen = new Set<string>();
+  for (const raw of value.slice(0, 24)) {
+    const photo = normalizeProductPhoto(raw);
+    if (!photo || seen.has(photo.url)) continue;
+    const alt = typeof raw.alt === 'string' ? raw.alt.replace(/[\p{Cc}<>]/gu, ' ').trim().slice(0, 160) : '';
+    photos.push({...photo, ...(alt ? {alt} : {})});
+    seen.add(photo.url);
+    if (photos.length === maxGalleryPhotos) break;
+  }
+  return photos;
 }
 
-export function splitProductCards(content: string): {text: string; cards: ProductCard[]} {
+export function normalizeGalleryCards(value: unknown): GalleryCard[] {
+  if (!Array.isArray(value)) return [];
+  const galleries: GalleryCard[] = [];
+  const seen = new Set<string>();
+  let remaining = maxGalleryPhotos;
+  for (const raw of value.slice(0, maxGalleryPhotos)) {
+    if (!raw || typeof raw.name !== 'string') continue;
+    const url = publicUrl(raw.url)?.href;
+    const name = raw.name.replace(/[\p{Cc}<>]/gu, ' ').trim().slice(0, 90);
+    const photos = normalizeGalleryPhotos(raw.photos).filter(photo=>!seen.has(photo.url)).slice(0, remaining);
+    if (!url || !name || !photos.length) continue;
+    galleries.push({name, url, photos});
+    for (const photo of photos) seen.add(photo.url);
+    remaining -= photos.length;
+    if (!remaining) break;
+  }
+  return galleries;
+}
+
+export function storeMessageMedia(content: string, media?: MessageMedia): string {
+  const products = normalizeProductCards(media?.product_cards);
+  const galleries = normalizeGalleryCards(media?.gallery_cards);
+  // Keep the original array format for product-only messages.
+  if (galleries.length) return content + storageMarker + JSON.stringify({product_cards: products, gallery_cards: galleries});
+  return products.length ? content + storageMarker + JSON.stringify(products) : content;
+}
+
+export function splitMessageMedia(content: string): {text: string; cards: ProductCard[]; galleries: GalleryCard[]} {
   const at = content.lastIndexOf(storageMarker);
-  if (at < 0) return {text: content, cards: []};
+  if (at < 0) return {text: content, cards: [], galleries: []};
   const text = content.slice(0, at);
   const encoded = content.slice(at + storageMarker.length);
-  if (encoded.length <= 30_000) {
+  if (encoded.length <= 45_000) {
     try {
-      return {text, cards: normalizeProductCards(JSON.parse(encoded))};
+      const payload = JSON.parse(encoded);
+      return {
+        text,
+        cards: normalizeProductCards(Array.isArray(payload) ? payload : payload?.product_cards),
+        galleries: normalizeGalleryCards(payload?.gallery_cards),
+      };
     } catch {
       // An unreadable attachment should not hide the rest of the message.
     }
   }
-  return {text, cards: []};
+  return {text, cards: [], galleries: []};
 }
 
 /** Keep the public message body readable while restoring saved attachments. */
-export function productMessage<T extends {role: string; content: string}>(message: T): T & {product_cards?: ProductCard[]} {
+export function messageWithMedia<T extends {role: string; content: string}>(message: T): T & MessageMedia {
   if (message.role !== 'assistant') return message;
-  const {text, cards} = splitProductCards(message.content);
-  return {...message, content: text, ...(cards.length ? {product_cards: cards} : {})};
+  const {text, cards, galleries} = splitMessageMedia(message.content);
+  return {...message, content: text, ...(cards.length ? {product_cards: cards} : {}),
+    ...(galleries.length ? {gallery_cards: galleries} : {})};
 }
 
 export function productCardPhoto(card: ProductCard, single: boolean): string | undefined {

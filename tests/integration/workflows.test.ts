@@ -341,41 +341,60 @@ describe('guest website preview',()=>{
   const [live]=await fixture.sql`SELECT category FROM businesses WHERE id=${business.id}`;
   expect(live.category).toBe('Dental Clinic');
  });
- it('answers a Taglish service overview and gallery follow-up even when the provider writes links',async()=>{
+ it('answers a combined Taglish service and sample request with reviewed photos and recovers unconfirmed prices',async()=>{
   const home='https://studio-one.com/',beauty=home+'beauty',editorial=home+'editorial';
+  const photos=[{url:'https://cdn.studio-one.com/daytime.jpg',alt:'Daytime makeup'},
+   {url:'https://cdn.studio-one.com/bridal.jpg',alt:'Bridal makeup'}];
   fixture.businessPages=[
    {url:home,title:'Studio One Makeup',text:'We offer Basic Daytime Makeup, Glamour Makeup, and Bridal Makeup.'},
-   {url:beauty,title:'Beauty Gallery | Studio One',text:'This gallery shows samples of daytime and bridal makeup looks.'},
-   {url:editorial,title:'Editorial Gallery | Studio One',text:'This gallery shows samples of makeup for editorial photoshoots.'},
+   {url:beauty,title:'Beauty Gallery | Studio One',text:'This gallery shows samples of daytime and bridal makeup looks.',galleryPhotos:photos},
+   {url:editorial,title:'Editorial Gallery | Studio One',text:'This gallery shows samples of makeup for editorial photoshoots.',
+    galleryPhotos:[{url:'https://cdn.studio-one.com/editorial.jpg'}]},
   ];
-  ai({...extracted(),business:{...extracted().business,name:'Studio One Makeup'}});
+  const importedFacts=extracted();
+  ai({...importedFacts,business:{...importedFacts.business,name:'Studio One Makeup'},
+   services:['Basic Daytime Makeup','Glamour Makeup','Bridal Makeup'].map(name=>({...importedFacts.services[0],name}))});
   const imported=await importSite(),scan=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
   expect(imported.status).toBe(200);
   expect(scan.receptionist_profile).toBe('beauty');
-  const approved=await publicPreview.PATCH(json('/api/preview',{draft:scan.draft,reviewed:true,revision:scan.revision},'PATCH',cookie));
+  expect(scan.draft.websiteKnowledge.find((page:any)=>page.url===beauty).galleryPhotos).toEqual(photos);
+  scan.draft.websiteKnowledge.find((page:any)=>page.url===beauty).galleryPhotos=[{url:'https://unreviewed.org/forged.jpg'}];
+  const approved=await publicPreview.PATCH(json('/api/preview',{
+   draft:scan.draft,reviewed:true,revision:scan.revision,excluded_gallery_photos:[editorial],
+  },'PATCH',cookie));
   expect(approved.status).toBe(200);
-  const question='may samples ba kayo? gusto ko kasi makita';
-  const pages=websitePassages((await approved.json()).draft.websiteKnowledge,question);
+  const question='Hi anong mga services nyo dito? at pwede bang makita ang mga sample photos?';
+  const knowledge=(await approved.json()).draft.websiteKnowledge;
+  expect(knowledge.find((page:any)=>page.url===beauty).galleryPhotos).toEqual(photos);
+  expect(knowledge.find((page:any)=>page.url===editorial).galleryPhotos).toBeUndefined();
+  const pages=websitePassages(knowledge,question);
   const id=(url:string)=>pages.find(page=>page.url===url)!.id;
   const send=(message:string)=>previewChat(json('/api/preview/chat',{message},'POST',cookie));
-  const overview='Hi! Heto ang makeup services namin 💄\n\n- Basic Daytime Makeup\n- Glamour Makeup\n- Bridal Makeup';
-  ai({parts:[{text:overview,kind:'supported',evidence_ids:[id(home)]}]});
-  const first=await send('Hi anong mga services na inooffer nyo?');
+  const overview='Hi! Heto ang makeup services namin 💄\n\n1. Basic Daytime Makeup\n2. Glamour Makeup\n3. Bridal Makeup';
+  const sampleText='Heto ang ilang sample looks mula sa Beauty Gallery.';
+  ai({parts:[{text:overview,kind:'supported',evidence_ids:[id(home)]},{text:sampleText,kind:'supported',evidence_ids:['G0']}]});
+  const first=await send(question);
   expect(first.status).toBe(200);
-  expect((await first.json()).reply).toBe(overview);
-  expect(fixture.lastAI.instructions).toContain('each named offering on its own line');
+  expect(await first.json()).toMatchObject({reply:overview+'\n\n'+sampleText,
+   gallery_cards:[{name:'Beauty Gallery',url:beauty,photos}]});
+  expect(fixture.lastAI.instructions).toContain('in separate parts');
+  expect(fixture.lastAI.input).not.toContain(photos[0].url);
   ai({parts:[{
-   text:'Oo! Puwede mong tingnan ang [Beauty Gallery]('+beauty+') at [Editorial Gallery](https://unreviewed.org/2026). ✨',
-   kind:'supported',evidence_ids:[id(beauty),id(editorial)],
+   text:'Basic Daytime Makeup mula $999. Heto ang sample photos.',
+   kind:'supported',evidence_ids:[id(home),'G0'],
   }]});
   const followup=await send(question);
   expect(followup.status).toBe(200);
-  expect(await followup.json()).toMatchObject({
-   reply:'Oo! Puwede mong tingnan ang Beauty Gallery at Editorial Gallery. ✨',
-   links:[{label:'Beauty Gallery',url:beauty},{label:'Editorial Gallery',url:editorial}],
+  const repaired=await followup.json();
+  expect(repaired.reply).toContain('- Basic Daytime Makeup');
+  expect(repaired.reply).not.toContain('999');
+  expect(repaired.gallery_cards).toEqual([{name:'Beauty Gallery',url:beauty,photos}]);
+  expect(JSON.parse(fixture.lastAI.input).history.at(-1).content).toContain('Gallery photos shown: Beauty Gallery');
+  ai({parts:[{text:'Puwede mong buksan ang Editorial Gallery.',kind:'supported',evidence_ids:[id(editorial)]}]});
+  expect(await (await send('May editorial samples ba?')).json()).toMatchObject({
+   links:[{label:'Editorial Gallery',url:editorial}],
   });
-  expect(JSON.parse(fixture.lastAI.input).history.at(-1).content).toBe(overview);
-  expect(fixture.calls).toBe(3);
+  expect(fixture.calls).toBe(4);
  });
  it('links reviewed catalog matches and keeps generic fallbacks out of the sources',async()=>{
   ai({...extracted(),products:[
@@ -533,18 +552,20 @@ describe('guest website preview',()=>{
 describe('owner-published website knowledge in live chat',()=>{
  it('uses the approved source for its business only after publishing',async()=>{
   await signIn();
-  const home='https://studio-one.com/', access=home+'visit';
+  const home='https://studio-one.com/', access=home+'visit', gallery=home+'gallery';
   const text='The wheelchair entrance is on the east side beside the blue sign.';
+  const photos=[{url:'https://cdn.studio-one.com/work-sample.jpg',alt:'A work sample'}];
   fixture.businessPages=[
    {url:home,title:'Studio One',text:'Studio One offers consultations at its Los Angeles facility.'},
    {url:access,title:'Visitor access',text},
+   {url:gallery,title:'Work samples',text:'A gallery of work completed by the studio.',galleryPhotos:photos},
   ];
   await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
   ai({business:{},services:[],staff:[],faqs:[],questions:[],warnings:[]});
   const staged=await ownerImport.POST(json('/api/owner/import',{slug:business.slug,url:home}));
   expect(staged.status).toBe(200);
   const draft=await staged.json();
-  expect(draft.preview.websiteKnowledge).toHaveLength(2);
+  expect(draft.preview.websiteKnowledge).toHaveLength(3);
   const message='Saan ang entrance para sa wheelchair?';
   const id=websitePassages(draft.preview.websiteKnowledge,message).find(page=>page.url===access)!.id;
   const ask=async(slug:string,passageId=id)=>{
@@ -559,13 +580,24 @@ describe('owner-published website knowledge in live chat',()=>{
   expect(applied.status).toBe(200);
   const stored=(await fixture.sql`SELECT draft,status FROM import_jobs WHERE id=${draft.job_id}`)[0];
   expect(stored.status).toBe('applied');
-  expect(stored.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([access]);
+  expect(stored.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([access,gallery]);
   const publishedId=websitePassages(stored.draft.websiteKnowledge,message)[0].id;
   expect(await ask(business.slug,publishedId)).toMatchObject({status:200,reply:`Nasa east side, katabi ng blue sign, ang wheelchair entrance.\n\nSource · [Visitor access](${access})`,links:[{label:'Visitor access',url:access}]});
   expect(fixture.lastAI.input[1].content).toContain(text);
   expect(fixture.lastAI.input[0].content).not.toContain(text);
   expect((await ask(other.slug,publishedId)).status).toBe(502);
   expect(fixture.lastAI.input[1].content).not.toContain(text);
+  const session=randomUUID();
+  const samples='Heto ang isang sample mula sa gallery.';
+  ai({parts:[{text:samples,kind:'supported',evidence_ids:['G0']}]});
+  const reply=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'Pwede bang magpakita ng photo sample dito?'}));
+  expect(reply.status).toBe(200);
+  const gallery_cards=[{name:'Work samples',url:gallery,photos}];
+  expect(await reply.json()).toMatchObject({reply:samples,gallery_cards});
+  const reloaded=await chatSession(new Request(`https://halodesk.test/api/chat/session?slug=${business.slug}&session_id=${session}`));
+  expect((await reloaded.json()).messages.at(-1)).toEqual({role:'assistant',content:samples,gallery_cards});
+  const thread=await ownerConversation.GET(new Request(`https://halodesk.test/api/owner/conversations?slug=${business.slug}&session_id=${session}`));
+  expect((await thread.json()).messages.at(-1)).toMatchObject({role:'assistant',content:samples,gallery_cards});
  });
 });
 describe('booking, human takeover and summaries',()=>{
@@ -586,7 +618,7 @@ describe('booking, human takeover and summaries',()=>{
   expect((await cancelBooking(business,row.id)).success).toBe(true);
   expect((await availableSlots(business,date,'Consultation')).available_times).toContain('12:00');
  });
- it('uses the same natural answer contract in live chat and rejects unsupported numbers',async()=>{
+ it('uses the same natural answer contract in live chat and withholds unsupported numbers',async()=>{
   await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
   const ask=async()=>chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'Magkano ang consultation?'}));
   ai({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
@@ -594,7 +626,9 @@ describe('booking, human takeover and summaries',()=>{
   expect(fixture.lastAI.text.format.name).toBe('clinic_reception');
   expect(fixture.lastAI.tools).toBeUndefined();
   ai({parts:[{text:'PHP 99999 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
-  expect((await ask()).status).toBe(502);
+  const unconfirmed=await ask();
+  expect(unconfirmed.status).toBe(200);
+  expect((await unconfirmed.json()).reply).toContain('kumpirmahin');
   fixture.nextResponse={status:'completed',output_text:'Made-up freeform answer',output:[]};
   expect((await ask()).status).toBe(502);
  });

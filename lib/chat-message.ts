@@ -1,11 +1,21 @@
 /** Small shared presentation grammar. Model/source HTML is always literal text. */
-import {normalizeProductCards, productCardPhoto, splitProductCards, visibleProductCards, type ProductCard} from './product-media';
+import {normalizeGalleryCards, normalizeProductCards, productCardPhoto, splitMessageMedia, visibleProductCards, type GalleryCard, type ProductCard} from './product-media';
 
 export type MessageLink = {label: string; url: string};
 export type MessageSpan = {text: string; url?: string};
 export type MessageBlock =
   | {kind: 'paragraph'; spans: MessageSpan[]}
   | {kind: 'list'; ordered: boolean; checked: boolean; start: number; items: MessageSpan[][]};
+
+const listItemPattern = /^ {0,3}(?:(?:[-•*][ \t]+)?(✅)|[-•*]|(\d{1,2})[.)])[ \t]+(.+)$/;
+
+/** Ordered list markers are presentation, so factual checks use the item text. */
+export function withoutListOrdinals(text: string): string {
+  return text.replace(/\r\n?/g, '\n').split('\n').map(line => {
+    const item = line.match(listItemPattern);
+    return item?.[2] ? item[3] : line;
+  }).join('\n');
+}
 
 export function messageUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || /[\s<>\\]/.test(value)) return;
@@ -39,9 +49,10 @@ function inlineSpans(text: string): MessageSpan[] {
   return spans;
 }
 
-export function messagePresentation(content: string, links: MessageLink[] = [], products?: unknown) {
-  const saved = splitProductCards(content);
+export function messagePresentation(content: string, links: MessageLink[] = [], products?: unknown, galleryCards?: unknown) {
+  const saved = splitMessageMedia(content);
   const cards = products === undefined ? saved.cards : normalizeProductCards(products);
+  const galleries = galleryCards === undefined ? saved.galleries : normalizeGalleryCards(galleryCards);
   const blocks: MessageBlock[] = [], sourceLinks: MessageLink[] = [];
   let paragraph: string[] = [];
   const flush = () => {
@@ -62,7 +73,7 @@ export function messagePresentation(content: string, links: MessageLink[] = [], 
       continue;
     }
     if (!line.trim()) { flush(); continue; }
-    const bullet = line.match(/^ {0,3}(?:(?:[-•*][ \t]+)?(✅)|[-•*]|(\d{1,2})[.)])[ \t]+(.+)$/);
+    const bullet = line.match(listItemPattern);
     if (bullet) {
       flush();
       const checked = !!bullet[1], ordered = !!bullet[2], start = Number(bullet[2] || 1);
@@ -77,6 +88,7 @@ export function messagePresentation(content: string, links: MessageLink[] = [], 
   flush();
   const inlineUrls = new Set(blocks.flatMap(block => block.kind === 'paragraph' ? block.spans : block.items.flat()).flatMap(span => span.url ? [span.url] : []));
   for (const card of cards) inlineUrls.add(card.url);
+  for (const gallery of galleries) inlineUrls.add(gallery.url);
   const unique = new Map<string, MessageLink>();
   for (const link of [...(Array.isArray(links) ? links : []), ...sourceLinks]) {
     const url = messageUrl(link?.url);
@@ -84,7 +96,7 @@ export function messagePresentation(content: string, links: MessageLink[] = [], 
       unique.set(url, {label: link.label.slice(0, 200), url});
     }
   }
-  return {blocks, links: [...unique.values()].slice(0, 4), cards};
+  return {blocks, links: [...unique.values()].slice(0, 4), cards, galleries};
 }
 
 // Keep generated presentation syntax out of model history and owner snippets.
@@ -100,11 +112,14 @@ export function messagePlainText(content: string): string {
 }
 
 export function messageForConversation(content: string): string {
-  const {text, cards} = splitProductCards(content);
-  const reply = messagePlainText(text);
-  if (!cards.length) return reply;
-  const order = cards.map((card, index) => `${index + 1}. ${card.name}`).join('\n');
-  return reply + '\n\nProduct cards shown (display order):\n' + order;
+  const {text, cards, galleries} = splitMessageMedia(content);
+  const history = [messagePlainText(text)];
+  if (cards.length) {
+    const order = cards.map((card, index) => `${index + 1}. ${card.name}`).join('\n');
+    history.push('Product cards shown (display order):\n' + order);
+  }
+  if (galleries.length) history.push('Gallery photos shown: ' + galleries.map(gallery => gallery.name).join(', '));
+  return history.join('\n\n');
 }
 
 function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
@@ -161,11 +176,44 @@ function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
   body.append(group);
 }
 
+function appendGalleryCards(body: HTMLElement, galleries: GalleryCard[]) {
+  const doc = body.ownerDocument;
+  const group = doc.createElement('div');
+  group.className = 'hd-answer-galleries';
+  group.setAttribute('aria-label', 'Work samples');
+  for (const gallery of galleries) {
+    const link = doc.createElement('a');
+    link.className = 'hd-answer-gallery';
+    link.href = gallery.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const photos = doc.createElement('span');
+    photos.className = 'hd-gallery-photos';
+    for (const photo of gallery.photos) {
+      const image = doc.createElement('img');
+      image.className = 'hd-gallery-photo';
+      image.alt = photo.alt ?? 'Work sample from ' + gallery.name;
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.referrerPolicy = 'no-referrer';
+      image.addEventListener('error', () => { image.hidden = true; }, {once: true});
+      image.src = photo.thumbnailUrl ?? photo.url;
+      photos.append(image);
+    }
+    const label = doc.createElement('span');
+    label.className = 'hd-gallery-name';
+    label.textContent = gallery.name + ' ↗';
+    link.append(photos, label);
+    group.append(link);
+  }
+  body.append(group);
+}
+
 /** Plain DOM counterpart of AssistantMessage; no innerHTML or HTML interpretation. */
-export function renderAssistantMessage(element: HTMLElement, content: string, links?: MessageLink[], products?: unknown) {
+export function renderAssistantMessage(element: HTMLElement, content: string, links?: MessageLink[], products?: unknown, galleries?: unknown) {
   const doc = element.ownerDocument, body = doc.createElement('div');
   body.className = 'hd-answer';
-  const presentation = messagePresentation(content, links, products);
+  const presentation = messagePresentation(content, links, products, galleries);
   function appendSpans(parent: HTMLElement, spans: MessageSpan[]) {
     for (const span of spans) {
       if (!span.url) { parent.append(doc.createTextNode(span.text)); continue; }
@@ -192,6 +240,7 @@ export function renderAssistantMessage(element: HTMLElement, content: string, li
     }
   }
   if (presentation.cards.length) appendProductCards(body, presentation.cards);
+  if (presentation.galleries.length) appendGalleryCards(body, presentation.galleries);
   if (presentation.links.length) {
     const sources = doc.createElement('div'); sources.className = 'hd-answer-sources'; sources.setAttribute('aria-label', 'Sources');
     for (const link of presentation.links) appendSpans(sources, [{text: link.label, url: link.url}]);

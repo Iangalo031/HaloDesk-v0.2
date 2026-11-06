@@ -37,9 +37,9 @@
   };
   const state={scenario:'dental',messages:[],human:false,requestedSlot:null,lastTopic:'General inquiry',lastAction:'None',preview:null,busy:false,mode:'sample'};
   function getScenario(){return scenarios[state.scenario];}
-  function addMessage(role,content,links,products){
+  function addMessage(role,content,links,products,galleries){
     const el=document.createElement('div');el.className='message '+role;el.textContent=content;
-    if(role==='ai'&&window.HaloDeskMessageRenderer)window.HaloDeskMessageRenderer(el,content,links,products);
+    if(role==='ai'&&window.HaloDeskMessageRenderer)window.HaloDeskMessageRenderer(el,content,links,products,galleries);
     else if(role==='ai'&&Array.isArray(links))for(const link of links.slice(0,4)){
       if(typeof link?.label!=='string'||typeof link.url!=='string')continue;
       try{
@@ -63,7 +63,7 @@
   async function send(text){const q=(text??$('#chatMessage').value).trim();if(!q||state.busy)return;addMessage('user',q);$('#chatMessage').value='';
     if(state.mode!=='reviewed'){const found=getScenario().answers.find(a=>a.re.test(q));addMessage('ai',found?found.text:'This is a fictional sample. Import your website or files for a real AI preview.');return;}
     state.busy=true;$('#chatForm button').disabled=true;status('AI is finding reviewed facts…');
-    try{const data=await requestPreview('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})},'Reply unavailable. Please try again.');addMessage('ai',data.reply,data.links,data.product_cards);status(`AI · ${data.remaining} preview messages left`);}
+    try{const data=await requestPreview('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})},'Reply unavailable. Please try again.');addMessage('ai',data.reply,data.links,data.product_cards,data.gallery_cards);status(`AI · ${data.remaining} preview messages left`);}
     catch(e){addMessage('system',e.message||'Reply unavailable.');status('Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
   }
   function openDemo(){if(state.mode==='unreviewed'){if(state.preview)window.HaloDeskPreview.review(state.preview);else{$('#formError').textContent='Complete a website or file import first.';$('#formError').hidden=false;}return;}if(!state.messages.length)resetChat();$('#demoBackdrop').hidden=false;$('#demoDrawer').hidden=false;document.body.style.overflow='hidden';$('#chatMessage').focus();}

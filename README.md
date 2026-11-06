@@ -1,4 +1,6 @@
-> **Current v0.8.9.** See [UPGRADE-v0.8.9.md](UPGRADE-v0.8.9.md) for reviewed gallery links and readable service replies.
+> **Current v0.9.0.** See [UPGRADE-v0.9.0.md](UPGRADE-v0.9.0.md) for inline work samples and combined service replies.
+
+> **v0.8.9.** See [UPGRADE-v0.8.9.md](UPGRADE-v0.8.9.md) for reviewed gallery links and readable service replies.
 
 > **v0.8.8.** See [UPGRADE-v0.8.8.md](UPGRADE-v0.8.8.md) to try reviewed product photos in preview and live chat.
 

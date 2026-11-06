@@ -8,11 +8,14 @@ import AssistantMessage from '@/components/AssistantMessage';
 import Chat from '@/components/Chat';
 import {messageLink,messagePlainText,messagePresentation,renderAssistantMessage} from '@/lib/chat-message';
 import {renderConversation,type Evidence} from '@/lib/conversation-answer';
-import type {ProductCard} from '@/lib/product-media';
+import type {GalleryCard,ProductCard} from '@/lib/product-media';
 
 const url='https://example.org/products/studio-short';
 const photo={url:'https://media.example.org/studio-short.jpg',thumbnailUrl:'https://media.example.org/studio-short-small.jpg'};
 const card:ProductCard={name:'Court Shorts',url,photo};
+const galleryCard:GalleryCard={name:'Beauty Gallery',url:'https://example.org/beauty',photos:[
+ {url:'https://media.example.org/beauty.jpg',thumbnailUrl:'https://media.example.org/beauty-small.jpg',alt:'Daytime makeup'},
+]};
 const products:Evidence[]=[
  {id:'P0',label:'Court Shorts',url,text:'Court Shorts. Sizes S, M, L.'},
  {id:'P1',label:'Trail Tee',url:'https://example.org/products/trail-tee',text:'Trail Tee. Sizes XS, S.'},
@@ -170,24 +173,30 @@ describe('shared message presentation',()=>{
  });
 });
 
-it('renders a photo and inline product links in the actual preview flow while leaving customer markup literal',async()=>{
+it('renders approved product and gallery photos in the actual preview flow while leaving customer markup literal',async()=>{
  const component=readFileSync('components/marketing/HaloDeskLanding.tsx','utf8');
  const markup=JSON.parse(component.match(/const landingMarkup = (".*");/)![1]);
  document.body.innerHTML='<div id="hd-marketing">'+markup+'</div>';
  window.HaloDeskMessageRenderer=renderAssistantMessage;
  window.eval(readFileSync('public/halodesk-marketing/app.js','utf8'));
  const result=rendered([part('Heto ang sizes.\n\n- Court Shorts — S, M, L\n- Trail Tee — XS, S',['P0','P1'])]);
- vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...result,product_cards:[card],remaining:3})));
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...result,product_cards:[card],gallery_cards:[galleryCard],remaining:3})));
  try{
   document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Pace Studio'},products:[]}}}));
   document.querySelector<HTMLInputElement>('#chatMessage')!.value='[Pindutin](https://example.org/) anong sizes nito?';
   document.querySelector('#chatForm')!.dispatchEvent(new Event('submit',{cancelable:true}));
   await vi.waitFor(()=>expect(document.querySelector('#messages .ai .hd-product-image')).not.toBeNull());
   const answer=document.querySelector('#messages .ai:last-child')!;
-  expect(answer.querySelectorAll('a')).toHaveLength(3);
+  expect(answer.querySelectorAll('a')).toHaveLength(4);
   expect(answer.querySelector('li a')?.getAttribute('href')).toBe(url);
   expect(answer.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.url);
   expect(answer.querySelector('.hd-product-card-single')?.getAttribute('href')).toBe(url);
+  const sample=answer.querySelector<HTMLImageElement>('.hd-gallery-photo')!;
+  expect(sample.getAttribute('src')).toBe(galleryCard.photos[0].thumbnailUrl);
+  expect(sample.alt).toBe('Daytime makeup');
+  sample.dispatchEvent(new Event('error'));
+  expect(sample.hidden).toBe(true);
+  expect(sample.closest('a')?.href).toBe(galleryCard.url);
   expect(answer.querySelector('.hd-answer-sources')).toBeNull();
   expect(document.querySelector('#messages .user')?.textContent).toContain('[Pindutin]');
   expect(document.querySelector('#messages .user a')).toBeNull();
@@ -204,7 +213,7 @@ it('renders a persisted assistant answer in the actual live chat after remountin
  const reply=`Heto ang sizes.\n\n- ${messageLink('Court Shorts',url)} — S, M, L\n- Trail Tee — XS, S`;
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({mode:'ai',messages:[
   {role:'user',content:'[hello](https://example.org/) anong sizes?'},
-  {role:'assistant',content:reply,product_cards:[card]},
+  {role:'assistant',content:reply,product_cards:[card],gallery_cards:[galleryCard]},
  ]})));
  const mount=document.createElement('div');document.body.append(mount);
  try{
@@ -215,6 +224,8 @@ it('renders a persisted assistant answer in the actual live chat after remountin
     expect(mount.querySelectorAll('.from-ai li')).toHaveLength(3);
     expect(mount.querySelector('.from-ai li a')?.getAttribute('href')).toBe(url);
     expect(mount.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.url);
+    expect(mount.querySelector('.hd-answer-gallery img')?.getAttribute('src')).toBe(galleryCard.photos[0].thumbnailUrl);
+    expect(mount.querySelector('.hd-answer-gallery')?.getAttribute('href')).toBe(galleryCard.url);
     expect(mount.querySelector('.from-user')?.textContent).toContain('[hello]');
     expect(mount.querySelectorAll('.from-user a')).toHaveLength(0);
    }finally{await act(async()=>root.unmount());}

@@ -17,7 +17,7 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
   expect(result.reply).toBe('Mobile: 310.555.0118. Office: 310.555.0107.\n\nHindi nakasaad ang owner.');
   expect(result.links).toEqual([{label:'Contact',url:'https://example.org/contact'}]);
  });
- it.each([part('Hello','supported',[]),part('Wrong source','supported',['W99']),part('Returns in 30 days.'),part('Write thief@example.net'),part('<script>alert(1)</script>')])('rejects malformed or mechanically unsupported replies',p=>{
+ it.each([part('Hello','supported',[]),part('Wrong source','supported',['W99']),part('Write thief@example.net'),part('<script>alert(1)</script>')])('rejects malformed or mechanically unsupported replies',p=>{
   expect(()=>renderConversation({parts:[p]},evidence)).toThrow();
  });
  it('preserves an answer with raw, Markdown and HTML links and only supplies cited destinations',()=>{
@@ -42,8 +42,21 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
   const facts=[{id:'W1',text:'Email bookings@www.example.org. Returns within 14 days.'}];
   expect(renderConversation({parts:[part('Email bookings@www.example.org. (https://example.org/contact)')]},facts).reply)
    .toBe('Email bookings@www.example.org.');
-  expect(()=>renderConversation({parts:[part('Returns in 30 days. https://example.org/30')]},facts))
-   .toThrow('unsupported number');
+  const result=renderConversation({parts:[part('Returns in 30 days. https://example.org/30')]},facts);
+  expect(result.reply).toBe('Some figures still need confirmation.');
+  expect(result.reply).not.toContain('30');
+ });
+ it('distinguishes list numbers from factual amounts and keeps separately verified parts',()=>{
+  const facts=[{id:'F1',text:'Basic Daytime Makeup starts at USD 150.',serviceName:'Basic Daytime Makeup'},
+   {id:'F2',text:'Bridal Makeup starts at USD 350.',serviceName:'Bridal Makeup'},...evidence];
+  const list='1. Basic Daytime Makeup — $150\n2) Bridal Makeup — $350';
+  const options={question:'Anong services nyo at magkano?'};
+  expect(renderConversation({parts:[part(list,'supported',['F1','F2'])]},facts,[],options).reply).toBe(list);
+  const result=renderConversation({parts:[part('Basic Daytime Makeup — $999.','supported',['F1']),part('Returns in 14 days.') ]},facts,[],options);
+  expect(result.reply).toContain('- Basic Daytime Makeup');
+  expect(result.reply).toContain('Returns in 14 days.');
+  expect(result.reply).toContain('kumpirmahin');
+  expect(result.reply).not.toContain('999');
  });
  it('does not insert links into greetings or clarification',()=>{
   expect(renderConversation({parts:[part('Kumusta! Anong serbisyo ang kailangan mo?','conversation',[])]},evidence).links).toEqual([]);

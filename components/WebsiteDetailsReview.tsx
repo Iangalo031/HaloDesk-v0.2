@@ -45,9 +45,9 @@ export default function WebsiteDetailsReview({draft,selection,disabled,onChange}
     {draft.websiteCoverage && <WebsiteCoverageReview coverage={draft.websiteCoverage}/>}
     <WebsiteKnowledgeReview
       pages={draft.websiteKnowledge ?? []}
-      excluded={selection.excluded_website_pages ?? []}
+      selection={selection}
       disabled={disabled}
-      onChange={pages => onChange({...selection,excluded_website_pages:pages})}
+      onChange={onChange}
     />
     {!!draft.websiteFacts?.length && <fieldset className="knowledge-editor" disabled={disabled}>
       <legend>Review public business details</legend>
