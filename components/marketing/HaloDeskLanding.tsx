@@ -3,6 +3,7 @@
 import { useEffect,useLayoutEffect,useRef } from 'react';
 import {startMarketingMotion} from './marketing-motion';
 import type {MarketingBoot} from '@/lib/marketing-boot';
+import {renderAssistantMessage} from '@/lib/chat-message';
 import './halodesk-landing.css';
 import PublicKnowledgeReview from './PublicKnowledgeReview';
 
@@ -18,6 +19,7 @@ export default function HaloDeskLanding() {
   const interactionsReady=useRef(false),pendingSubmit=useRef<HTMLFormElement|null>(null);
   useLayoutEffect(()=>{const boot=(window as Window&{__haloDeskMarketingBoot?:MarketingBoot}).__haloDeskMarketingBoot;if(boot)boot.ready=false;if(root.current)return startMarketingMotion(root.current);},[]);
   useEffect(() => {
+    window.HaloDeskMessageRenderer=renderAssistantMessage;
     let cancelled = false;
     const loadedScripts: HTMLScriptElement[] = [];
     const sources = [

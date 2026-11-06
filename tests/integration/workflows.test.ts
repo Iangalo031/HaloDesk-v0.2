@@ -30,6 +30,7 @@ import * as ownerFaqs from '@/app/api/owner/faqs/route';
 import * as ownerStaff from '@/app/api/owner/staff/route';
 import * as ownerSummary from '@/app/api/owner/summaries/route';
 import {POST as chat} from '@/app/api/chat/route';
+import {GET as chatSession} from '@/app/api/chat/session/route';
 import * as stockOwner from '@/app/api/owner/stock-alerts/route';
 import {POST as stockPublic} from '@/app/api/chat/stock-alert/route';
 import {offerStockAlert,registerStockAlert,cancelStockAlert,sendStockAlert} from '@/lib/stock-alerts';
@@ -299,7 +300,7 @@ describe('guest website preview',()=>{
   expect((await approved.json()).draft.products).toEqual([expect.objectContaining({name:'Angge',url:'https://studio-one.com/products/angge'})]);
   ai({parts:[{text:'May Angge leggings sa reviewed catalog.',kind:'supported',evidence_ids:['P0']}]});
   const products=await previewChat(json('/api/preview/chat',{message:'May sample ba kayo?',},'POST',cookie));
-  expect(await products.json()).toMatchObject({reply:'May Angge leggings sa reviewed catalog.',links:[{label:'Angge',url:'https://studio-one.com/products/angge'}]});
+  expect(await products.json()).toMatchObject({reply:'May [Angge](https://studio-one.com/products/angge) leggings sa reviewed catalog.',links:[]});
   const context=JSON.parse(fixture.lastAI.input);
   expect(context.evidence.filter((e:any)=>e.id.startsWith('P'))).toHaveLength(1);
   expect(JSON.stringify(context)).not.toContain('forged');
@@ -338,8 +339,8 @@ describe('guest website preview',()=>{
   expect((await send('May samples ba kayo?')).status).toBe(200);
   ai({parts:[{text:'Court Shorts: S, M, L. Summit Tank: XS, S.',kind:'supported',evidence_ids:['P0','P1']}]});
   expect(await (await send('Anong sizes nitong dalawa?')).json()).toMatchObject({
-   reply:'Court Shorts: S, M, L. Summit Tank: XS, S.',
-   links:[{label:'Court Shorts',url:shortsUrl},{label:'Summit Tank',url:topUrl}],
+   reply:`[Court Shorts](${shortsUrl}): S, M, L. [Summit Tank](${topUrl}): XS, S.`,
+   links:[],
   });
   const context=JSON.parse(fixture.lastAI.input);
   expect(context.history.at(-1).content).toContain('Court Shorts at Summit Tank');
@@ -358,9 +359,17 @@ describe('guest website preview',()=>{
    expect(applied.status).toBe(200);
    await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
    ai({parts:[{text:'Court Shorts come in S, M, and L.',kind:'supported',evidence_ids:['P0']}]});
-   const live=await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'What sizes are the Court Shorts?'}));
+   const session=randomUUID();
+   const live=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'What sizes are the Court Shorts?'}));
    expect(live.status).toBe(200);
-   expect(await live.json()).toMatchObject({links:[{label:'Court Shorts',url:shortsUrl}]});
+   const linkedReply=`[Court Shorts](${shortsUrl}) come in S, M, and L.`;
+   expect(await live.json()).toMatchObject({reply:linkedReply,links:[]});
+   const reloaded=await chatSession(new Request(`https://halodesk.test/api/chat/session?slug=${business.slug}&session_id=${session}`));
+   expect(reloaded.status).toBe(200);
+   expect((await reloaded.json()).messages.at(-1)).toEqual({role:'assistant',content:linkedReply});
+   const ownerThread=await ownerConversation.GET(new Request(`https://halodesk.test/api/owner/conversations?slug=${business.slug}&session_id=${session}`));
+   expect(ownerThread.status).toBe(200);
+   expect((await ownerThread.json()).messages.at(-1).content).toBe(linkedReply);
    const policy=fixture.lastAI.input[0].content as string;
    const evidence=JSON.parse(policy.split('Approved evidence: ')[1].split('.\nCustomer dismissed')[0]);
    const catalog=evidence.filter((item:any)=>item.id.startsWith('P'));
@@ -434,7 +443,7 @@ describe('owner-published website knowledge in live chat',()=>{
   expect(stored.status).toBe('applied');
   expect(stored.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([access]);
   const publishedId=websitePassages(stored.draft.websiteKnowledge,message)[0].id;
-  expect(await ask(business.slug,publishedId)).toMatchObject({status:200,reply:`Nasa east side, katabi ng blue sign, ang wheelchair entrance.\n\nSource · ${access}`,links:[{label:'Visitor access',url:access}]});
+  expect(await ask(business.slug,publishedId)).toMatchObject({status:200,reply:`Nasa east side, katabi ng blue sign, ang wheelchair entrance.\n\nSource · [Visitor access](${access})`,links:[{label:'Visitor access',url:access}]});
   expect(fixture.lastAI.input[0].content).toContain(text);
   expect((await ask(other.slug,publishedId)).status).toBe(502);
   expect(fixture.lastAI.input[0].content).not.toContain(text);

@@ -7,6 +7,7 @@ import {boundedJson,sourceKey,hashToken,isSameOrigin,RequestError} from '@/lib/r
 import {validateImport} from '@/lib/import-draft';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {apiError} from '@/lib/api-errors';
+import {messageLink,messagePlainText} from '@/lib/chat-message';
 
 import {websitePassages} from '@/lib/website-knowledge';
 import {conversationEvidence,conversationFormat,conversationInstructions,renderConversation,answerTrace} from '@/lib/conversation-answer';
@@ -88,7 +89,7 @@ export async function POST(req: Request){
     const storedHistory=await sql`SELECT role,content FROM (
       SELECT role,content,id FROM messages WHERE business_id=${business.id} AND session_id=${session} ORDER BY id DESC LIMIT 14
     ) recent ORDER BY id ASC`;
-    const history=storedHistory.map(row=>({role:String(row.role),content:String(row.content)}));
+    const history=storedHistory.map(row=>({role:String(row.role),content:row.role==='assistant'?messagePlainText(String(row.content)):String(row.content)}));
     await sql`INSERT INTO messages (business_id,session_id,role,content) VALUES (${business.id},${session},'user',${message})`;
     try{await notifyFirstConversation(business,session);}catch(e){console.error('New chat alert failed',e);}
     const [faqs,informational,roster,siteImports]=await Promise.all([
@@ -168,7 +169,7 @@ Use get_available_slots for a real date and service; ask for missing details nat
       natural=renderConversation(parsed,evidence);
     }
     const replyText=pendingBooking?`Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
-    const answer=replyText+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${link.url}`).join('\n'):'');
+    const answer=replyText+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
     const traceId=answerTrace('live',modelForTier(business.ai_tier),evidence,{replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||toolEvidenceCount)});
     await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES (${business.id},${session},'assistant',${answer})`;
     return NextResponse.json({reply:answer,links:natural?.links??[],trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});

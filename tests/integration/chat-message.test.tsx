@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {readFileSync} from 'node:fs';
+import AssistantMessage from '@/components/AssistantMessage';
+import Chat from '@/components/Chat';
+import {messageLink,messagePlainText,messagePresentation,renderAssistantMessage} from '@/lib/chat-message';
+import {renderConversation,type Evidence} from '@/lib/conversation-answer';
+
+const url='https://example.org/products/studio-short';
+const products:Evidence[]=[
+ {id:'P0',label:'Court Shorts',url,text:'Court Shorts. Sizes S, M, L.'},
+ {id:'P1',label:'Trail Tee',url:'https://example.org/products/trail-tee',text:'Trail Tee. Sizes XS, S.'},
+ {id:'W1',label:'Size guide',url:'https://example.org/guide',text:'Listed sizes do not guarantee current stock.'},
+];
+const part=(text:string,ids:string[]=[],kind='supported')=>({text,evidence_ids:ids,kind});
+const rendered=(parts:ReturnType<typeof part>[],evidence=products)=>renderConversation({parts},evidence);
+afterEach(()=>{document.body.replaceChildren();vi.unstubAllGlobals();});
+
+describe('product names become evidence-bound links without rewriting the answer',()=>{
+ it('keeps natural prose and puts the link on the named item only once',()=>{
+  const text='Puwede ang Court Shorts para sa workout. Aling kulay ang gusto mo sa Court Shorts?';
+  const result=rendered([part(text,['P0'])]);
+  expect(result.reply).toBe(`Puwede ang [Court Shorts](${url}) para sa workout. Aling kulay ang gusto mo sa Court Shorts?`);
+  expect(result.links).toEqual([]);
+  expect(messagePlainText(result.reply)).toBe(text);
+ });
+ it('links product-by-product bullets and keeps a non-product citation',()=>{
+  const text='Heto ang nakalistang sizes.\n\n- Court Shorts — S, M, L\n- Trail Tee — XS, S';
+  const result=rendered([part(text,['P0','P1']),part('Listed sizes do not guarantee current stock.',['W1'])]);
+  const view=messagePresentation(result.reply,result.links);
+  expect(view.blocks.map(block=>block.kind)).toEqual(['paragraph','list','paragraph']);
+  expect(result.links).toEqual([{label:'Size guide',url:'https://example.org/guide'}]);
+  expect(messagePlainText(result.reply)).toBe(text+'\n\nListed sizes do not guarantee current stock.');
+ });
+ it('never guesses a product URL by its name or by a different part’s citation',()=>{
+  const result=rendered([part('Court Shorts?',[],'conversation'),part('There are listed sizes.',['P0'])]);
+  expect(result.reply).toBe('Court Shorts?\n\nThere are listed sizes.');
+  expect(result.links).toEqual([{label:'Court Shorts',url}]);
+ });
+ it('leaves the same name unlinked if the catalog has two distinct target pages',()=>{
+  const evidence=[...products,{...products[0],id:'P2',url:'https://example.org/products/another-short'}];
+  expect(rendered([part('Court Shorts has listed sizes.',['P0'])],evidence).reply).not.toContain('](');
+ });
+ it('prefers the complete product name and avoids substring matches',()=>{
+  const evidence=[...products,{id:'P2',label:'Court',url:'https://example.org/products/court',text:'Court'}];
+  const result=rendered([part('Court Shorts. Courtly. Court-X. Court.', ['P0','P2'])],evidence);
+  expect(result.reply).toBe(`[Court Shorts](${url}). Courtly. Court-X. [Court](https://example.org/products/court).`);
+ });
+ it('preserves Unicode names, source slugs and the case actually used in the reply',()=>{
+  const evidence=[{id:'P0',label:'Été Leggings',url,text:'Été Leggings'},
+   {id:'P1',label:'夏季上衣',url:'https://example.org/products/summer',text:'夏季上衣'}];
+  const result=rendered([part('ÉTÉ Leggings / 夏季上衣',['P0','P1'])],evidence);
+  expect(messagePlainText(result.reply)).toBe('ÉTÉ Leggings / 夏季上衣');
+  expect(result.reply).toContain(`[ÉTÉ Leggings](${url})`);
+  expect(result.reply).toContain('[夏季上衣](https://example.org/products/summer)');
+ });
+ it('retains genuine brackets in names and parentheses in destination paths',()=>{
+  const evidence=[{id:'P0',label:'Studio [Mini]',url:'https://example.org/products/sock(mini)',text:'Studio [Mini]'}];
+  const result=rendered([part('Studio [Mini]',['P0'])],evidence);
+  expect(messagePlainText(result.reply)).toBe('Studio [Mini]');
+  expect(messagePresentation(result.reply).blocks[0]).toEqual({kind:'paragraph',spans:[{text:'Studio [Mini]',url:'https://example.org/products/sock%28mini%29'}]});
+ });
+ it('does not turn an unsafe or missing catalog destination into a hyperlink',()=>{
+  for(const destination of [undefined,'javascript:alert(1)','https://user:password@example.org/p','http://127.0.0.1/p']){
+   const result=rendered([part('Court Shorts',['P0'])],[{...products[0],url:destination}]);
+   expect(result).toEqual({reply:'Court Shorts',links:[]});
+  }
+ });
+});
+
+describe('shared message presentation',()=>{
+ it('renders the same semantic list and links in React and plain DOM',()=>{
+  const reply=`Heto ang sizes.\n\n- ${messageLink('Court Shorts',url)} — S, M, L\n\n- Trail Tee — XS, S\n\nAlin ang gusto mo?`;
+  const links=[{label:'Court Shorts',url},{label:'Size guide',url:'https://example.org/guide'}];
+  const dom=document.createElement('div');renderAssistantMessage(dom,reply,links);
+  const react=document.createElement('div');react.innerHTML=renderToStaticMarkup(<AssistantMessage content={reply} links={links}/>);
+  expect(dom.innerHTML).toBe(react.innerHTML);
+  expect(dom.querySelectorAll('li')).toHaveLength(2);
+  expect(dom.querySelector('li a')?.textContent).toBe('Court Shorts');
+  expect(dom.querySelectorAll(`a[href="${url}"]`)).toHaveLength(1);
+  expect(dom.querySelectorAll('.hd-answer-sources a')).toHaveLength(1);
+  expect(dom.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer');
+ });
+ it('keeps a brief answer as normal conversation, without mandatory lists or headings',()=>{
+  const text='Oo, makakatulong ako. Anong klaseng damit ang hanap mo?';
+  const dom=document.createElement('div');renderAssistantMessage(dom,text);
+  expect(dom.textContent).toBe(text);
+  expect(dom.querySelectorAll('p')).toHaveLength(1);
+  expect(dom.querySelectorAll('ul,ol,table,h1,h2,h3,a')).toHaveLength(0);
+ });
+ it('treats HTML and unsafe link syntax as text and discards unsafe source links',()=>{
+  const malicious='<img src=x onerror=alert(1)> [Click](javascript:alert) [Other](data:text/html,hello)';
+  const dom=document.createElement('div');renderAssistantMessage(dom,malicious,[
+   {label:'Relative',url:'//attacker.example'},
+   {label:'Credentials',url:'https://user:pass@example.org/'},
+   {label:'Data',url:'data:text/html,hello'},
+   {label:'Backslash',url:'https://example.org\\@other.net'},
+  ]);
+  expect(dom.textContent).toBe(malicious);
+  expect(dom.querySelectorAll('img,script,a')).toHaveLength(0);
+ });
+ it('reads older source footers and named footers without duplicate destinations',()=>{
+  const text=`Try ${messageLink('Court Shorts',url)}.\n\nSource · ${url}\nSource · [Size guide](https://example.org/guide)`;
+  const view=messagePresentation(text);
+  expect(view.links).toEqual([{label:'Size guide',url:'https://example.org/guide'}]);
+  expect(messagePlainText(text)).toBe('Try Court Shorts.');
+ });
+ it('preserves ordered steps and numbers while using real list elements',()=>{
+  const text='3. Choose your item.\n4. Check the size chart.\n\nThen review the total.';
+  const dom=document.createElement('div');renderAssistantMessage(dom,text);
+  expect(dom.querySelector('ol')?.getAttribute('start')).toBe('3');
+  expect(dom.querySelectorAll('li')).toHaveLength(2);
+  expect(messagePlainText(text)).toBe(text);
+ });
+});
+
+it('renders inline products in the actual preview flow and leaves customer markup literal',async()=>{
+ const component=readFileSync('components/marketing/HaloDeskLanding.tsx','utf8');
+ const markup=JSON.parse(component.match(/const landingMarkup = (".*");/)![1]);
+ document.body.innerHTML='<div id="hd-marketing">'+markup+'</div>';
+ window.HaloDeskMessageRenderer=renderAssistantMessage;
+ window.eval(readFileSync('public/halodesk-marketing/app.js','utf8'));
+ const result=rendered([part('Heto ang sizes.\n\n- Court Shorts — S, M, L\n- Trail Tee — XS, S',['P0','P1'])]);
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...result,remaining:3})));
+ try{
+  document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Pace Studio'},products:[]}}}));
+  document.querySelector<HTMLInputElement>('#chatMessage')!.value='[Pindutin](https://example.org/) anong sizes nito?';
+  document.querySelector('#chatForm')!.dispatchEvent(new Event('submit',{cancelable:true}));
+  await vi.waitFor(()=>expect(document.querySelectorAll('#messages .ai li')).toHaveLength(2));
+  const answer=document.querySelector('#messages .ai:last-child')!;
+  expect(answer.querySelectorAll('a')).toHaveLength(2);
+  expect(answer.querySelector('li a')?.getAttribute('href')).toBe(url);
+  expect(answer.querySelector('.hd-answer-sources')).toBeNull();
+  expect(document.querySelector('#messages .user')?.textContent).toContain('[Pindutin]');
+  expect(document.querySelector('#messages .user a')).toBeNull();
+ }finally{
+  (window as any).haloDeskAppCleanup?.();delete window.HaloDeskMessageRenderer;
+  document.body.style.overflow='';
+ }
+});
+
+it('renders a persisted assistant answer in the actual live chat after remounting',async()=>{
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const originalScroll=Object.getOwnPropertyDescriptor(Element.prototype,'scrollIntoView');
+ Object.defineProperty(Element.prototype,'scrollIntoView',{configurable:true,value:vi.fn()});
+ const reply=`Heto ang sizes.\n\n- ${messageLink('Court Shorts',url)} — S, M, L\n- Trail Tee — XS, S`;
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({mode:'ai',messages:[
+  {role:'user',content:'[hello](https://example.org/) anong sizes?'},
+  {role:'assistant',content:reply},
+ ]})));
+ const mount=document.createElement('div');document.body.append(mount);
+ try{
+  for(let attempt=0;attempt<2;attempt++){
+   const root=createRoot(mount);
+   try{
+    await act(async()=>root.render(<Chat slug="presentation-test" name="Pace Studio" category="Apparel" description="Fitness clothing" services={[]} embedded/>));
+    expect(mount.querySelectorAll('.from-ai li')).toHaveLength(2);
+    expect(mount.querySelector('.from-ai li a')?.getAttribute('href')).toBe(url);
+    expect(mount.querySelector('.from-user')?.textContent).toContain('[hello]');
+    expect(mount.querySelectorAll('.from-user a')).toHaveLength(0);
+   }finally{await act(async()=>root.unmount());}
+  }
+ }finally{
+  if(originalScroll)Object.defineProperty(Element.prototype,'scrollIntoView',originalScroll);
+  else Reflect.deleteProperty(Element.prototype,'scrollIntoView');
+  sessionStorage.removeItem('halodesk-session-presentation-test');
+ }
+});

@@ -1,4 +1,4 @@
-> **Current v0.8.5.** See [UPGRADE-v0.8.5.md](UPGRADE-v0.8.5.md) for the website knowledge changes and the Netlify comparison test. Scan the website again to capture product options and scan coverage.
+> **Current v0.8.6.** See [UPGRADE-v0.8.6.md](UPGRADE-v0.8.6.md) for readable chat replies and inline product links. This release retains the website knowledge changes from v0.8.5.
 
 > **Earlier: v0.8.4 — conversational guidance and opt-in availability alerts.** Start with [UPGRADE-v0.8.4.md](UPGRADE-v0.8.4.md). Alerts require a database migration, email configuration and explicit owner activation. Public website previews never subscribe visitors to alerts for scanned businesses.
 

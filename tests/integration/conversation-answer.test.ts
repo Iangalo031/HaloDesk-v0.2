@@ -35,7 +35,7 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
   expect(JSON.parse(evidence[0].text).listed_size_options).toEqual(['S','M','L']);
   expect(evidence.reduce((count,item)=>count+item.text.length,0)).toBeLessThan(18_000);
   expect(renderConversation({parts:[part('\\*\\*Court Shorts\\*\\* come in S, M, and L.','supported',['P19'])]},evidence))
-   .toEqual({reply:'Court Shorts come in S, M, and L.',links:[{url,label:'Court Shorts'}]});
+   .toEqual({reply:`[Court Shorts](${url}) come in S, M, and L.`,links:[]});
  });
  it('retains the complete bounded corpus for multilingual questions',()=>{
   const pages=Array.from({length:7},(_,i)=>({url:`https://example.org/p${i}`,title:'Info',text:('Information for visitors. ').repeat(250)+` Special fact ${i}.`}));

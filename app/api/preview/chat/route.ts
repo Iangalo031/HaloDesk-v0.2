@@ -8,6 +8,7 @@ import {verifiedFacts} from '@/lib/verified-facts';
 import {websitePassages} from '@/lib/website-knowledge';
 import {conversationEvidence,conversationFormat,conversationInstructions,renderConversation,answerTrace} from '@/lib/conversation-answer';
 import {apiError,noStore} from '@/lib/api-errors';
+import {messagePlainText} from '@/lib/chat-message';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
  let lease:{id:string;turn:number}|undefined;
@@ -29,7 +30,7 @@ export async function POST(req:Request){
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   const catalog=session.draft.products??[];
   const websiteFacts=session.draft.websiteFacts;
-  const history=session.messages.slice(-8).map(({role,content})=>({role,content}));
+  const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messagePlainText(content):content}));
   const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.map(turn=>turn.content));
   const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog,{question:message,history});
   const model=process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini';

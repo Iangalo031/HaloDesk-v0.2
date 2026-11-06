@@ -2,6 +2,7 @@ import {boundedJson} from '@/lib/request-security';
 import {NextResponse} from 'next/server';
 import {ownerBusiness,sameOrigin} from '@/lib/owner-auth';
 import {db} from '@/lib/db';
+import {messagePlainText} from '@/lib/chat-message';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function GET(req:Request){
@@ -17,7 +18,7 @@ export async function GET(req:Request){
     LEFT JOIN chat_controls ctrl ON ctrl.business_id=${access.business.id} AND ctrl.session_id=latest.session_id
     LEFT JOIN owner_conversation_reads seen ON seen.business_id=${access.business.id} AND seen.session_id=latest.session_id AND seen.owner_user_id=${access.owner.id}
     ORDER BY latest.id DESC LIMIT 80`;
-  return NextResponse.json({sessions:rows},{headers:{'Cache-Control':'no-store'}});
+  return NextResponse.json({sessions:rows.map(row=>({...row,preview:row.last_role==='assistant'?messagePlainText(String(row.preview)):row.preview}))},{headers:{'Cache-Control':'no-store'}});
  }catch(e){console.error('Owner live inbox failed',e);return NextResponse.json({error:'Could not load live inbox.'},{status:503});}
 }
 export async function POST(req:Request){

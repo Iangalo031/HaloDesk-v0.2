@@ -1,6 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
+import AssistantMessage from './AssistantMessage';
 type Session={session_id:string;last_id:number;last_role:string;preview:string;latest_at:string;last_customer_at:string|null;mode:'ai'|'human';unread_count:number};
 type Message={id:string;role:'user'|'assistant'|'staff';content:string};
 export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact?:boolean}){
@@ -40,7 +41,7 @@ export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact
   <header className="v4-inbox-chatbar"><span><strong>{selected?'Selected customer chat':'Choose a conversation'}</strong><small>Mode: {mode==='human'?'Human receptionist':'AI receptionist'}</small></span>
    {selected&&<span className="v4-inbox-actions">{mode==='ai'?<button type="button" disabled={busy} className="btn" onClick={()=>void action('takeover')}>Take over</button>:<button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void action('release')}>Return to AI</button>}</span>}
   </header>
-  <div className="v4-messages" aria-live="polite">{messages.map(m=><div key={m.id} className={`v4-msg ${m.role==='user'?'customer':'agent'}`}><small>{m.role==='user'?'Customer':m.role==='staff'?'Your team':'AI receptionist'}</small><p>{m.content}</p></div>)}{!selected&&<p className="v4-empty">Your incoming customer messages will appear here.</p>}</div>
+  <div className="v4-messages" aria-live="polite">{messages.map(m=><div key={m.id} className={`v4-msg ${m.role==='user'?'customer':'agent'}`}><small>{m.role==='user'?'Customer':m.role==='staff'?'Your team':'AI receptionist'}</small>{m.role==='assistant'?<AssistantMessage content={m.content}/>:<p>{m.content}</p>}</div>)}{!selected&&<p className="v4-empty">Your incoming customer messages will appear here.</p>}</div>
   <form className="v4-reply" onSubmit={e=>{e.preventDefault();void action('reply');}}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={selected?'Reply to customer directly…':'Select a customer conversation'} maxLength={1600} disabled={!selected||busy} aria-label="Write your reply"/><button className="btn" disabled={!selected||!draft.trim()||busy}>Send</button></form>
   <p className="v4-inbox-help">Sending a human reply automatically pauses AI for that conversation. No WebSocket connection required.</p>
  </div>

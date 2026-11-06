@@ -39,7 +39,8 @@
   function getScenario(){return scenarios[state.scenario];}
   function addMessage(role,content,links){
     const el=document.createElement('div');el.className='message '+role;el.textContent=content;
-    if(Array.isArray(links))for(const link of links.slice(0,4)){
+    if(role==='ai'&&window.HaloDeskMessageRenderer)window.HaloDeskMessageRenderer(el,content,links);
+    else if(role==='ai'&&Array.isArray(links))for(const link of links.slice(0,4)){
       if(typeof link?.label!=='string'||typeof link.url!=='string')continue;
       try{
         const url=new URL(link.url);
