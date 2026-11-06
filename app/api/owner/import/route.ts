@@ -6,7 +6,7 @@ import {db} from '@/lib/db';
 import {MAX_IMPORT_FILE_BYTES,extractUpload} from '@/lib/file-extract';
 import {MAX_TOTAL_PHOTOS_BYTES,MAX_PHOTO_BYTES,MAX_PHOTOS,preparePhotos,type ImportPhoto} from '@/lib/photo-extract';
 import {extractWebsite} from '@/lib/website-extract';
-import {applyImportedDraft,detectConflicts,structureImport,validateImport,type ImportDraft,type ImportQuestion} from '@/lib/import-engine';
+import {applyImportedDraft,detectConflicts,structureImport,validateImport,WEBSITE_ANALYSIS_BUDGET_MS,WebsiteAnalysisTimeoutError,type ImportDraft,type ImportQuestion} from '@/lib/import-engine';
 import {buildWebsiteKnowledge,retainWebsiteKnowledge,type WebsiteKnowledgePage} from '@/lib/website-knowledge';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,6 +24,7 @@ async function importedTooOften(access:NonNullable<Awaited<ReturnType<typeof own
  return Number(counts[0].hits)>10;
 }
 export async function POST(req:Request){
+ const websiteDeadline=performance.now()+WEBSITE_ANALYSIS_BUDGET_MS;
  if(!sameOrigin(req))return NextResponse.json({error:'Invalid origin.'},{status:403});
  const length=Number(req.headers.get('content-length')||0);
  // 5.5 MB for the photo payload, with some multipart overhead.
@@ -53,7 +54,7 @@ export async function POST(req:Request){
    text=website.text;truncated=website.truncated;inspectedPages=website.pages;
    filename=`Website: ${website.source}`.slice(0,150);sourceType='website';
    const websiteKnowledge=buildWebsiteKnowledge(website.businessPages??[],website.source);
-   return await stageImport(access,{filename,text,truncated,photos,sourceType,inspectedPages,websiteKnowledge});
+   return await stageImport(access,{filename,text,truncated,photos,sourceType,inspectedPages,websiteKnowledge,websiteDeadline});
   }
   if(!contentType.includes('multipart/form-data'))return NextResponse.json({error:'Submit a business file, photo, or website URL.'},{status:415});
   const form=await req.formData();slug=String(form.get('slug')||'');
@@ -76,6 +77,7 @@ export async function POST(req:Request){
   }
   return await stageImport(access,{filename,text,truncated,photos,sourceType,inspectedPages});
  }catch(e){
+  if(e instanceof WebsiteAnalysisTimeoutError)return NextResponse.json({error:e.message},{status:504});
   console.error('Owner import failed',e);
   const message=e instanceof Error?e.message:'Unknown import error';
   const safe=/Website|website|URL|domain|DNS|public|IPv4|HTTP|time.?out|redirect|photo|Photo|image|Image|JPG|PNG|WebP|File|PDF|DOCX|XLSX|readable|format|API key|large|exceed|size|network|compressed|Not enough/.test(message);
@@ -84,10 +86,10 @@ export async function POST(req:Request){
 }
 async function stageImport(
  access:NonNullable<Awaited<ReturnType<typeof ownerBusiness>>>,
- params:{filename:string;text:string;truncated:boolean;photos:ImportPhoto[];sourceType:'website'|'photo'|'file';inspectedPages:string[];websiteKnowledge?:WebsiteKnowledgePage[]}
+ params:{filename:string;text:string;truncated:boolean;photos:ImportPhoto[];sourceType:'website'|'photo'|'file';inspectedPages:string[];websiteKnowledge?:WebsiteKnowledgePage[];websiteDeadline?:number}
 ){
- const {filename,text,truncated,photos,sourceType,inspectedPages,websiteKnowledge}=params;
- const draft=await structureImport(access.business,text,undefined,undefined,photos);
+ const {filename,text,truncated,photos,sourceType,inspectedPages,websiteKnowledge,websiteDeadline}=params;
+ const draft=await structureImport(access.business,text,undefined,undefined,photos,{websiteDeadline});
  if(websiteKnowledge?.length){
   draft.websiteKnowledge=websiteKnowledge;
   draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');

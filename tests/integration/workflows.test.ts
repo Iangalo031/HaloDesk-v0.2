@@ -6,10 +6,17 @@ import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {DateTime} from 'luxon';
 import {renderToStaticMarkup} from 'react-dom/server';
-const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0,productSnapshot:[] as import('@/lib/preview-catalog').PreviewProduct[],businessPages:[] as import('@/lib/website-business').WebsiteBusinessPage[],lastAI:null as any}));
+const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0,productSnapshot:[] as import('@/lib/preview-catalog').PreviewProduct[],businessPages:[] as import('@/lib/website-business').WebsiteBusinessPage[],lastAI:null as any,lastAISignal:undefined as AbortSignal|undefined,TimeoutError:class extends Error{}}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>name==='halodesk_owner_session'&&fixture.cookie?{value:fixture.cookie}:name==='halodesk_admin_v02'&&fixture.adminCookie?{value:fixture.adminCookie}:undefined})}));
-vi.mock('openai',()=>({default:class {responses={create:async(input:unknown)=>{fixture.calls++;fixture.lastAI=input;return fixture.nextResponse;}}}}));
+vi.mock('openai',()=>({default:class {
+ static APIConnectionTimeoutError=fixture.TimeoutError;
+ responses={create:async(input:unknown,options?:{signal?:AbortSignal})=>{
+  fixture.calls++;fixture.lastAI=input;fixture.lastAISignal=options?.signal;
+  if(fixture.nextResponse instanceof Error)throw fixture.nextResponse;
+  return fixture.nextResponse;
+ }};
+}}));
 vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:fixture.businessPages.length?fixture.businessPages.map(page=>`PAGE: ${page.url}\n${page.text}`).join('\n'):'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:fixture.businessPages.length?fixture.businessPages.map(page=>page.url):[url],businessPages:fixture.businessPages,truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}],products:fixture.productSnapshot})}));
 import {makeToken} from '@/lib/auth';
 import * as adminOwners from '@/app/api/admin/owners/route';
@@ -187,6 +194,35 @@ describe('guest website preview',()=>{
  });
  afterEach(()=>vi.unstubAllEnvs());
  const importSite=()=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}));
+ it('keeps source-backed knowledge available for review if the import model times out',async()=>{
+  const home='https://studio-one.com/',contact=home+'contact';
+  fixture.businessPages=[
+   {url:home,title:'Studio One',text:'Studio One offers photography sessions for commercial clients.'},
+   {url:contact,title:'Contact',text:'For photography bookings email bookings@studio-one.com. Call (310) 555-0100.'},
+  ];
+  fixture.nextResponse=new fixture.TimeoutError();
+  const imported=await importSite();
+  expect(imported.status).toBe(200);
+  expect(fixture.calls).toBe(1);
+  expect(fixture.lastAISignal).toBeInstanceOf(AbortSignal);
+  const data=await imported.json();
+  expect(data).toMatchObject({partial_website_analysis:true,reviewed:false,sources:[home,contact]});
+  expect(data.draft.websiteKnowledge).toHaveLength(2);
+  expect(data.draft.websiteFacts).toContainEqual({kind:'email',value:'bookings@studio-one.com',quote:'bookings@studio-one.com',url:contact});
+  expect(data.draft.services).toEqual([]);
+  expect(data.draft.questions).toEqual([]);
+  expect(data.draft.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/AI extraction took too long/)]));
+  const cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect((await previewChat(json('/api/preview/chat',{message:'How can I contact you?'},'POST',cookie))).status).toBe(409);
+  expect((await publicPreview.PATCH(json('/api/preview',{draft:data.draft,reviewed:true,revision:data.revision},'PATCH',cookie))).status).toBe(200);
+ });
+ it('returns a JSON timeout when there are no readable pages to review',async()=>{
+  fixture.nextResponse=new fixture.TimeoutError();
+  const imported=await importSite();
+  expect(imported.status).toBe(504);
+  expect((await imported.json()).code).toBe('PREVIEW_TIMEOUT');
+  expect(imported.headers.get('set-cookie')).toBeNull();
+ });
  it('answers unseen questions from approved pages even when the extraction produced no FAQs',async()=>{
   const home='https://studio-one.com/', policy=home+'before-your-visit', removed=home+'older-details';
   const publishedText='Customers must bring a signed release form before a commercial shoot.';

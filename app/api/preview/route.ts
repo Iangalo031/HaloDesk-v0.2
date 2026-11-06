@@ -4,14 +4,14 @@ import {db,type Business} from '@/lib/db';
 import {extractWebsite} from '@/lib/website-extract';
 import {extractUpload} from '@/lib/file-extract';
 import {preparePhotos} from '@/lib/photo-extract';
-import {structureImport,validateImport} from '@/lib/import-engine';
+import {structureImport,validateImport,WEBSITE_ANALYSIS_BUDGET_MS,WebsiteAnalysisTimeoutError} from '@/lib/import-engine';
 import {boundedRequest,boundedJson,hashToken,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
 import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/owner-preview';
 import {previewConfiguration} from '@/lib/preview-config';
 import {matchWebsiteProducts,type PreviewDraft,type PreviewProduct,type WebsiteLink} from '@/lib/preview-catalog';
-import type {WebsiteBusinessPage} from '@/lib/website-business';
+import {readWebsiteBusinessFacts,type WebsiteBusinessPage} from '@/lib/website-business';
 import {buildWebsiteKnowledge,retainWebsiteKnowledge} from '@/lib/website-knowledge';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
@@ -26,6 +26,7 @@ function configured(isWebsite:boolean){
 }
 export async function GET(req:Request){try{return NextResponse.json(publicPreview(await getPreview(req)),{headers:noStore});}catch(e){return apiError(e);}}
 export async function POST(req:Request){
+ const websiteDeadline=performance.now()+WEBSITE_ANALYSIS_BUDGET_MS;
  try{
   requireSameOrigin(req);
   const isJson=(req.headers.get('content-type')||'').startsWith('application/json');
@@ -60,10 +61,23 @@ export async function POST(req:Request){
   const business={name:'Business being reviewed',category:'Unknown; use source only',ai_tier:'default'} as Business;
   if(owner)await reserveOwnerPreview(owner.id,'import');
   else if(guestWebsite)await reserveGuestWebsiteImport(req);
-  const draft=await structureImport(business,text,undefined,undefined,photos,isJson,businessPages);
+  const knowledge=isJson?buildWebsiteKnowledge(businessPages,sources[0]):[];
+  let draft:PreviewDraft;
+  let partialWebsiteAnalysis=false;
+  try{
+   draft=await structureImport(business,text,undefined,undefined,photos,isJson?{websitePages:businessPages,websiteDeadline}:undefined);
+  }catch(error){
+   if(!(error instanceof WebsiteAnalysisTimeoutError))throw error;
+   if(!knowledge.length)throw new RequestError(error.message,504,'PREVIEW_TIMEOUT');
+   // The completed crawl is still usable after the visitor reviews its sources.
+   console.warn('HaloDesk website preview: AI extraction timed out; returning scanned pages for review.');
+   partialWebsiteAnalysis=true;
+   draft=validateImport({});
+   draft.websiteFacts=readWebsiteBusinessFacts(businessPages,[]);
+   draft.warnings.push('AI extraction took too long. Review the pages and details we could read before trying the chatbot.');
+  }
   if(isJson){
    draft.products=matchWebsiteProducts(draft.products??[],productLinks,sources[0],text,products);
-   const knowledge=buildWebsiteKnowledge(businessPages,sources[0]);
    if(knowledge.length)draft.websiteKnowledge=knowledge;
    if(draft.products.length||knowledge.length)draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');
   }
@@ -82,7 +96,10 @@ export async function POST(req:Request){
    : await sql`INSERT INTO preview_sessions(token_hash,draft,sources,excerpt)
       VALUES(${tokenHash},${draftJson}::jsonb,${sourceJson}::jsonb,${excerpt})
       RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;
-  const response=NextResponse.json(publicPreview(rows[0] as any),{headers:noStore});
+  const response=NextResponse.json({
+   ...publicPreview(rows[0] as any),
+   ...(partialWebsiteAnalysis?{partial_website_analysis:true}:{}),
+  },{headers:noStore});
   response.cookies.set(PREVIEW_COOKIE,token,{httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/',maxAge:3600});
   return response;
  }catch(e){return apiError(e);}
