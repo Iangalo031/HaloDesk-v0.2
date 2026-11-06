@@ -14,7 +14,8 @@ vi.mock('openai',()=>({default:class {
  responses={create:async(input:unknown,options?:{signal?:AbortSignal})=>{
   fixture.calls++;fixture.lastAI=input;fixture.lastAISignal=options?.signal;
   if(fixture.nextResponse instanceof Error)throw fixture.nextResponse;
-  return Array.isArray(fixture.nextResponse)?fixture.nextResponse.shift():fixture.nextResponse;
+  const response=Array.isArray(fixture.nextResponse)?fixture.nextResponse.shift():fixture.nextResponse;
+  return typeof response==='function'?response(input):response;
  }};
 }}));
 vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:fixture.businessPages.length?fixture.businessPages.map(page=>`PAGE: ${page.url}\n${page.text}`).join('\n'):'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:fixture.businessPages.length?fixture.businessPages.map(page=>page.url):[url],businessPages:fixture.businessPages,truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}],products:fixture.productSnapshot})}));
@@ -29,6 +30,9 @@ import * as ownerFaqs from '@/app/api/owner/faqs/route';
 import * as ownerStaff from '@/app/api/owner/staff/route';
 import * as ownerSummary from '@/app/api/owner/summaries/route';
 import {POST as chat} from '@/app/api/chat/route';
+import * as stockOwner from '@/app/api/owner/stock-alerts/route';
+import {POST as stockPublic} from '@/app/api/chat/stock-alert/route';
+import {offerStockAlert,registerStockAlert,cancelStockAlert,sendStockAlert} from '@/lib/stock-alerts';
 import {makeOwnerToken} from '@/lib/owner-auth';
 import {createBooking,availableSlots,rescheduleBooking,cancelBooking} from '@/lib/booking';
 import {learnFromNewStaffReply} from '@/lib/learning';
@@ -45,7 +49,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.8.4.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -470,5 +474,97 @@ describe('plan/trial limits in PostgreSQL',()=>{
   await fixture.sql`UPDATE business_entitlements SET status='trial',trial_ends_at=now()-interval '1 second' WHERE business_id=${id}`;
   expect((await fixture.sql`SELECT halodesk_claim_conversation(${id}::uuid,${session}::uuid) AS ok`)[0].ok).toBe(false);
   expect((await fixture.sql`SELECT halodesk_claim_conversation(${business.id}::uuid,${randomUUID()}::uuid) AS ok`)[0].ok).toBe(true);
+ });
+});
+
+
+describe('opt-in availability alerts using real SQL and mocked email transport',()=>{
+ beforeEach(async()=>{
+  await signIn();
+  vi.stubEnv('RESEND_API_KEY','fake-mail-key');vi.stubEnv('NOTIFY_FROM_EMAIL','alerts@example.org');vi.stubEnv('HALODESK_BASE_URL','https://halodesk.test');
+  await fixture.sql`UPDATE businesses SET stock_alerts_enabled=true WHERE id=${business.id}`;
+  await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%' OR key LIKE 'stock-%'`;
+  business.stock_alerts_enabled=true;
+ });
+ afterEach(async()=>{vi.unstubAllEnvs();vi.restoreAllMocks();business.stock_alerts_enabled=false;await fixture.sql`UPDATE businesses SET stock_alerts_enabled=false WHERE id=${business.id}`;});
+ const evidence=[{id:'W1',text:'Steel Hammer, 16 oz, red grip. Listed out of stock.'}];
+ async function offered(session=randomUUID()){
+  const offer=await offerStockAlert(business,session,{product:'Steel Hammer',variant:'16 oz, red grip',language:'fil',evidence_id:'W1'},evidence);
+  return {offer,session};
+ }
+ it('requires explicit consent, validates session binding, and keeps signup idempotent',async()=>{
+  const {offer,session}=await offered();
+  const network=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No outbound mail on signup'));
+  await expect(registerStockAlert(business,session,offer.token,'buyer@example.org',false)).rejects.toThrow('Confirm');
+  await expect(registerStockAlert(business,randomUUID(),offer.token,'buyer@example.org',true)).rejects.toThrow('Invalid');
+  await expect(registerStockAlert({...business,id:other.id},session,offer.token,'buyer@example.org',true)).rejects.toThrow('Invalid');
+  await expect(registerStockAlert(business,session,offer.token,'bad address',true)).rejects.toThrow('email');
+  await expect(registerStockAlert(business,session,offer.token+'broken','buyer@example.org',true)).rejects.toThrow();
+  const first=await registerStockAlert(business,session,offer.token,'buyer@example.org',true);
+  const second=await registerStockAlert(business,session,offer.token,'buyer@example.org',true);
+  expect(first.id).toBe(second.id);expect(first.status).toBe('pending');
+  expect((await fixture.sql`SELECT count(*) AS n FROM stock_alert_requests WHERE session_id=${session}`)[0].n).toBe(1);
+  expect(network).not.toHaveBeenCalled();
+  await cancelStockAlert(first.cancel_token);
+  await expect(sendStockAlert(business,first.id,owner.id,true)).rejects.toThrow('closed');
+  expect(network).not.toHaveBeenCalled();
+ });
+ it('allows fresh consent after cancellation or expiry without resurrecting an old offer',async()=>{
+  const {offer,session}=await offered();
+  const first=await registerStockAlert(business,session,offer.token,'renew@example.org',true);
+  await expect(registerStockAlert(business,session,offer.token,'different@example.org',true)).rejects.toThrow('already used');
+  await cancelStockAlert(first.cancel_token);
+  await expect(registerStockAlert(business,session,offer.token,'renew@example.org',true)).rejects.toThrow('already used');
+  const next=await offered(session);
+  const renewed=await registerStockAlert(business,session,next.offer.token,'renew@example.org',true);
+  expect(renewed.id).not.toBe(first.id);
+  await fixture.sql`UPDATE stock_alert_requests SET expires_at=now()-interval '1 day' WHERE id=${renewed.id}`;
+  const last=await offered(session);
+  const fresh=await registerStockAlert(business,session,last.offer.token,'renew@example.org',true);
+  expect(fresh.id).not.toBe(renewed.id);
+  expect((await fixture.sql`SELECT count(*) AS n FROM stock_alert_requests WHERE session_id=${session} AND status='pending'`)[0].n).toBe(1);
+ });
+ it('sends once only after owner checks stock and exposes provider acceptance honestly',async()=>{
+  const {offer,session}=await offered(),request=await registerStockAlert(business,session,offer.token,'buyer@example.org',true);
+  const network=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({id:'mail-provider-id'}),{status:200}));
+  await expect(sendStockAlert(business,request.id,owner.id,false)).rejects.toThrow('Confirm');expect(network).not.toHaveBeenCalled();
+  const results=await Promise.allSettled([sendStockAlert(business,request.id,owner.id,true),sendStockAlert(business,request.id,owner.id,true)]);
+  expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(network).toHaveBeenCalledOnce();
+  const record=(await fixture.sql`SELECT * FROM stock_alert_requests WHERE id=${request.id}`)[0];expect(record.status).toBe('submitted');expect(record.provider_id).toBe('mail-provider-id');
+  const payload=JSON.parse(String(network.mock.calls[0][1]?.body));expect(payload.to).toEqual(['buyer@example.org']);expect(payload.text).toContain('16 oz, red grip');expect(payload.text).toContain('/stock-alerts/cancel?token=');
+ });
+ it('does not resend ambiguous delivery or expired requests',async()=>{
+  const {offer,session}=await offered(),request=await registerStockAlert(business,session,offer.token,'timeout@example.org',true);
+  const network=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('timeout'));
+  expect((await sendStockAlert(business,request.id,owner.id,true)).status).toBe('delivery_unknown');
+  await expect(sendStockAlert(business,request.id,owner.id,true)).rejects.toThrow('closed');expect(network).toHaveBeenCalledOnce();
+  const next=await offered(),expired=await registerStockAlert(business,next.session,next.offer.token,'expired@example.org',true);
+  await fixture.sql`UPDATE stock_alert_requests SET expires_at=now()-interval '1 day' WHERE id=${expired.id}`;
+  await expect(sendStockAlert(business,expired.id,owner.id,true)).rejects.toThrow('expired');expect(network).toHaveBeenCalledOnce();
+ });
+ it('denies other tenants, forged origins and disabled or unconfigured mail',async()=>{
+  const {offer,session}=await offered();
+  expect((await stockOwner.GET(new Request('https://halodesk.test/api/owner/stock-alerts?slug='+other.slug))).status).toBe(403);
+  expect((await stockOwner.POST(json('/api/owner/stock-alerts',{slug:other.slug,action:'settings',enabled:true}))).status).toBe(403);
+  const forged=new Request('https://halodesk.test/api/chat/stock-alert',{method:'POST',headers:{origin:'https://evil.test','Content-Type':'application/json'},body:JSON.stringify({slug:business.slug,session_id:session,token:offer.token,email:'a@example.org',consent:true})});
+  expect((await stockPublic(forged)).status).toBe(403);
+  await expect(offerStockAlert(business,session,{product:'Invented drill',variant:'',evidence_id:'W1'},evidence)).rejects.toThrow('approved');
+  await expect(registerStockAlert({...business,stock_alerts_enabled:false},session,offer.token,'a@example.org',true)).rejects.toThrow('not enabled');
+  vi.stubEnv('RESEND_API_KEY','');await expect(offerStockAlert(business,session,{product:'Steel Hammer',variant:'',evidence_id:'W1'},evidence)).rejects.toThrow('not enabled');
+ });
+ it('offers the form through the live tool without saving a recipient or sending mail',async()=>{
+  const session=randomUUID();
+  await fixture.sql`INSERT INTO business_faqs(business_id,question,answer) VALUES(${business.id},'Hammer availability','Steel Hammer is listed out of stock.')`;
+  fixture.nextResponse=[(input:any)=>{
+   const match=input.input[0].content.match(/Approved evidence: ([\s\S]*?)\.\nCustomer dismissed/);
+   const evidence=JSON.parse(match[1]);
+   const fact=evidence.find((e:any)=>e.text.includes('Steel Hammer'));
+   expect(fact).toBeTruthy();
+   return {status:'completed',output_text:'',output:[{type:'function_call',name:'offer_stock_alert',call_id:'stock',arguments:JSON.stringify({product:'Steel Hammer',variant:'red grip',evidence_id:fact.id,language:'fil'})}]};
+  },{status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Gusto mo ng email alert? Puwede mong gamitin ang form; wala pang naka-save na request.',kind:'conversation',evidence_ids:[]}]})}];
+  const response=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'Paki notify ako sa Steel Hammer na red grip.'}));
+  expect(response.status).toBe(200);expect((await response.json()).pending_stock_alert).toMatchObject({product:'Steel Hammer',variant:'red grip'});
+  expect((await fixture.sql`SELECT count(*) AS n FROM stock_alert_requests WHERE session_id=${session}`)[0].n).toBe(0);
+  await fixture.sql`DELETE FROM business_faqs WHERE business_id=${business.id} AND question='Hammer availability'`;
  });
 });

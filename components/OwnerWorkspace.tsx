@@ -7,6 +7,7 @@ const tabs = [
   {id:'inbox', label:'Inbox', short:'Inbox', icon:'◌', path:'/conversations'},
   {id:'calendar', label:'Calendar', short:'Calendar', icon:'▦', path:'/bookings'},
   {id:'brain', label:'Business Brain', short:'Brain', icon:'✧', path:'/brain'},
+  {id:'alerts', label:'Stock alerts', short:'Alerts', icon:'♧', path:'/stock-alerts'},
   {id:'settings', label:'Settings', short:'Settings', icon:'⚙', path:'/settings'},
 ] as const;
 

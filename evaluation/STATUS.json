@@ -1,9 +1,12 @@
 {
-  "release": "0.8.3.1",
+  "release": "0.8.4",
   "real_model_evaluation": "not_run",
   "reason": "No OPENAI_API_KEY available in execution environment",
   "quality_score": null,
   "security_checks_passed": 40,
-  "integration_checks_passed": 130,
+  "integration_checks_passed": 143,
+  "production_build": "passed",
+  "email_delivery_test": "not_run; mocked transport only",
+  "database_migration": "ephemeral test database only; not production",
   "deployment": "not_performed"
 }

@@ -1,4 +1,5 @@
 'use client';
+import StockAlertForm from './StockAlertForm';
 import { Fragment,useEffect,useRef,useState } from 'react';
 type Entry={role:'assistant'|'user'|'staff',content:string};
 type PublicService={name:string;price:string;currency:string;duration_minutes:number};
@@ -15,6 +16,8 @@ export default function Chat({slug,name,category,description,services,embedded=f
   const welcome:Entry={role:'assistant',content:`Hi there! Welcome to ${name}. 👋 I can help with services, questions, and appointments. What can I do for you today?`};
   const [messages,setMessages]=useState<Entry[]>([welcome]);
   const [input,setInput]=useState(''),[busy,setBusy]=useState(false),[session,setSession]=useState(''),[mode,setMode]=useState<'ai'|'human'>('ai'),[pending,setPending]=useState<{token:string;values:{service_name:string;date:string;start_time:string;customer_name:string;customer_phone:string}}|null>(null);
+  const [dismissedStock,setDismissedStock]=useState<string[]>([]);
+  const [stockOffer,setStockOffer]=useState<{token:string;product:string;variant:string;language:'en'|'fil'}|null>(null);
   const bottom=useRef<HTMLDivElement|null>(null);
   useEffect(()=>{const key=`halodesk-session-${slug}`;let id='';try{id=sessionStorage.getItem(key)||'';if(!id){id=crypto.randomUUID();sessionStorage.setItem(key,id);}}catch{id=crypto.randomUUID();}setSession(id);},[slug]);
   useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'end'});},[messages,busy]);
@@ -35,9 +38,10 @@ export default function Chat({slug,name,category,description,services,embedded=f
   async function send(value?:string,confirmation?:string){
     const text=(value??input).trim();if(!text||busy||!session)return;
     setInput('');setBusy(true);setMessages(prev=>[...prev,{role:'user',content:text}]);
-    try{const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,session_id:session,message:text,booking_confirmation:confirmation})});
+    try{const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,session_id:session,message:text,booking_confirmation:confirmation,dismissed_stock_products:dismissedStock})});
       const result=await res.json();if(!res.ok)throw new Error(result.error||'Could not connect.');
       setPending(result.pending_booking||null);
+      if(result.pending_stock_alert)setStockOffer(result.pending_stock_alert);
       setMode(result.mode==='human'?'human':'ai');
       if(result.reply)setMessages(prev=>[...prev,{role:'assistant',content:result.reply}]);
     }catch(e){setMessages(prev=>[...prev,{role:'assistant',content:`Sorry, ${e instanceof Error?e.message:'something went wrong'}. Please contact the business directly.`}]);}
@@ -50,6 +54,7 @@ export default function Chat({slug,name,category,description,services,embedded=f
     <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.role==='assistant'?assistantContent(msg.content):msg.content}</div></div>)}
       {busy&&<div className="chat-line from-ai"><div className="line-avatar">✳</div><div className="message-bubble"><div className="typing"><i/><i/><i/></div></div></div>}<div ref={bottom}/></div>
     {pending&&mode==='ai'&&<div className="usage-notice"><strong>Review appointment</strong><p>{pending.values.service_name} · {pending.values.date} · {pending.values.start_time}</p><p>{pending.values.customer_name} · {pending.values.customer_phone}</p><button className="btn" disabled={busy} onClick={()=>void send('Confirm the displayed booking',pending.token)}>Confirm booking</button><button className="btn btn-secondary" disabled={busy} onClick={()=>setPending(null)}>Cancel request</button><small>Nothing is booked until confirmation succeeds. This request expires in 5 minutes.</small></div>}
+    {stockOffer&&mode==='ai'&&<StockAlertForm key={stockOffer.token} offer={stockOffer} slug={slug} session={session} onDismiss={()=>{setDismissedStock(v=>[...new Set([...v,stockOffer.product])].slice(-10));setStockOffer(null);}}/>}
     <form className="chat-compose" onSubmit={e=>{e.preventDefault();void send();}}><input aria-label="Message" value={input} onChange={e=>setInput(e.target.value)} placeholder={mode==='human'?'Message the team…':'Ask a question or book an appointment…'} maxLength={1600} disabled={busy}/><button type="submit" disabled={busy||!input.trim()||!session} aria-label="Send message">➤</button></form>
     <div className="chat-disclaimer">AI can make mistakes. Bookings must be confirmed in the database. Do not share sensitive medical details. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></div>
   </div>;

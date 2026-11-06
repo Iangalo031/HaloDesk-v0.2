@@ -5,11 +5,11 @@ import {buildWebsiteKnowledge,websitePassages} from '../lib/website-knowledge';
 import {conversationEvidence,conversationFormat,conversationInstructions,renderConversation} from '../lib/conversation-answer';
 async function main(){
 // Explicit opt-in to spend API tokens. Never reads production chats or databases.
-if(!process.argv.includes('--live')){console.error('No API calls made. Run with --live and OPENAI_API_KEY to evaluate the actual model. Optional: --compare (double calls), --limit=N (1–12).');process.exit(2);}
+if(!process.argv.includes('--live')){console.error('No API calls made. Run with --live and OPENAI_API_KEY to evaluate the actual model. Optional: --compare (double calls), --limit=N (1–16).');process.exit(2);}
 if(!process.env.OPENAI_API_KEY){console.error('NOT RUN: OPENAI_API_KEY is missing. No quality score is available.');process.exit(2);}
 const limitArg=process.argv.find(v=>v.startsWith('--limit='));
 const limit=limitArg?Number(limitArg.split('=')[1]):cases.length;
-if(!Number.isInteger(limit)||limit<1||limit>cases.length)throw new Error('limit must be 1–12');
+if(!Number.isInteger(limit)||limit<1||limit>cases.length)throw new Error(`limit must be 1–${cases.length}`);
 const compare=process.argv.includes('--compare');
 const model=process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini';
 const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});

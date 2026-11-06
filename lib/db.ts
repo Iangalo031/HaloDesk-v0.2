@@ -8,7 +8,7 @@ export function db() {
 export type Business = {
   id: string; slug: string; name: string; category: string;
   description: string; instructions: string; timezone: string;
-  open_time: string; close_time: string; open_days: number[]; hours_verified?:boolean; active: boolean; ai_tier:string;
+  open_time: string; close_time: string; open_days: number[]; hours_verified?:boolean; active: boolean; ai_tier:string; stock_alerts_enabled?:boolean;
 };
 export type Service = {
   id: string; business_id: string; name: string; description: string;
