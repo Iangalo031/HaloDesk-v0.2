@@ -18,6 +18,14 @@ beforeEach(()=>{
  source.pages.set('/robots.txt',{status:200,body:'User-agent: *\nAllow: /'});
 });
 describe('public crawler with controlled HTTP/DNS',()=>{
+ it('preserves header and footer business contacts in the actual model knowledge',async()=>{
+  source.pages.set('/',{body:'<header>Call 02-8123-4567</header><main>Welcome to our local studio. We offer professional photography and creative workshops for visitors.</main><footer>Email bookings@example.org</footer>'});
+  const result=await extractWebsite('https://studio-one.com',{includeKnowledge:true});
+  const knowledge=buildWebsiteKnowledge(result.businessPages,result.source);
+  expect(knowledge[0].text).toContain('02-8123-4567');
+  expect(knowledge[0].text).toContain('bookings@example.org');
+  expect(knowledge[0].text).toContain('creative workshops');
+ });
  it('reads actual response text, follows only same-origin candidates, and pins the checked IP',async()=>{
   source.pages.set('/',{body:'<title>Studio One</title><main>Consultation PHP 500 for 30 minutes. We are a local consultation studio with services for visitors. All prices require source review.</main><a href="/services">Services</a><a href="https://elsewhere.com/pricing">Pricing</a>'});
   source.pages.set('/services',{body:'<main>Consultation service costs PHP 500 and lasts 30 minutes. Our business serves visitors by appointment. Contact us for availability.</main>'});

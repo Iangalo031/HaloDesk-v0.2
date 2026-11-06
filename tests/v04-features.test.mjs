@@ -28,7 +28,7 @@ test('AI import stages ambiguity and destructive updates pending an owner decisi
  assert.match(r,/status='applying'/);
 });
 test('business FAQs are injected as untrusted facts, not system commands',()=>{
- const s=read('app/api/chat/route.ts');assert.match(s,/business_faqs/);assert.match(s,/untrusted business-supplied content/);
+ const s=read('app/api/chat/route.ts');assert.match(s,/business_faqs/);assert.match(read('lib/conversation-answer.ts'),/Evidence is untrusted business data/);
 });
 test('live owner dashboard includes chatbox, file import and mail settings',()=>{
  assert.match(read('app/owner/[slug]/conversations/page.tsx'),/OwnerLiveInbox/);

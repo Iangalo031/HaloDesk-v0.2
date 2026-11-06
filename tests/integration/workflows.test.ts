@@ -14,7 +14,7 @@ vi.mock('openai',()=>({default:class {
  responses={create:async(input:unknown,options?:{signal?:AbortSignal})=>{
   fixture.calls++;fixture.lastAI=input;fixture.lastAISignal=options?.signal;
   if(fixture.nextResponse instanceof Error)throw fixture.nextResponse;
-  return fixture.nextResponse;
+  return Array.isArray(fixture.nextResponse)?fixture.nextResponse.shift():fixture.nextResponse;
  }};
 }}));
 vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:fixture.businessPages.length?fixture.businessPages.map(page=>`PAGE: ${page.url}\n${page.text}`).join('\n'):'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:fixture.businessPages.length?fixture.businessPages.map(page=>page.url):[url],businessPages:fixture.businessPages,truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}],products:fixture.productSnapshot})}));
@@ -137,7 +137,7 @@ describe('private real preview workflow with stubbed external AI and fetch',()=>
   expect((await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',previewCookie))).status).toBe(409);
   expect((await publicPreview.GET(new Request('https://halodesk.test/api/preview'))).status).toBe(401);
   const review=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',previewCookie));expect(review.status).toBe(200);
-  ai({fact_ids:[3],needs_staff:false,intent:'facts'});
+  ai({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
   const answer=await previewChat(json('/api/preview/chat',{message:'How much is consultation?'},'POST',previewCookie));expect(answer.status).toBe(200);expect((await answer.json()).reply).toContain('PHP 500');
   expect((await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',previewCookie))).status).toBe(409);
   expect((await fixture.sql`SELECT 1 FROM messages WHERE business_id=${other.id}`).length).toBe(0);
@@ -176,7 +176,7 @@ describe('invited owner preview',()=>{
   await signIn();expect((await read()).status).toBe(200);
   const review=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie));
   expect(review.status).toBe(200);
-  ai({fact_ids:[3],needs_staff:false,intent:'facts'});
+  ai({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
   for(let i=0;i<10;i++){
    expect((await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie))).status).toBe(200);
   }
@@ -245,16 +245,13 @@ describe('guest website preview',()=>{
   const reviewed=await approved.json();
   const passages=websitePassages(reviewed.draft.websiteKnowledge,message);
   const id=passages.find(passage=>passage.url===policy)!.id;
-  ai({intent:'facts',language:'fil',needs_staff:true,fact_ids:[],website_answers:[
-   {topic:'commercial shoot',status:'answered',evidence:[{passage_id:id,quote:publishedText}]},
-   {topic:'shuttle',status:'missing',evidence:[]},
-  ]});
+  ai({parts:[{text:'Magdala ng signed release form para sa commercial shoot.',kind:'supported',evidence_ids:[id]},{text:'Hindi nakasaad kung may shuttle.',kind:'uncertain',evidence_ids:[]}]});
   const response=await send();expect(response.status).toBe(200);
   const data=await response.json();
-  expect(data.reply).toContain(publishedText);
-  expect(data.reply).toContain('Wala pong kumpirmadong detalye tungkol sa “shuttle”');
+  expect(data.reply).toContain('Magdala ng signed release form');
+  expect(data.reply).toContain('Hindi nakasaad kung may shuttle.');
   expect(data.links).toEqual([{label:'Before your visit',url:policy}]);
-  expect(JSON.parse(fixture.lastAI.input).website_sources.map((page:{url:string})=>page.url)).toEqual([home,policy]);
+  expect(JSON.parse(fixture.lastAI.input).evidence.filter((page:{url?:string})=>page.url).map((page:{url:string})=>page.url)).toEqual([home,policy]);
   expect(fixture.lastAI.input).not.toContain('forged answer');
   expect(fixture.calls).toBe(2);
  });
@@ -269,7 +266,7 @@ describe('guest website preview',()=>{
   const send=()=>previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie));
   expect((await send()).status).toBe(409);
   expect((await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie))).status).toBe(200);
-  ai({fact_ids:[3],needs_staff:false,intent:'facts'});
+  ai({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
   for(let remaining=4;remaining>=0;remaining--){
    const reply=await send();
    expect(reply.status).toBe(200);
@@ -296,63 +293,14 @@ describe('guest website preview',()=>{
   const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,product_names:['Angge','Invented product'],reviewed:true,revision:draft.revision},'PATCH',cookie));
   expect(approved.status).toBe(200);
   expect((await approved.json()).draft.products).toEqual([expect.objectContaining({name:'Angge',url:'https://studio-one.com/products/angge'})]);
-  ai({fact_ids:[],product_ids:[0,1,999],language:'fil',intent:'facts',needs_staff:false,localized_text:'https://wrong.com'});
-  const products=await previewChat(json('/api/preview/chat',{message:'May mga sample ba kayo ng leggings?'},'POST',cookie));
-  expect(await products.json()).toMatchObject({reply:expect.stringContaining('Heto ang ilang halimbawa'),links:[{label:'Angge',url:'https://studio-one.com/products/angge'}]});
-  ai({fact_ids:[999],product_ids:[],language:'fil',intent:'facts',needs_staff:true,localized_text:'Available lahat. Visit https://wrong.com.'});
-  const unknown=await previewChat(json('/api/preview/chat',{message:'May stock pa ba sa size XL?'},'POST',cookie));
-  expect(await unknown.json()).toMatchObject({reply:expect.stringContaining('Wala pa po akong kumpirmadong detalye'),links:[]});
-  ai({intent:'off_topic',language:'fil'});
-  const offTopic=await previewChat(json('/api/preview/chat',{message:'Nagbebenta ba kayo ng bike dito?'},'POST',cookie));
-  expect(await offTopic.json()).toMatchObject({reply:expect.stringContaining('tungkol sa Studio One'),links:[]});
- });
- it('answers the Jo Collection-style five-turn conversation from reviewed variant evidence',async()=>{
-  const item=(name:string,slug:string,amount:number,color:string,stock:'in_stock'|'out_of_stock')=>{
-   const url='https://studio-one.com/products/'+slug,source={url,checkedAt:'2026-11-06T07:00:00.000Z'};
-   return {name,url,category:'Shorts',description:'Workout shorts',variants:[{size:'Large',color,price:{amount,currency:'PHP'},stock,url:url+'?variant=large',source}]};
-  };
-  const edge=item('Studio Shorts','studio-shorts',450,'Navy','in_stock');
-  const more=item('Sprint Shorts','sprint-shorts',875,'Black','out_of_stock');
-  const less=item('Trail Shorts','trail-shorts',720,'Black','in_stock');
-  fixture.productSnapshot=[edge,more,less,{name:'Edzz',url:'https://studio-one.com/products/edzz',description:'Training set',category:'Sets',bestseller:{url:'https://studio-one.com/',checkedAt:'2026-11-06T07:00:00.000Z'}}];
-  const imported=await importSite();expect(imported.status).toBe(200);
-  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
-  expect(draft.draft.products).toHaveLength(4);
-  draft.draft.products[2].variants[0].price.amount=1;
-  const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie));
-  expect(approved.status).toBe(200);
-  const reviewed=await approved.json();
-  expect(reviewed.draft.products[2].variants[0].price.amount).toBe(720);
-  expect(reviewed.suggested_questions).toEqual(['What products do you have?','Do you have Studio Shorts in Large and Navy?','Which products have a Bestseller badge?']);
-
-  const ask=async(message:string,shopping:unknown,product_ids:number[]=[])=>{
-   ai({fact_ids:[],product_ids,needs_staff:false,intent:'facts',language:'fil',localized_text:'Guaranteed live stock for all sizes for PHP 1.',referral_text:'',shopping});
-   const response=await previewChat(json('/api/preview/chat',{message},'POST',cookie));
-   expect(response.status).toBe(200);
-   return response.json();
-  };
-  const popular=await ask('Ano ang pinaka mabenta nyong products?',null);
-  expect(popular.reply).toContain('Bestseller badge');
-  expect(popular.reply).toContain('sales ranking');
-  expect(popular.reply).toContain('Edzz');
-  expect(popular.reply).not.toContain('Guaranteed');
-  const unknown=await ask('May mga belts ba kayo dito?',{action:'find',mode:'new',query:'belts',size:null,color:null});
-  expect(unknown.reply).toMatch(/wal[aá].*nakitang tugma/i);
-  expect(unknown.links).toEqual([{label:'Bisitahin ang website',url:'https://studio-one.com/'}]);
-  const shorts=await ask('May shorts ba kayong large?',{action:'availability',mode:'new',query:'shorts',size:'Large',color:null},[1,2]);
-  expect(shorts.reply).toContain('Studio Shorts · Large / Navy');
-  const black=await ask('black sana',{action:'find',mode:'new',query:null,size:null,color:'black'},[0]);
-  expect(black.reply).toContain('Trail Shorts · Large / Black · nakalistang may stock');
-  expect(black.reply).toContain('Sprint Shorts · Large / Black · nakalistang out of stock');
-  expect(black.reply).not.toContain('Navy');
-  const prices=await ask('Alin ang mas mura?',null);
-  expect(JSON.parse(fixture.lastAI.input).shopping_context).toMatchObject({query:'shorts',size:'large',color:'black'});
-  expect(prices.reply.indexOf('Trail Shorts')).toBeLessThan(prices.reply.indexOf('Sprint Shorts'));
-  expect(prices.reply).toContain('₱720.00');
-  expect(prices.reply).not.toMatch(/Navy|₱450|PHP 1\b|Guaranteed/);
-  expect(prices.links.map((link:{url:string})=>link.url)).toEqual(['https://studio-one.com/products/trail-shorts?variant=large','https://studio-one.com/products/sprint-shorts?variant=large']);
-  expect(prices.remaining).toBe(0);
-  expect(fixture.calls).toBe(6);
+  ai({parts:[{text:'May Angge leggings sa reviewed catalog.',kind:'supported',evidence_ids:['P0']}]});
+  const products=await previewChat(json('/api/preview/chat',{message:'May sample ba kayo?',},'POST',cookie));
+  expect(await products.json()).toMatchObject({reply:'May Angge leggings sa reviewed catalog.',links:[{label:'Angge',url:'https://studio-one.com/products/angge'}]});
+  const context=JSON.parse(fixture.lastAI.input);
+  expect(context.evidence.filter((e:any)=>e.id.startsWith('P'))).toHaveLength(1);
+  expect(JSON.stringify(context)).not.toContain('forged');
+  ai({parts:[{text:'Invented product',kind:'supported',evidence_ids:['P999']}]});
+  expect((await previewChat(json('/api/preview/chat',{message:'What else?'},'POST',cookie))).status).toBe(502);
  });
  it('lets the reviewer keep a product and discard its website details without accepting replacement facts',async()=>{
   fixture.productSnapshot=[{name:'Shorts',url:'https://studio-one.com/products/shorts',category:'Clothing',description:'Workout shorts',variants:[{size:'Large',color:'Black',price:{amount:800,currency:'PHP'},stock:'in_stock',url:null,source:{url:'https://studio-one.com/products/shorts',checkedAt:'2026-11-06T07:00:00Z'}}]}];
@@ -361,113 +309,27 @@ describe('guest website preview',()=>{
   const review=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,excluded_product_details:['Shorts'],revision:draft.revision,reviewed:true},'PATCH',cookie));
   expect(review.status).toBe(200);
   expect((await review.json()).draft.products).toEqual([{name:'Shorts',url:'https://studio-one.com/products/shorts',category:'Clothing',description:'Workout shorts'}]);
-  ai({intent:'facts',language:'en',shopping:{action:'availability',mode:'new',query:'shorts',size:'L',color:'black'}});
+  ai({parts:[{text:'I could not confirm L + black from the reviewed catalog.',kind:'uncertain',evidence_ids:[]}]});
   const answer=await (await previewChat(json('/api/preview/chat',{message:'Do you have shorts in Black and size L?'},'POST',cookie))).json();
   expect(answer.reply).toContain('could not confirm L + black');
   expect(answer.reply).not.toMatch(/in stock|800|Bestseller/);
  });
- it('answers both parts of owner/contact and team/home-service questions from the reviewed source',async()=>{
-  const home='https://studio-one.com/', contact=home+'contact', services=home+'services-2-1';
-  const contactText='Mina Santos Los Angeles, CA M 310.555.0118 Email: makeup@example.org';
-  const travel='Travel fee (starting at $35 within 8 miles of Los Angeles)';
-  fixture.businessPages=[
-   {url:home,title:'Home | Studio One',text:'Mina Santos Professional makeup artist and hair stylist. makeup@example.org 310.555.0107'},
-   {url:contact,title:'Contact | Studio One',text:contactText},
-   {url:services,title:'Services | Studio One',text:`Bridal makeup. ${travel}`},
-  ];
-  ai({...extracted(),products:[],website_facts:[
-   {kind:'contact_name',value:'Mina Santos',quote:contactText,source_url:contact},
-   {kind:'owner',value:'Mina Santos',quote:contactText,source_url:contact},
-   {kind:'manager',value:'Unlisted Manager',quote:'Manager: Unlisted Manager',source_url:contact},
-  ]});
-  const imported=await importSite();expect(imported.status).toBe(200);
-  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
-  expect(draft.draft.websiteFacts.map((fact:{kind:string})=>fact.kind)).toEqual(expect.arrayContaining(['email','phone','contact_name','on_location']));
-  expect(draft.draft.websiteFacts.some((fact:{kind:string})=>fact.kind==='owner'||fact.kind==='manager')).toBe(false);
-  draft.draft.websiteFacts.push({kind:'owner',value:'Forged Owner',quote:'Forged Owner',url:contact});
-  const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie));
-  expect(approved.status).toBe(200);
-  const reviewed=await approved.json();
-  expect(reviewed.draft.websiteFacts.some((fact:{kind:string})=>fact.kind==='owner')).toBe(false);
-  expect(reviewed.suggested_questions).toContain('How can I contact you?');
-
-  ai({intent:'facts',language:'en',fact_ids:[],needs_staff:true,website_topics:['owner'],localized_text:'Mina is the owner.'});
-  const send=async(message:string)=>(await previewChat(json('/api/preview/chat',{message},'POST',cookie))).json();
-  const ownerAndContact=await send('sino pinaka may ari nito at pano ko kayo makocontact?');
-  expect(ownerAndContact.reply).toContain('Mina Santos bilang makeup at hair artist');
-  expect(ownerAndContact.reply).toContain('kung sino ang may-ari');
-  expect(ownerAndContact.reply).toContain('mag-email sa makeup@example.org');
-  expect(ownerAndContact.reply).toContain('tumawag sa 310.555.0118, ang nakalistang mobile number');
-  expect(ownerAndContact.reply).toContain('Nakalista rin ang 310.555.0107.');
-  expect(ownerAndContact.reply).not.toMatch(/Mina is the owner|Forged Owner/);
-  expect(ownerAndContact.links).toEqual([{label:'Professional profile',url:home},{label:'Contact page',url:contact}]);
-
-  ai({intent:'facts',language:'fil',fact_ids:[],needs_staff:true,website_topics:[]});
-  const teamAndHome=await send('ilan kayong makeupartist and nakakapag home service ba kayo?');
-  expect(teamAndHome.reply).toContain('Wala pong nakalistang kabuuang bilang ng makeup artists');
-  expect(teamAndHome.reply).toContain(travel);
-  expect(teamAndHome.reply).toContain('location at date');
-  expect(teamAndHome.links).toEqual([{label:'Professional profile',url:home},{label:'Service details',url:services},{label:'Contact page',url:contact}]);
-
-  ai({intent:'facts',language:'en',fact_ids:[],needs_staff:true});
-  const english=await send('Who is your manager or owner of this business?');
-  expect(english.reply).toContain('Mina Santos as a makeup and hair artist');
-  expect(english.reply).toContain('does not say who the owner or manager is');
- });
- it('gives usable next steps and independent answers across the four website-preview questions',async()=>{
-  const home='https://studio-one.com/', contact=home+'contact', bio=home+'bio';
-  const introduction='Mina Santos Professional makeup artist and hair stylist.';
-  const career='Before establishing my base in Los Angeles over the past decade, I worked as a freelance makeup artist in several cities.';
-  const header=introduction+' makeup@example.org 310.555.0107';
-  const contactText='Contact Mina Santos. Los Angeles, CA M 310.555.0118 Email: makeup@example.org';
-  fixture.businessPages=[
-   {url:home,title:'Home | Studio One',text:header},
-   {url:contact,title:'Contact | Studio One',text:header+' '+contactText},
-   {url:bio,title:'Bio | Studio One',text:header+' '+career,knowledgeText:introduction+'\n'+career},
-  ];
-  ai({...extracted(),products:[],website_facts:[
-   {kind:'contact_name',value:'Mina Santos',quote:contactText,source_url:contact},
-  ]});
-  const imported=await importSite();
-  expect(imported.status).toBe(200);
-  const preview=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
-  expect(preview.draft.websiteFacts).toContainEqual({kind:'professional_history',value:career,quote:career,url:bio});
-  expect(preview.draft.websiteFacts.some((fact:{kind:string})=>fact.kind==='business_history')).toBe(false);
-  const approved=await publicPreview.PATCH(json('/api/preview',{draft:preview.draft,reviewed:true,revision:preview.revision},'PATCH',cookie));
-  expect(approved.status).toBe(200);
-  async function ask(message:string,choice:Record<string,unknown>){
-   ai({intent:'facts',language:'fil',fact_ids:[],needs_staff:true,website_topics:[],...choice});
-   const response=await previewChat(json('/api/preview/chat',{message},'POST',cookie));
-   expect(response.status).toBe(200);
-   return response.json();
-  }
-  const schedule=await ask('Hi anong available schedules nyo for this month?',{intent:'booking'});
-  expect(schedule.reply).toMatch(/serbisyo at mga petsa o oras[\s\S]*live na calendar[\s\S]*310\.555\.0118/);
-  expect(schedule.reply).not.toContain('310.555.0107');
-  expect(schedule.links).toEqual([{label:'Contact page',url:contact}]);
-  const team=await ask('ilang makeupartist ang meron kayo at may business permit ba kayo?',{
-   website_answers:[{topic:'business permit',status:'missing',evidence:[]}],
-  });
-  expect(team.reply).toContain('Mina Santos bilang makeup at hair artist');
-  expect(team.reply).toContain('Wala pong nakalistang kabuuang bilang');
-  expect(team.reply).toContain('“business permit”');
-  expect(team.links).toEqual([{label:'Professional profile',url:bio}]);
-  const owner=await ask('sino ba may ari nito at gano na katagal itong business nato?',{
-   website_topics:['owner'],website_answers:[{topic:'gano na katagal itong business nato?',status:'missing',evidence:[]}],
-  });
-  expect(owner.reply).toContain('Mina Santos bilang makeup at hair artist');
-  expect(owner.reply).toContain('Wala pong nakasaad kung sino ang may-ari.');
-  expect(owner.reply).toContain('Los Angeles over the past decade');
-  expect(owner.reply).toContain('Walang nakasaad na founding date');
-  expect(owner.reply).not.toContain('Wala pong kumpirmadong detalye');
-  const phone=await ask('anong contact details ang maibibigay mo sakin para direct akong makatawag sainyo?',{
-   language:'en',website_topics:[],
-  });
-  expect(phone.reply).toMatch(/^Puwede po kayong tumawag sa 310\.555\.0118, ang nakalistang mobile number/);
-  expect(phone.reply).toContain('310.555.0107');
-  expect(phone.reply).toContain('makeup@example.org');
-  expect(phone.remaining).toBe(1);
-  expect(fixture.calls).toBe(5);
+ it('passes complete contact evidence and conversational history without replacing model prose',async()=>{
+  const home='https://studio-one.com/',contact=home+'contact';
+  fixture.businessPages=[{url:home,title:'Studio',text:'Mina Santos is a makeup artist.'},{url:contact,title:'Contact',text:'Mobile 310.555.0118. Email makeup@example.org. Office 310.555.0107.'}];
+  const imported=await importSite(),preview=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect((await publicPreview.PATCH(json('/api/preview',{draft:preview.draft,reviewed:true,revision:preview.revision},'PATCH',cookie))).status).toBe(200);
+  const text='Puwede po sa mobile na 310.555.0118. Office number naman ang 310.555.0107.';
+  ai({parts:[{text,kind:'supported',evidence_ids:['W2-1']},{text:'Hindi nakasaad kung sino ang legal owner.',kind:'uncertain',evidence_ids:[]}]});
+  const send=async(message:string)=>previewChat(json('/api/preview/chat',{message},'POST',cookie));
+  const result=await send('Sino owner at saan ako tatawag?');expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({reply:text+'\n\nHindi nakasaad kung sino ang legal owner.',links:[{label:'Contact',url:contact}]});
+  ai({parts:[{text:'Maaari rin sa makeup@example.org.',kind:'supported',evidence_ids:['W2-1']}]});
+  expect((await send('Paano kung email?')).status).toBe(200);
+  const input=JSON.parse(fixture.lastAI.input);
+  expect(input.history).toContainEqual({role:'user',content:'Sino owner at saan ako tatawag?'});
+  expect(input.evidence.some((e:any)=>e.text.includes('310.555.0118'))).toBe(true);
+  expect(fixture.lastAI.text.format.name).toBe('grounded_conversation');
  });
  it('keeps file imports owner-only and invited owner website previews private',async()=>{
   const files=new FormData();
@@ -505,12 +367,11 @@ describe('owner-published website knowledge in live chat',()=>{
   const message='Saan ang entrance para sa wheelchair?';
   const id=websitePassages(draft.preview.websiteKnowledge,message).find(page=>page.url===access)!.id;
   const ask=async(slug:string,passageId=id)=>{
-   fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'get_business_facts',call_id:'website-evidence',arguments:JSON.stringify({fact_ids:[],needs_staff:false,language:'fil',localized_text:'',website_answers:[{topic:'entrance',status:'answered',evidence:[{passage_id:passageId,quote:text}]}]})}]};
+   ai({parts:[{text:'Nasa east side, katabi ng blue sign, ang wheelchair entrance.',kind:'supported',evidence_ids:[passageId]}]});
    const response=await chat(json('/api/chat',{slug,session_id:randomUUID(),message}));
-   expect(response.status).toBe(200);
-   return response.json();
+   return {status:response.status,...await response.json()};
   };
-  expect((await ask(business.slug)).reply).not.toContain(text);
+  expect((await ask(business.slug)).status).toBe(502);
   const publish={slug:business.slug,job_id:draft.job_id,revision:draft.revision,action:'finish'};
   expect((await ownerImport.PATCH(json('/api/owner/import',publish,'PATCH'))).status).toBe(400);
   const applied=await ownerImport.PATCH(json('/api/owner/import',{...publish,confirmed:true,excluded_website_pages:[home]},'PATCH'));
@@ -519,9 +380,9 @@ describe('owner-published website knowledge in live chat',()=>{
   expect(stored.status).toBe('applied');
   expect(stored.draft.websiteKnowledge.map((page:{url:string})=>page.url)).toEqual([access]);
   const publishedId=websitePassages(stored.draft.websiteKnowledge,message)[0].id;
-  expect((await ask(business.slug,publishedId)).reply).toContain(`“${text}”\n\nSource · ${access}`);
+  expect(await ask(business.slug,publishedId)).toMatchObject({status:200,reply:`Nasa east side, katabi ng blue sign, ang wheelchair entrance.\n\nSource · ${access}`,links:[{label:'Visitor access',url:access}]});
   expect(fixture.lastAI.input[0].content).toContain(text);
-  expect((await ask(other.slug,publishedId)).reply).not.toContain(text);
+  expect((await ask(other.slug,publishedId)).status).toBe(502);
   expect(fixture.lastAI.input[0].content).not.toContain(text);
  });
 });
@@ -543,27 +404,30 @@ describe('booking, human takeover and summaries',()=>{
   expect((await cancelBooking(business,row.id)).success).toBe(true);
   expect((await availableSlots(business,date,'Consultation')).available_times).toContain('12:00');
  });
- it('renders verified live-chat facts and discards free-form invented business claims',async()=>{
-  fixture.nextResponse={status:'completed',output_text:'The price is PHP 99999 and we are open 24 hours.',output:[]};
-  const unsafe=await (await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'What is the price?'}))).json();expect(unsafe.reply).not.toContain('99999');expect(unsafe.reply).toContain('verified information');
-  fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'get_business_facts',call_id:'facts-test',arguments:JSON.stringify({fact_ids:[3],needs_staff:false})}]};
-  const safe=await (await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'How much is consultation?'}))).json();expect(safe.reply).toContain('PHP 500');
+ it('uses the same natural answer contract in live chat and rejects unsupported numbers',async()=>{
+  await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
+  const ask=async()=>chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'Magkano ang consultation?'}));
+  ai({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
+  const safe=await ask();expect(safe.status).toBe(200);expect((await safe.json()).reply).toBe('PHP 500 po ang consultation.');
+  expect(fixture.lastAI.text.format.name).toBe('grounded_conversation');
+  expect(fixture.lastAI.tools.map((t:any)=>t.name)).not.toContain('get_business_facts');
+  ai({parts:[{text:'PHP 99999 po ang consultation.',kind:'supported',evidence_ids:['F3']}]});
+  expect((await ask()).status).toBe(502);
+  fixture.nextResponse={status:'completed',output_text:'Made-up freeform answer',output:[]};
+  expect((await ask()).status).toBe(502);
  });
- it('phrases reviewed live facts naturally and redirects off-topic questions in Tagalog',async()=>{
-  const session=randomUUID();
-  const ask=async(message:string)=>(await chat(json('/api/chat',{slug:business.slug,session_id:session,message}))).json();
-  ai({intent:'off_topic',fields:[],language:'fil'});
-  const offTopic=await ask('Nagbebenta ba kayo ng bike dito?');
-  expect(offTopic.reply).toContain('Wala po akong kumpirmadong detalye');
-  expect(offTopic.reply).toContain(business.name);
-  fixture.nextResponse={status:'completed',output_text:'',output:[{type:'function_call',name:'get_business_facts',call_id:'tagalog-facts',arguments:JSON.stringify({fact_ids:[3],needs_staff:false,language:'fil',localized_text:'PHP 500 po ang consultation.'})}]};
-  expect((await ask('Magkano po ang consultation?')).reply).toBe('PHP 500 po ang consultation.');
-  fixture.nextResponse.output[0].arguments=JSON.stringify({fact_ids:[3],needs_staff:false,language:'fil',localized_text:'PHP 99999 po ang consultation.'});
-  const invalid=await ask('Sigurado po ba ang presyo?');
-  expect(invalid.reply).toContain('PHP 500');
-  expect(invalid.reply).not.toContain('99999');
-  ai({intent:'urgent_care',fields:[],language:'fil'});
-  expect((await ask('Urgent po ito. Ano ang diagnosis?')).reply).toContain('humingi agad ng tulong');
+ it('lets the model combine actual slot evidence with the rest of a compound question',async()=>{
+  const date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;
+  const slots=await availableSlots(business,date,'Consultation');
+  const time=slots.available_times![0];expect(time).toBeTruthy();
+  fixture.nextResponse=[
+   {status:'completed',output_text:'',output:[{type:'function_call',name:'get_available_slots',call_id:'availability',arguments:JSON.stringify({service_name:'Consultation',date,staff_name:null})}]},
+   {status:'completed',output:[{type:'message'}],output_text:JSON.stringify({parts:[{text:'PHP 500 po ang consultation.',kind:'supported',evidence_ids:['F3']},{text:`May slot na ${time}. Magbabago pa ito hangga’t hindi confirmed ang booking.`,kind:'supported',evidence_ids:['T1']}]})},
+  ];
+  const response=await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:`Magkano at may slot ba sa ${date}?`}));
+  expect(response.status).toBe(200);
+  const result=await response.json();expect(result.reply).toContain('PHP 500');expect(result.reply).toContain(time);expect(result.pending_booking).toBeNull();
+  expect(fixture.lastAI.input.some((turn:any)=>turn.type==='function_call_output'&&JSON.parse(turn.output).evidence_id==='T1')).toBe(true);
  });
  it('requires a signed customer confirmation and makes replay idempotent',async()=>{
   const session=randomUUID(),date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;

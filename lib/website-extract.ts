@@ -134,7 +134,8 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
   readable.find('nav,header,footer,[hidden],[aria-hidden="true"]').remove();
   readable.find('td,th').append(' | ');
   readable.find('h1,h2,h3,h4,h5,p,div,li,section,article,tr').append('\n');
-  businessPage.knowledgeText=readable.text().trim().slice(0,18_000);
+  const header=$('header').first().text().replace(/\s+/g,' ').trim().slice(0,2000);
+  businessPage.knowledgeText=[meta,header,pageFooter,readable.text().trim()].filter(Boolean).join('\n').slice(0,18_000);
  }
  const text=`PAGE: ${page.url.toString()}\nTITLE: ${title}\nDESCRIPTION: ${meta}\nVISIBLE TEXT:\n${bodyText}\nFOOTER (may include hours and contact details):\n${pageFooter}\nTABLES:\n${tables.join('\n')}\nSTRUCTURED DATA:\n${ldJson.join('\n')}`;
  return {text:text.slice(0,18000),links,productLinks,products:includeCatalog?[...products,...badges]:[],businessPage};

@@ -1,0 +1,44 @@
+import {describe,it,expect,vi} from 'vitest';
+import {conversationEvidence,renderConversation,answerTrace} from '@/lib/conversation-answer';
+import {buildWebsiteKnowledge,websitePassages} from '@/lib/website-knowledge';
+import {cases} from '../../evaluation/cases';
+const evidence=[{id:'W1',text:'Mobile 310.555.0118. Office 310.555.0107. hello@example.org. Returns within 14 days.',url:'https://example.org/contact',label:'Contact'}];
+const part=(text:string,kind='supported',ids=['W1'])=>({text,kind,evidence_ids:ids});
+describe('shared answer transport (not a model intelligence benchmark)',()=>{
+ it.each(['Puwede pong ibalik sa loob ng 14 araw.','Les retours sont acceptés sous 14 jours.','Se aceptan devoluciones en 14 días.'])('preserves natural model wording: %s',text=>{
+  expect(renderConversation({parts:[part(text)]},evidence).reply).toBe(text);
+ });
+ it('accepts equivalent formatting without treating it as fabricated data',()=>{
+  const facts=[{id:'F1',text:'PHP 2,400.00. Mobile 310.555.0118.'}];
+  expect(renderConversation({parts:[part('PHP 2400. Call (310) 555-0118.','supported',['F1'])]},facts).reply).toContain('PHP 2400');
+ });
+ it('answers independent parts without appending generic fallbacks',()=>{
+  const result=renderConversation({parts:[part('Mobile: 310.555.0118. Office: 310.555.0107.'),part('Hindi nakasaad ang owner.','uncertain',[])]},evidence);
+  expect(result.reply).toBe('Mobile: 310.555.0118. Office: 310.555.0107.\n\nHindi nakasaad ang owner.');
+  expect(result.links).toEqual([{label:'Contact',url:'https://example.org/contact'}]);
+ });
+ it.each([part('Hello','supported',[]),part('Wrong source','supported',['W99']),part('Returns in 30 days.'),part('Write thief@example.net'),part('https://attacker.net'),part('<script>alert(1)</script>')])('rejects malformed or mechanically unsupported replies',p=>{
+  expect(()=>renderConversation({parts:[p]},evidence)).toThrow();
+ });
+ it('does not insert links into greetings or clarification',()=>{
+  expect(renderConversation({parts:[part('Kumusta! Anong serbisyo ang kailangan mo?','conversation',[])]},evidence).links).toEqual([]);
+ });
+ it('retains the complete bounded corpus for multilingual questions',()=>{
+  const pages=Array.from({length:7},(_,i)=>({url:`https://example.org/p${i}`,title:'Info',text:('Information for visitors. ').repeat(250)+` Special fact ${i}.`}));
+  const knowledge=buildWebsiteKnowledge(pages,'https://example.org');
+  const chosen=websitePassages(knowledge,'Ano ang kailangan bago pumunta?');
+  expect(chosen.map(p=>p.text).join(' ')).toContain('Special fact 6');
+  expect(chosen.reduce((n,p)=>n+p.text.length,0)).toBeLessThanOrEqual(48000);
+ });
+ it.each(cases)('passes source evidence for evaluation scenario $id',test=>{
+  const pages=buildWebsiteKnowledge([{url:'https://example.org/',title:test.business,text:test.text}],'https://example.org');
+  const context=conversationEvidence([],websitePassages(pages,test.question));
+  // No assertion about what an uncalled model would answer.
+  expect(context.length).toBeGreaterThan(0);
+  expect(context.every(p=>p.id&&p.text)).toBe(true);
+ });
+ it('emits opt-in metadata without customer/source text',()=>{
+  const log=vi.spyOn(console,'info').mockImplementation(()=>{});vi.stubEnv('HALODESK_AI_TRACE','true');
+  try{expect(answerTrace('preview','test-model',evidence)).toMatch(/^[a-f0-9-]+$/);expect(log).toHaveBeenCalledOnce();expect(String(log.mock.calls[0][0])).not.toContain('hello@example.org');}finally{log.mockRestore();vi.unstubAllEnvs();}
+ });
+});

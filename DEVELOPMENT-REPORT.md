@@ -1,3 +1,5 @@
+> Current changes and validation: [RELIABILITY-v0.8.3.md](RELIABILITY-v0.8.3.md). The report below is historical.
+
 # HaloDesk development report — 5 November 2026
 
 ## Scope and inspection

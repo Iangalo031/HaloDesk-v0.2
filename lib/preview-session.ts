@@ -2,9 +2,8 @@ import {db} from './db';
 import {hashToken,RequestError} from './request-security';
 import type {PreviewDraft} from './preview-catalog';
 import {getOwner} from './owner-auth';
-import type {ShoppingContext} from './preview-shopping';
 export const PREVIEW_COOKIE='halodesk_preview';
-type PreviewMessage={role:'user'|'assistant';content:string;shopping?:ShoppingContext|null};
+type PreviewMessage={role:'user'|'assistant';content:string;shopping?:unknown};
 export type PreviewSession={id:string;draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;messages:PreviewMessage[];requests:number;expires_at:string;owner_user_id?:string|null;facebook_page_id?:string|null;workspace_business_id?:string|null};
 export async function getPreview(request:Request):Promise<PreviewSession>{
  const cookie=request.headers.get('cookie')||'';

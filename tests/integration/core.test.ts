@@ -1,8 +1,8 @@
 import {describe,it,expect,vi} from 'vitest';
 import {monthCalendar} from '@/lib/calendar';
 import {validateImport,isBookableImport} from '@/lib/import-draft';
-import {verifiedFacts,renderVerifiedReply} from '@/lib/verified-facts';
-import {renderPreviewReply} from '@/lib/preview-reply';
+import {verifiedFacts} from '@/lib/verified-facts';
+import {conversationEvidence,renderConversation} from '@/lib/conversation-answer';
 import {validatePublicWebsiteUrl,isPublicIPv4} from '@/lib/website-safety';
 import {boundedJson,isSameOrigin} from '@/lib/request-security';
 import {bookingIntent,confirmedBooking} from '@/lib/booking-confirmation';
@@ -17,20 +17,13 @@ describe('source facts and security boundaries',()=>{
   for(const source of [{},{price:0},{price:100,duration_minutes:30},{price:100,duration_minutes:30,currency:'ZZZ'},{price:100,duration_minutes:30,currency:'PHP',price_mode:'starts_at'}])expect(isBookableImport(draft(source).services[0])).toBe(false);
   expect(isBookableImport(draft({price:0,duration_minutes:30,currency:'PHP'}).services[0])).toBe(true);
  });
- it('renders only server-known facts, rejects invented IDs, and never claims preview availability',()=>{
-  const facts=verifiedFacts(draft({price:100,duration_minutes:30,currency:'PHP'}));
-  expect(renderVerifiedReply(facts,[8888],false,'facts')).toContain('don’t have verified');
-  const reply=renderVerifiedReply(facts,[1],false,'facts');expect(reply).toContain('PHP 100');expect(reply).not.toContain('8888');
-  expect(renderVerifiedReply(facts,[1],false,'booking')).toContain('cannot check live availability');
-  expect(renderVerifiedReply(facts,[],false,'human')).toContain('No staff member has been contacted');
- });
- it('localizes reviewed facts while rejecting fabricated numbers and model-generated URLs',()=>{
-  const facts=[{id:1,text:'Returns within 14 days.'}];
-  const pick={fact_ids:[1],needs_staff:false,intent:'facts',language:'fil'};
-  expect(renderPreviewReply(facts,[],null,{...pick,localized_text:'Puwede po kayong mag-return sa loob ng 14 araw.'}).reply).toContain('14 araw');
-  expect(renderPreviewReply(facts,[],null,{...pick,localized_text:'Puwede po sa loob ng 30 araw.'}).reply).toBe('Returns within 14 days.');
-  expect(renderPreviewReply(facts,[],null,{...pick,localized_text:'Tingnan ang https://unknown.com.'}).reply).toBe('Returns within 14 days.');
-  expect(renderPreviewReply(facts,[],null,{...pick,language:'other',localized_text:'Les retours sont possibles dans un délai de 14 jours.'}).reply).toContain('14 jours');
+ it('keeps fact provenance and rejects fabricated references, numbers and links',()=>{
+  const evidence=conversationEvidence(verifiedFacts(draft({price:100,duration_minutes:30,currency:'PHP'})),[]);
+  const answer=(text:string,ids:string[])=>renderConversation({parts:[{text,kind:'supported',evidence_ids:ids}]},evidence);
+  expect(answer('PHP 100 po ang consultation.',['F1']).reply).toBe('PHP 100 po ang consultation.');
+  expect(()=>answer('PHP 8888 po.',['F1'])).toThrow();
+  expect(()=>answer('PHP 100 po.',['F8888'])).toThrow();
+  expect(()=>answer('Visit https://unknown.com',['F1'])).toThrow();
  });
  it('blocks Facebook direct and redirect targets plus encoded/private IP addresses',()=>{
   for(const u of ['https://m.facebook.com/my-page','https://fb.me/hello','http://0x7f000001','http://2130706433','https://a.local','http://[::ffff:127.0.0.1]','https://user:pass@shop.com'])expect(()=>validatePublicWebsiteUrl(u)).toThrow();
