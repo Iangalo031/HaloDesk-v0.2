@@ -1,4 +1,6 @@
-> **Current v0.8.8.** See [UPGRADE-v0.8.8.md](UPGRADE-v0.8.8.md) to try reviewed product photos in preview and live chat.
+> **Current v0.8.9.** See [UPGRADE-v0.8.9.md](UPGRADE-v0.8.9.md) for reviewed gallery links and readable service replies.
+
+> **v0.8.8.** See [UPGRADE-v0.8.8.md](UPGRADE-v0.8.8.md) to try reviewed product photos in preview and live chat.
 
 > **v0.8.7.** See [UPGRADE-v0.8.7.md](UPGRADE-v0.8.7.md) for receptionist presets, the owner and preview flows, and the v0.8.6 comparison.
 

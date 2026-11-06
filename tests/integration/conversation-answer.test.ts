@@ -17,8 +17,33 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
   expect(result.reply).toBe('Mobile: 310.555.0118. Office: 310.555.0107.\n\nHindi nakasaad ang owner.');
   expect(result.links).toEqual([{label:'Contact',url:'https://example.org/contact'}]);
  });
- it.each([part('Hello','supported',[]),part('Wrong source','supported',['W99']),part('Returns in 30 days.'),part('Write thief@example.net'),part('https://attacker.net'),part('<script>alert(1)</script>')])('rejects malformed or mechanically unsupported replies',p=>{
+ it.each([part('Hello','supported',[]),part('Wrong source','supported',['W99']),part('Returns in 30 days.'),part('Write thief@example.net'),part('<script>alert(1)</script>')])('rejects malformed or mechanically unsupported replies',p=>{
   expect(()=>renderConversation({parts:[p]},evidence)).toThrow();
+ });
+ it('preserves an answer with raw, Markdown and HTML links and only supplies cited destinations',()=>{
+  const galleries=[
+   {id:'W1',text:'Beauty gallery. Daytime and bridal makeup samples.',url:'https://example.org/beauty',label:'Beauty'},
+   {id:'W2',text:'Editorial gallery. Makeup samples for photoshoots.',url:'https://example.org/editorial',label:'Editorial'},
+   {id:'W3',text:'Creative makeup.',url:'https://example.org/creative',label:'Creative'},
+  ];
+  const reply='Oo! Heto ang sample looks 💄\n\n- [Beauty gallery](https://example.org/beauty)\n- <a href="https://unreviewed.net/2026">Editorial gallery</a>\n- https://unreviewed.net/2027.';
+  expect(renderConversation({parts:[part(reply,'supported',['W1','W2'])]},galleries)).toEqual({
+   reply:'Oo! Heto ang sample looks 💄\n\n- Beauty gallery\n- Editorial gallery',
+   links:[{label:'Beauty',url:'https://example.org/beauty'},{label:'Editorial',url:'https://example.org/editorial'}],
+  });
+ });
+ it('recovers from a link-only reply without using a model-authored destination',()=>{
+  expect(renderConversation({parts:[part('<https://unreviewed.net/2026>')]},evidence))
+   .toEqual({reply:'You can open the reviewed pages below.',links:[{label:'Contact',url:'https://example.org/contact'}]});
+  expect(renderConversation({parts:[part('https://unreviewed.net/2026','uncertain',[])]},evidence))
+   .toEqual({reply:'I don’t have a reviewed link to share for that.',links:[]});
+ });
+ it('validates the remaining facts and preserves a reviewed email whose domain starts with www',()=>{
+  const facts=[{id:'W1',text:'Email bookings@www.example.org. Returns within 14 days.'}];
+  expect(renderConversation({parts:[part('Email bookings@www.example.org. (https://example.org/contact)')]},facts).reply)
+   .toBe('Email bookings@www.example.org.');
+  expect(()=>renderConversation({parts:[part('Returns in 30 days. https://example.org/30')]},facts))
+   .toThrow('unsupported number');
  });
  it('does not insert links into greetings or clarification',()=>{
   expect(renderConversation({parts:[part('Kumusta! Anong serbisyo ang kailangan mo?','conversation',[])]},evidence).links).toEqual([]);

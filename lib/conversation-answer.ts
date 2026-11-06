@@ -81,9 +81,26 @@ export function conversationEvidence(facts:VerifiedFact[],passages:WebsitePassag
   ...facts.map(f=>({id:`F${f.id}`,text:f.text})),
   ...profile.map((fact,index)=>({id:`B${index}`,text:JSON.stringify(fact),url:fact.url,label:'Business details'})),
   ...productEvidence(products,focus),
-  ...passages.map(p=>({id:p.id,text:p.text,url:p.url,label:p.title})),
+  ...passages.map(p=>({id:p.id,text:p.text,url:p.url,label:p.title.split(/\s+\|\s+/,1)[0].trim()||p.title})),
  ];
 }
+
+// Model-authored destinations never reach the message renderer. Keep the
+// human-readable label and let cited evidence supply the clickable links.
+function cleanReplyText(value:string) {
+ return value
+  .replace(/\\([*_])/g,'$1')
+  .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__/g,'$1$2')
+  .replace(/<\/?a(?:\s+[^<>]*)?>|<img(?:\s+[^<>]*)?>/gi,'')
+  .replace(/!?\[((?:\\.|[^\]\\\r\n])*)\]\((?:[^()\r\n]|\([^()\r\n]*\))*\)/g,'$1')
+  .replace(/<((?:https?:\/\/|www\.)[^\s<>]+)>/gi,'$1')
+  .replace(/\([ \t]*(?:https?:\/\/|www\.)[^\s<>()]+[ \t]*\)/gi,'')
+  .replace(/(?:https?:|(?<![\p{L}\p{N}@._-])www\.)[^\s<>"'[\]{}]+/giu,address=>address.match(/[.,;:!?]+$/)?.[0]??'')
+  .replace(/[ \t]+([.,!?])/g,'$1')
+  .replace(/^[ \t]*(?:[-•*](?:[ \t]+✅)?|✅|\d{1,2}[.)])?[ \t]*[.,;:!?]*[ \t]*$/gm,'')
+  .trim();
+}
+
 const numericTokens=(s:string):string[]=>(s.match(/\d+(?:[.,:]\d+)*/g)??[]).map(n=>{
  if(n.includes(':'))return n;
  const value=Number(n.replace(/,/g,''));return Number.isFinite(value)?String(value):n;
@@ -121,11 +138,11 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
   if(p.kind==='supported'&&!sources.length)throw new RequestError('The AI reply did not include its evidence. Please try again.',502,'MISSING_AI_EVIDENCE');
   // Mechanical checks do not pretend to verify whether a citation entails a sentence.
   const support=sources.map((s:Evidence)=>s.text).join('\n');
-  if(/https?:\/\/|www\.|<[^>]+>/i.test(p.text))throw new RequestError('The AI reply contained an unvalidated link.',502,'INVALID_AI_LINK');
-  const emails=p.text.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi)??[];
+  const text=cleanReplyText(p.text);
+  if(/<[^>]+>/.test(text))throw new RequestError('The AI reply could not be read. Please try again.',502,'INVALID_AI_REPLY');
+  const emails=text.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi)??[];
   if(emails.some((email:string)=>!support.includes(email)))throw new RequestError('The AI reply contained an unsupported contact.',502,'INVALID_AI_EVIDENCE');
-  if(p.kind==='supported'&&!supportedNumbers(p.text,support))throw new RequestError('The AI reply contained an unsupported number.',502,'INVALID_AI_EVIDENCE');
-  const text=p.text.trim().replace(/\\([*_])/g,'$1').replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__/g,'$1$2');
+  if(p.kind==='supported'&&!supportedNumbers(text,support))throw new RequestError('The AI reply contained an unsupported number.',502,'INVALID_AI_EVIDENCE');
   const mentions:{start:number;end:number;url:string;id:string}[]=[];
   // Match longer product names first so "Court Shorts" is not linked as "Court".
   const candidates=(sources as Evidence[]).filter(s=>s.id.startsWith('P')&&s.label&&s.url).sort((a,b)=>b.label!.length-a.label!.length);
@@ -151,15 +168,15 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
   for(const mention of mentions.reverse()){
    linked=linked.slice(0,mention.start)+messageLink(text.slice(mention.start,mention.end),mention.url)+linked.slice(mention.end);
   }
-  texts.push(linked);
+  if(linked)texts.push(linked);
   for(const source of sources)if(source.url){try{
    const url=validatePublicWebsiteUrl(source.url).href,product=source.id.startsWith('P');
    if(!links.has(url)||product)links.set(url,{label:source.label||'Source',url,product});
   }catch{}}
  }
- const reply=texts.join('\n\n');
- if(reply.length>6000)throw new RequestError('The AI reply was too long. Please try again.',502,'INVALID_AI_REPLY');
  const orderedLinks=[...links.values()].filter(link=>!inlined.has(link.url)).sort((a,b)=>Number(b.product)-Number(a.product)).slice(0,4);
+ const reply=texts.join('\n\n')||(orderedLinks.length?'You can open the reviewed pages below.':'I don’t have a reviewed link to share for that.');
+ if(reply.length>6000)throw new RequestError('The AI reply was too long. Please try again.',502,'INVALID_AI_REPLY');
  const cards=normalizeProductCards(selectedCards);
  return {reply,links:orderedLinks.map(({label,url})=>({label,url})),...(cards.some(card=>card.photo)?{product_cards:cards}:{})};
 }

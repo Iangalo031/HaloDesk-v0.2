@@ -104,6 +104,29 @@ describe('shared message presentation',()=>{
   expect(dom.querySelectorAll('p')).toHaveLength(1);
   expect(dom.querySelectorAll('ul,ol,table,h1,h2,h3,a')).toHaveLength(0);
  });
+ it('renders optional checklists and service emojis consistently in preview and live chat',()=>{
+  const reply='Hi! Heto ang makeup services namin 💄\n\n✅ Basic Daytime Makeup ☀️\n- ✅ Glamour Makeup\n✅ Bridal Makeup\n\nMay occasion ka bang pinaghahandaan?';
+  const dom=document.createElement('div');renderAssistantMessage(dom,reply);
+  const react=document.createElement('div');react.innerHTML=renderToStaticMarkup(<AssistantMessage content={reply}/>);
+  expect(dom.innerHTML).toBe(react.innerHTML);
+  expect(dom.querySelectorAll('ul.hd-answer-checklist[role="list"]')).toHaveLength(1);
+  expect([...dom.querySelectorAll('li')].map(item=>item.textContent)).toEqual([
+   '✅ Basic Daytime Makeup ☀️','✅ Glamour Makeup','✅ Bridal Makeup',
+  ]);
+  expect(dom.querySelector('p:last-child')?.textContent).toBe('May occasion ka bang pinaghahandaan?');
+  expect(messagePlainText(reply)).toContain('✅ Glamour Makeup');
+ });
+ it('renders only reviewed gallery anchors after stripping model markup',()=>{
+  const gallery='https://example.org/beauty';
+  const reply='May samples sa [Beauty Gallery](https://unreviewed.org/work). ✨\n\n- [More looks](javascript:alert(1))\n<img src="https://unreviewed.org/photo.jpg">';
+  const result=renderConversation({parts:[part(reply,['W1'])]},[{id:'W1',url:gallery,label:'Beauty Gallery',text:'Sample looks'}]);
+  const dom=document.createElement('div');renderAssistantMessage(dom,result.reply,result.links);
+  expect(dom.querySelectorAll('a')).toHaveLength(1);
+  expect(dom.querySelector('.hd-answer-sources a')?.getAttribute('href')).toBe(gallery);
+  expect(dom.querySelector('img,script')).toBeNull();
+  expect(dom.textContent).not.toMatch(/unreviewed\.org|javascript:|<img/);
+  expect(dom.querySelector('p')?.textContent).toBe('May samples sa Beauty Gallery. ✨');
+ });
  it('treats HTML and unsafe link syntax as text and discards unsafe source links',()=>{
   const malicious='<img src=x onerror=alert(1)> [Click](javascript:alert) [Other](data:text/html,hello)';
   const dom=document.createElement('div');renderAssistantMessage(dom,malicious,[

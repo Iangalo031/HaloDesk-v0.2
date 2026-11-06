@@ -5,7 +5,7 @@ export type MessageLink = {label: string; url: string};
 export type MessageSpan = {text: string; url?: string};
 export type MessageBlock =
   | {kind: 'paragraph'; spans: MessageSpan[]}
-  | {kind: 'list'; ordered: boolean; start: number; items: MessageSpan[][]};
+  | {kind: 'list'; ordered: boolean; checked: boolean; start: number; items: MessageSpan[][]};
 
 export function messageUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || /[\s<>\\]/.test(value)) return;
@@ -62,13 +62,16 @@ export function messagePresentation(content: string, links: MessageLink[] = [], 
       continue;
     }
     if (!line.trim()) { flush(); continue; }
-    const bullet = line.match(/^ {0,3}(?:[-•*]|(\d{1,2})[.)])\s+(.+)$/);
+    const bullet = line.match(/^ {0,3}(?:(?:[-•*][ \t]+)?(✅)|[-•*]|(\d{1,2})[.)])[ \t]+(.+)$/);
     if (bullet) {
       flush();
-      const ordered = !!bullet[1], start = Number(bullet[1] || 1), previous = blocks.at(-1);
-      if (previous?.kind === 'list' && previous.ordered === ordered && (!ordered || start === previous.start + previous.items.length)) {
-        previous.items.push(inlineSpans(bullet[2]));
-      } else blocks.push({kind: 'list', ordered, start, items: [inlineSpans(bullet[2])]});
+      const checked = !!bullet[1], ordered = !!bullet[2], start = Number(bullet[2] || 1);
+      const item = inlineSpans((checked ? '✅ ' : '') + bullet[3]);
+      const previous = blocks.at(-1);
+      if (previous?.kind === 'list' && previous.checked === checked && previous.ordered === ordered &&
+          (!ordered || start === previous.start + previous.items.length)) {
+        previous.items.push(item);
+      } else blocks.push({kind: 'list', ordered, checked, start, items: [item]});
     } else paragraph.push(line);
   }
   flush();
@@ -89,7 +92,10 @@ export function messagePresentation(content: string, links: MessageLink[] = [], 
 export function messagePlainText(content: string): string {
   return messagePresentation(content).blocks.map(block => block.kind === 'paragraph'
     ? block.spans.map(span => span.text).join('')
-    : block.items.map((item, index) => `${block.ordered ? `${block.start + index}.` : '-'} ${item.map(span => span.text).join('')}`).join('\n')
+    : block.items.map((item, index) => {
+      const prefix = block.ordered ? `${block.start + index}. ` : block.checked ? '' : '- ';
+      return prefix + item.map(span => span.text).join('');
+    }).join('\n')
   ).join('\n\n');
 }
 
@@ -175,6 +181,10 @@ export function renderAssistantMessage(element: HTMLElement, content: string, li
     } else {
       const list = doc.createElement(block.ordered ? 'ol' : 'ul');
       if (block.ordered) list.setAttribute('start', String(block.start));
+      if (block.checked) {
+        list.className = 'hd-answer-checklist';
+        list.setAttribute('role', 'list');
+      }
       for (const spans of block.items) {
         const item = doc.createElement('li'); appendSpans(item, spans); list.append(item);
       }

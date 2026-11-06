@@ -28,7 +28,9 @@ export default function AssistantMessage({content, links, products}: {content: s
     {result.blocks.map((block, index) => {
       if (block.kind === 'paragraph') return <p key={index}>{spans(block.spans)}</p>;
       const items = block.items.map((item, i) => <li key={i}>{spans(item)}</li>);
-      return block.ordered ? <ol key={index} start={block.start}>{items}</ol> : <ul key={index}>{items}</ul>;
+      if (block.ordered) return <ol key={index} start={block.start}>{items}</ol>;
+      return <ul key={index} className={block.checked ? 'hd-answer-checklist' : undefined}
+        role={block.checked ? 'list' : undefined}>{items}</ul>;
     })}
     {!!result.cards.length && <div className="hd-product-cards">
       <ProductList cards={result.cards.slice(0, visibleProductCards)} start={1} single={result.cards.length===1}/>

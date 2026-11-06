@@ -17,13 +17,14 @@ describe('source facts and security boundaries',()=>{
   for(const source of [{},{price:0},{price:100,duration_minutes:30},{price:100,duration_minutes:30,currency:'ZZZ'},{price:100,duration_minutes:30,currency:'PHP',price_mode:'starts_at'}])expect(isBookableImport(draft(source).services[0])).toBe(false);
   expect(isBookableImport(draft({price:0,duration_minutes:30,currency:'PHP'}).services[0])).toBe(true);
  });
- it('keeps fact provenance and rejects fabricated references, numbers and links',()=>{
+ it('keeps fact provenance, rejects fabricated facts and removes unreviewed links',()=>{
   const evidence=conversationEvidence(verifiedFacts(draft({price:100,duration_minutes:30,currency:'PHP'})),[]);
   const answer=(text:string,ids:string[])=>renderConversation({parts:[{text,kind:'supported',evidence_ids:ids}]},evidence);
   expect(answer('PHP 100 po ang consultation.',['F1']).reply).toBe('PHP 100 po ang consultation.');
   expect(()=>answer('PHP 8888 po.',['F1'])).toThrow();
   expect(()=>answer('PHP 100 po.',['F8888'])).toThrow();
-  expect(()=>answer('Visit https://unknown.com',['F1'])).toThrow();
+  expect(answer('PHP 100 po ang consultation. https://unknown.com',['F1']))
+   .toEqual({reply:'PHP 100 po ang consultation.',links:[]});
  });
  it('blocks Facebook direct and redirect targets plus encoded/private IP addresses',()=>{
   for(const u of ['https://m.facebook.com/my-page','https://fb.me/hello','http://0x7f000001','http://2130706433','https://a.local','http://[::ffff:127.0.0.1]','https://user:pass@shop.com'])expect(()=>validatePublicWebsiteUrl(u)).toThrow();

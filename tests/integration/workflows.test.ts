@@ -341,6 +341,42 @@ describe('guest website preview',()=>{
   const [live]=await fixture.sql`SELECT category FROM businesses WHERE id=${business.id}`;
   expect(live.category).toBe('Dental Clinic');
  });
+ it('answers a Taglish service overview and gallery follow-up even when the provider writes links',async()=>{
+  const home='https://studio-one.com/',beauty=home+'beauty',editorial=home+'editorial';
+  fixture.businessPages=[
+   {url:home,title:'Studio One Makeup',text:'We offer Basic Daytime Makeup, Glamour Makeup, and Bridal Makeup.'},
+   {url:beauty,title:'Beauty Gallery | Studio One',text:'This gallery shows samples of daytime and bridal makeup looks.'},
+   {url:editorial,title:'Editorial Gallery | Studio One',text:'This gallery shows samples of makeup for editorial photoshoots.'},
+  ];
+  ai({...extracted(),business:{...extracted().business,name:'Studio One Makeup'}});
+  const imported=await importSite(),scan=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(imported.status).toBe(200);
+  expect(scan.receptionist_profile).toBe('beauty');
+  const approved=await publicPreview.PATCH(json('/api/preview',{draft:scan.draft,reviewed:true,revision:scan.revision},'PATCH',cookie));
+  expect(approved.status).toBe(200);
+  const question='may samples ba kayo? gusto ko kasi makita';
+  const pages=websitePassages((await approved.json()).draft.websiteKnowledge,question);
+  const id=(url:string)=>pages.find(page=>page.url===url)!.id;
+  const send=(message:string)=>previewChat(json('/api/preview/chat',{message},'POST',cookie));
+  const overview='Hi! Heto ang makeup services namin 💄\n\n- Basic Daytime Makeup\n- Glamour Makeup\n- Bridal Makeup';
+  ai({parts:[{text:overview,kind:'supported',evidence_ids:[id(home)]}]});
+  const first=await send('Hi anong mga services na inooffer nyo?');
+  expect(first.status).toBe(200);
+  expect((await first.json()).reply).toBe(overview);
+  expect(fixture.lastAI.instructions).toContain('each named offering on its own line');
+  ai({parts:[{
+   text:'Oo! Puwede mong tingnan ang [Beauty Gallery]('+beauty+') at [Editorial Gallery](https://unreviewed.org/2026). ✨',
+   kind:'supported',evidence_ids:[id(beauty),id(editorial)],
+  }]});
+  const followup=await send(question);
+  expect(followup.status).toBe(200);
+  expect(await followup.json()).toMatchObject({
+   reply:'Oo! Puwede mong tingnan ang Beauty Gallery at Editorial Gallery. ✨',
+   links:[{label:'Beauty Gallery',url:beauty},{label:'Editorial Gallery',url:editorial}],
+  });
+  expect(JSON.parse(fixture.lastAI.input).history.at(-1).content).toBe(overview);
+  expect(fixture.calls).toBe(3);
+ });
  it('links reviewed catalog matches and keeps generic fallbacks out of the sources',async()=>{
   ai({...extracted(),products:[
    {name:'Angge',category:'Active leggings',description:'High-rise active leggings',url:'https://wrong.example/angge'},

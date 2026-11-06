@@ -5,10 +5,16 @@
 .hd-answer > ul:first-child, .hd-answer > ol:first-child { margin-top: 0; }
 .hd-answer li { padding-left: .15em; }
 .hd-answer li + li { margin-top: .35em; }
+.hd-answer .hd-answer-checklist { list-style: none; padding-left: 0; }
 .hd-answer a, #hd-marketing .hd-answer a { color: #5332ca; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .hd-answer a:hover, #hd-marketing .hd-answer a:hover { color: #3c2296; }
 .hd-answer a:focus-visible, #hd-marketing .hd-answer a:focus-visible { outline: 2px solid #7955ef; outline-offset: 3px; border-radius: 2px; }
 .hd-answer-sources { display: flex; flex-wrap: wrap; gap: .4em .7em; font-size: .9em; line-height: 1.5; }
+.hd-answer .hd-answer-sources a, #hd-marketing .hd-answer .hd-answer-sources a {
+  padding: .25em .65em; border: 1px solid #e6d9f9; border-radius: 10px;
+  background: #faf7ff; text-decoration: none;
+}
+.hd-answer .hd-answer-sources a:hover, #hd-marketing .hd-answer .hd-answer-sources a:hover { background: #f1e9ff; }
 .v4-msg .hd-answer { font-size: 13px; line-height: 1.45; color: #302c47; }
 .transcript-item > .hd-answer { margin-top: 7px; line-height: 1.55; }
 
