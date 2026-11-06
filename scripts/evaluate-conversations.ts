@@ -3,7 +3,7 @@ import {writeFile, mkdir} from 'node:fs/promises';
 import {cases} from '../evaluation/cases';
 import {buildWebsiteKnowledge, websitePassages} from '../lib/website-knowledge';
 import {
-  conversationEvidence, conversationFormat, conversationInstructions, parseConversationResponse, renderConversation,
+  conversationEvidence, conversationFormat, conversationInstructions, parseConversationResponse, renderConversation, withProductSelection,
 } from '../lib/conversation-answer';
 import {
   buildReceptionistInstructions, clinicConversationFormat, clinicDecision, clinicReferral,
@@ -38,7 +38,8 @@ async function main() {
     const pages = buildWebsiteKnowledge([{url: 'https://example.org/details', title: test.business, text: test.text}], 'https://example.org');
     const history = test.history ?? [];
     const passages = websitePassages(pages, test.question, history.map(turn => turn.content));
-    const evidence = conversationEvidence([], passages, [], test.products ?? [], {question: test.question, history});
+    const catalog = test.products ?? [];
+    const evidence = conversationEvidence([], passages, [], catalog, {question: test.question, history});
     const input = JSON.stringify({evidence, history, message: test.question});
     const profile = test.profile ?? 'general';
     for (const variant of variants) {
@@ -46,16 +47,17 @@ async function main() {
       try {
         const baseline = variant === 'v0.8.6';
         const clinic = !baseline && profile === 'clinic';
+        const productCards = !baseline && catalog.some(product => !!product.url);
         const instructions = baseline
           ? conversationInstructions + '\n' + previewModeInstructions
-          : buildReceptionistInstructions({profile, mode: 'preview'}) + (clinic ? '\n\n' + clinicRoutingInstructions : '');
+          : buildReceptionistInstructions({profile, mode: 'preview', productCards}) + (clinic ? '\n\n' + clinicRoutingInstructions : '');
         const response = await client.responses.create({
           model, store: false, max_output_tokens: 1600, instructions, input,
-          text: {format: clinic ? clinicConversationFormat : conversationFormat},
+          text: {format: withProductSelection(clinic ? clinicConversationFormat : conversationFormat, productCards)},
         });
         const parsed = parseConversationResponse(response);
         const decision = clinic ? clinicDecision(parsed) : null;
-        const rendered = (decision ? clinicReferral(decision) : null) ?? renderConversation(parsed, evidence);
+        const rendered = (decision ? clinicReferral(decision) : null) ?? renderConversation(parsed, evidence, catalog);
         results.push({
           id: test.id, variant, profile, model, question: test.question, evidence, history, rubric: test.rubric,
           ...rendered, clinicRoute: decision?.route, latencyMs: Date.now() - started, usage: response.usage,

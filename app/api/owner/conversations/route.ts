@@ -4,6 +4,7 @@ import { ownerBusiness,sameOrigin } from '@/lib/owner-auth';
 import { db } from '@/lib/db';
 import { notifyOwners } from '@/lib/owner-notifications';
 import {learnFromNewStaffReply} from '@/lib/learning';
+import {productMessage} from '@/lib/product-media';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function GET(req:Request){
@@ -13,7 +14,7 @@ export async function GET(req:Request){
   const sql=db();const rows=await sql`SELECT role,content,id FROM (SELECT role,content,id FROM messages WHERE business_id=${access.business.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m ORDER BY id ASC`;
   if(!rows.length)return NextResponse.json({error:'Session not found.'},{status:404});
   const ctrl=await sql`SELECT mode FROM chat_controls WHERE business_id=${access.business.id} AND session_id=${session}`;
-  return NextResponse.json({mode:ctrl[0]?.mode||'ai',messages:rows},{headers:{'Cache-Control':'no-store'}});
+  return NextResponse.json({mode:ctrl[0]?.mode||'ai',messages:rows.map(row=>productMessage({id:row.id,role:row.role,content:row.content}))},{headers:{'Cache-Control':'no-store'}});
 }
 export async function POST(req:Request){
   if(!sameOrigin(req))return NextResponse.json({error:'Invalid origin.'},{status:403});

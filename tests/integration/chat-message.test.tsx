@@ -8,8 +8,11 @@ import AssistantMessage from '@/components/AssistantMessage';
 import Chat from '@/components/Chat';
 import {messageLink,messagePlainText,messagePresentation,renderAssistantMessage} from '@/lib/chat-message';
 import {renderConversation,type Evidence} from '@/lib/conversation-answer';
+import type {ProductCard} from '@/lib/product-media';
 
 const url='https://example.org/products/studio-short';
+const photo={url:'https://media.example.org/studio-short.jpg',thumbnailUrl:'https://media.example.org/studio-short-small.jpg'};
+const card:ProductCard={name:'Court Shorts',url,photo};
 const products:Evidence[]=[
  {id:'P0',label:'Court Shorts',url,text:'Court Shorts. Sizes S, M, L.'},
  {id:'P1',label:'Trail Tee',url:'https://example.org/products/trail-tee',text:'Trail Tee. Sizes XS, S.'},
@@ -69,6 +72,16 @@ describe('product names become evidence-bound links without rewriting the answer
    expect(result).toEqual({reply:'Court Shorts',links:[]});
   }
  });
+ it('attaches photos only for the exact cited catalog records named in the reply',()=>{
+  const catalog=[card,{name:'Trail Tee',url:products[1].url!,photo}].map(product=>({
+   ...product,category:'Apparel',description:'',
+   photo:{...photo,source:{url:product.url,checkedAt:'2026-11-06T00:00:00Z'}},
+  }));
+  const selection={parts:[part('Court Shorts for training.', ['P0'])],product_ids:['P1','P0','W1'],photo_url:'https://unsafe.org/wrong.jpg'};
+  expect(renderConversation(selection,products,catalog).product_cards).toEqual([card]);
+  expect(renderConversation(selection,products,[{...catalog[0],url:'https://example.org/wrong-item'}]).product_cards).toBeUndefined();
+  expect(renderConversation({...selection,parts:[part('Other clothes for training.', ['P0'])]},products,catalog).product_cards).toBeUndefined();
+ });
 });
 
 describe('shared message presentation',()=>{
@@ -115,24 +128,43 @@ describe('shared message presentation',()=>{
   expect(dom.querySelectorAll('li')).toHaveLength(2);
   expect(messagePlainText(text)).toBe(text);
  });
+ it('shows small thumbnails for multiple products and preserves the link after an image fails',()=>{
+  const dom=document.createElement('div');
+  const cards=[card,...['Trail Tee','Steel Bottle','Studio Mat'].map((name,index)=>({name,url:`https://example.org/products/item-${index}`}))];
+  renderAssistantMessage(dom,'Heto ang mga puwedeng pagpilian.',[],cards);
+  expect(dom.querySelectorAll('.hd-product-cards > ol li')).toHaveLength(3);
+  const details=dom.querySelector('details')!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector('summary')?.textContent).toBe('Show 1 more');
+  expect(details.querySelector('ol')?.start).toBe(4);
+  expect(details.querySelector('a')?.textContent).toContain('4. Studio Mat');
+  const thumbnail=dom.querySelector('img')!;
+  expect(thumbnail.src).toBe(photo.thumbnailUrl);
+  expect(thumbnail.referrerPolicy).toBe('no-referrer');
+  thumbnail.dispatchEvent(new Event('error'));
+  expect(thumbnail.hidden).toBe(true);
+  expect(thumbnail.closest('a')?.href).toBe(url);
+ });
 });
 
-it('renders inline products in the actual preview flow and leaves customer markup literal',async()=>{
+it('renders a photo and inline product links in the actual preview flow while leaving customer markup literal',async()=>{
  const component=readFileSync('components/marketing/HaloDeskLanding.tsx','utf8');
  const markup=JSON.parse(component.match(/const landingMarkup = (".*");/)![1]);
  document.body.innerHTML='<div id="hd-marketing">'+markup+'</div>';
  window.HaloDeskMessageRenderer=renderAssistantMessage;
  window.eval(readFileSync('public/halodesk-marketing/app.js','utf8'));
  const result=rendered([part('Heto ang sizes.\n\n- Court Shorts — S, M, L\n- Trail Tee — XS, S',['P0','P1'])]);
- vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...result,remaining:3})));
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...result,product_cards:[card],remaining:3})));
  try{
   document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Pace Studio'},products:[]}}}));
   document.querySelector<HTMLInputElement>('#chatMessage')!.value='[Pindutin](https://example.org/) anong sizes nito?';
   document.querySelector('#chatForm')!.dispatchEvent(new Event('submit',{cancelable:true}));
-  await vi.waitFor(()=>expect(document.querySelectorAll('#messages .ai li')).toHaveLength(2));
+  await vi.waitFor(()=>expect(document.querySelector('#messages .ai .hd-product-image')).not.toBeNull());
   const answer=document.querySelector('#messages .ai:last-child')!;
-  expect(answer.querySelectorAll('a')).toHaveLength(2);
+  expect(answer.querySelectorAll('a')).toHaveLength(3);
   expect(answer.querySelector('li a')?.getAttribute('href')).toBe(url);
+  expect(answer.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.url);
+  expect(answer.querySelector('.hd-product-card-single')?.getAttribute('href')).toBe(url);
   expect(answer.querySelector('.hd-answer-sources')).toBeNull();
   expect(document.querySelector('#messages .user')?.textContent).toContain('[Pindutin]');
   expect(document.querySelector('#messages .user a')).toBeNull();
@@ -149,7 +181,7 @@ it('renders a persisted assistant answer in the actual live chat after remountin
  const reply=`Heto ang sizes.\n\n- ${messageLink('Court Shorts',url)} — S, M, L\n- Trail Tee — XS, S`;
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({mode:'ai',messages:[
   {role:'user',content:'[hello](https://example.org/) anong sizes?'},
-  {role:'assistant',content:reply},
+  {role:'assistant',content:reply,product_cards:[card]},
  ]})));
  const mount=document.createElement('div');document.body.append(mount);
  try{
@@ -157,8 +189,9 @@ it('renders a persisted assistant answer in the actual live chat after remountin
    const root=createRoot(mount);
    try{
     await act(async()=>root.render(<Chat slug="presentation-test" name="Pace Studio" category="Apparel" description="Fitness clothing" services={[]} embedded/>));
-    expect(mount.querySelectorAll('.from-ai li')).toHaveLength(2);
+    expect(mount.querySelectorAll('.from-ai li')).toHaveLength(3);
     expect(mount.querySelector('.from-ai li a')?.getAttribute('href')).toBe(url);
+    expect(mount.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.url);
     expect(mount.querySelector('.from-user')?.textContent).toContain('[hello]');
     expect(mount.querySelectorAll('.from-user a')).toHaveLength(0);
    }finally{await act(async()=>root.unmount());}

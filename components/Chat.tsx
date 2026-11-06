@@ -2,7 +2,8 @@
 import StockAlertForm from './StockAlertForm';
 import { useEffect,useRef,useState } from 'react';
 import AssistantMessage from './AssistantMessage';
-type Entry={role:'assistant'|'user'|'staff',content:string};
+import type {ProductCard} from '@/lib/product-media';
+type Entry={role:'assistant'|'user'|'staff',content:string,product_cards?:ProductCard[]};
 type PublicService={name:string;price:string;currency:string;duration_minutes:number};
 export default function Chat({slug,name,category,description,services,embedded=false}:{slug:string;name:string;category:string;description:string;services:PublicService[];embedded?:boolean}){
   const welcome:Entry={role:'assistant',content:`Hi there! Welcome to ${name}. 👋 I can help with services, questions, and appointments. What can I do for you today?`};
@@ -35,7 +36,7 @@ export default function Chat({slug,name,category,description,services,embedded=f
       setPending(result.pending_booking||null);
       if(result.pending_stock_alert)setStockOffer(result.pending_stock_alert);
       setMode(result.mode==='human'?'human':'ai');
-      if(result.reply)setMessages(prev=>[...prev,{role:'assistant',content:result.reply}]);
+      if(result.reply)setMessages(prev=>[...prev,{role:'assistant',content:result.reply,product_cards:result.product_cards}]);
     }catch(e){setMessages(prev=>[...prev,{role:'assistant',content:`Sorry, ${e instanceof Error?e.message:'something went wrong'}. Please contact the business directly.`}]);}
     finally{setBusy(false);}
   }
@@ -43,7 +44,7 @@ export default function Chat({slug,name,category,description,services,embedded=f
     <header className="chat-header"><span className="chat-avatar">✳</span><div><strong>{name}</strong><small><span className="pulse-dot"/> {mode==='human'?'Live staff conversation':'AI receptionist · Available online'}</small></div><span className="chat-header-menu">✦</span></header>
     {!embedded&&<div className="business-summary"><div className="eyebrow">WELCOME TO {category.toUpperCase()}</div><h1>How can we help today?</h1><p>{description}</p><div className="service-tags">{services.slice(0,4).map(s=><button key={s.name} type="button" onClick={()=>send(`Can you tell me about ${s.name}?`)} disabled={busy||!session}>{s.name}</button>)}</div></div>}
     {mode==='human'&&<div className="human-notice">A team member has joined. Your messages go to the business staff, not the AI.</div>}
-    <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.role==='assistant'?<AssistantMessage content={msg.content}/>:msg.content}</div></div>)}
+    <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.role==='assistant'?<AssistantMessage content={msg.content} products={msg.product_cards}/>:msg.content}</div></div>)}
       {busy&&<div className="chat-line from-ai"><div className="line-avatar">✳</div><div className="message-bubble"><div className="typing"><i/><i/><i/></div></div></div>}<div ref={bottom}/></div>
     {pending&&mode==='ai'&&<div className="usage-notice"><strong>Review appointment</strong><p>{pending.values.service_name} · {pending.values.date} · {pending.values.start_time}</p><p>{pending.values.customer_name} · {pending.values.customer_phone}</p><button className="btn" disabled={busy} onClick={()=>void send('Confirm the displayed booking',pending.token)}>Confirm booking</button><button className="btn btn-secondary" disabled={busy} onClick={()=>setPending(null)}>Cancel request</button><small>Nothing is booked until confirmation succeeds. This request expires in 5 minutes.</small></div>}
     {stockOffer&&mode==='ai'&&<StockAlertForm key={stockOffer.token} offer={stockOffer} slug={slug} session={session} onDismiss={()=>{setDismissedStock(v=>[...new Set([...v,stockOffer.product])].slice(-10));setStockOffer(null);}}/>}

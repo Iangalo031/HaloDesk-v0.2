@@ -47,7 +47,7 @@ const extracted=()=>validateImport({business:{name:'Studio One',description:'Con
 function json(path:string,data:any,method='POST',cookie=''){return new Request('https://halodesk.test'+path,{method,headers:{origin:'https://halodesk.test','Content-Type':'application/json',cookie},body:JSON.stringify(data)});}
 function completed(data:unknown,output:unknown[]=[]){return {status:'completed',output_text:JSON.stringify(data),output};}
 function ai(data:any){
- fixture.nextResponse=(request:any)=>completed(request.text.format.name==='clinic_reception'
+ fixture.nextResponse=(request:any)=>completed(request.text.format.name.startsWith('clinic_reception')
    ?{clinic_route:'reception',reply_language:'fil',...data}
    :data);
 }
@@ -377,25 +377,46 @@ describe('guest website preview',()=>{
   expect(answer.reply).toContain('could not confirm L + black');
   expect(answer.reply).not.toMatch(/in stock|800|Bestseller/);
  });
- it('carries reviewed size choices through follow-up chat and into the published owner catalog',async()=>{
+ it('carries reviewed photos and sizes through follow-ups, owner publication and chat reload',async()=>{
   const origin='https://studio-one.com';
   const shortsUrl=origin+'/products/court';
   const topUrl=origin+'/products/summit';
   const product=(name:string,url:string,sizes:string[])=>({
    name,url,description:'Activewear',category:'Clothing',
    details:{source:{url,checkedAt:'2026-11-06T00:00:00Z'},sizes,colors:['Black'],sizeChart:{measurements:null}},
+   photo:{url:`https://media.studio-one.com/${url.split('/').at(-1)}.jpg`,source:{url,checkedAt:'2026-11-06T00:00:00Z'}},
   });
   fixture.productSnapshot=[product('Court Shorts',shortsUrl,['S','M','L']),product('Summit Tank',topUrl,['XS','S'])];
   const imported=await importSite(),scan=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
   expect(scan.receptionist_profile).toBe('retail');
   expect(scan.draft.products[0].details.sizes).toEqual(['S','M','L']);
+  const shortsPhoto=fixture.productSnapshot[0].photo!.url;
+  expect(scan.draft.products[0].photo.url).toBe(shortsPhoto);
   scan.draft.products[0].details.sizes=['Forged size'];
-  const reviewed=await publicPreview.PATCH(json('/api/preview',{draft:scan.draft,reviewed:true,revision:scan.revision},'PATCH',cookie));
+  scan.draft.products[0].photo.url='https://unreviewed.org/wrong.jpg';
+  const reviewed=await publicPreview.PATCH(json('/api/preview',{
+   draft:scan.draft,reviewed:true,revision:scan.revision,excluded_product_photos:['Summit Tank'],
+  },'PATCH',cookie));
   expect(reviewed.status).toBe(200);
-  expect((await reviewed.json()).draft.products[0].details.sizes).toEqual(['S','M','L']);
+  const approved=(await reviewed.json()).draft.products;
+  expect(approved[0]).toMatchObject({photo:{url:shortsPhoto},details:{sizes:['S','M','L']}});
+  expect(approved[1].photo).toBeUndefined();
   const send=(message:string)=>previewChat(json('/api/preview/chat',{message},'POST',cookie));
-  ai({parts:[{text:'May Court Shorts at Summit Tank.',kind:'supported',evidence_ids:['P0','P1']}]});
-  expect((await send('May samples ba kayo?')).status).toBe(200);
+  ai({parts:[{text:'May Court Shorts at Summit Tank.',kind:'supported',evidence_ids:['P0','P1']}],product_ids:['P1','P0']});
+  const shown=await send('May samples ba kayo?');
+  expect(shown.status).toBe(200);
+  const cards=[{name:'Court Shorts',url:shortsUrl,photo:{url:shortsPhoto}},{name:'Summit Tank',url:topUrl}];
+  expect((await shown.json()).product_cards).toEqual(cards);
+  ai({parts:[{text:'Heto ang Summit Tank.',kind:'supported',evidence_ids:['P1']}],product_ids:['P1']});
+  const next=await send('Patingin nung pangalawa.');
+  expect(next.status).toBe(200);
+  const second=await next.json();
+  expect(second.reply).toBe(`Heto ang [Summit Tank](${topUrl}).`);
+  expect(second.product_cards).toBeUndefined();
+  const followup=JSON.parse(fixture.lastAI.input);
+  expect(followup.history.at(-1).content).toContain('Product cards shown (display order):\n1. Court Shorts\n2. Summit Tank');
+  expect(fixture.lastAI.text.format.schema.required).toContain('product_ids');
+  expect(fixture.lastAI.input).not.toContain(shortsPhoto);
   ai({parts:[{text:'Court Shorts: S, M, L. Summit Tank: XS, S.',kind:'supported',evidence_ids:['P0','P1']}]});
   expect(await (await send('Anong sizes nitong dalawa?')).json()).toMatchObject({
    reply:`[Court Shorts](${shortsUrl}): S, M, L. [Summit Tank](${topUrl}): XS, S.`,
@@ -404,8 +425,8 @@ describe('guest website preview',()=>{
   const context=JSON.parse(fixture.lastAI.input);
   expect(fixture.lastAI.instructions).toContain('Receptionist preset: Retail & e-commerce');
   expect(fixture.lastAI.tools).toBeUndefined();
-  expect(context.history.at(-1).content).toContain('Court Shorts at Summit Tank');
-  expect(context.evidence.filter((item:any)=>item.id.startsWith('P')).map((item:any)=>JSON.parse(item.text).listed_size_options))
+  expect(context.history.at(-1).content).toContain('Heto ang Summit Tank');
+  expect(context.evidence.filter((item:any)=>item.id.startsWith('P')).sort((a:any,b:any)=>a.id.localeCompare(b.id)).map((item:any)=>JSON.parse(item.text).listed_size_options))
    .toEqual([['S','M','L'],['XS','S']]);
 
   await signIn();
@@ -419,18 +440,18 @@ describe('guest website preview',()=>{
    },'PATCH'));
    expect(applied.status).toBe(200);
    await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
-   ai({parts:[{text:'Court Shorts come in S, M, and L.',kind:'supported',evidence_ids:['P0']}]});
+   ai({parts:[{text:'Court Shorts come in S, M, and L.',kind:'supported',evidence_ids:['P0']}],product_ids:['P0']});
    const session=randomUUID();
    const live=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'What sizes are the Court Shorts?'}));
    expect(live.status).toBe(200);
    const linkedReply=`[Court Shorts](${shortsUrl}) come in S, M, and L.`;
-   expect(await live.json()).toMatchObject({reply:linkedReply,links:[]});
+   expect(await live.json()).toMatchObject({reply:linkedReply,links:[],product_cards:[cards[0]]});
    const reloaded=await chatSession(new Request(`https://halodesk.test/api/chat/session?slug=${business.slug}&session_id=${session}`));
    expect(reloaded.status).toBe(200);
-   expect((await reloaded.json()).messages.at(-1)).toEqual({role:'assistant',content:linkedReply});
+   expect((await reloaded.json()).messages.at(-1)).toEqual({role:'assistant',content:linkedReply,product_cards:[cards[0]]});
    const ownerThread=await ownerConversation.GET(new Request(`https://halodesk.test/api/owner/conversations?slug=${business.slug}&session_id=${session}`));
    expect(ownerThread.status).toBe(200);
-   expect((await ownerThread.json()).messages.at(-1).content).toBe(linkedReply);
+   expect((await ownerThread.json()).messages.at(-1)).toMatchObject({content:linkedReply,product_cards:[cards[0]]});
    expect(fixture.lastAI.input[0].content).toContain('Receptionist preset: Clinic & dental');
    const {evidence}=JSON.parse(fixture.lastAI.input[1].content);
    const catalog=evidence.filter((item:any)=>item.id.startsWith('P'));

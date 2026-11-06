@@ -1,4 +1,6 @@
 /** Small shared presentation grammar. Model/source HTML is always literal text. */
+import {normalizeProductCards, productCardPhoto, splitProductCards, visibleProductCards, type ProductCard} from './product-media';
+
 export type MessageLink = {label: string; url: string};
 export type MessageSpan = {text: string; url?: string};
 export type MessageBlock =
@@ -37,14 +39,16 @@ function inlineSpans(text: string): MessageSpan[] {
   return spans;
 }
 
-export function messagePresentation(content: string, links: MessageLink[] = []) {
+export function messagePresentation(content: string, links: MessageLink[] = [], products?: unknown) {
+  const saved = splitProductCards(content);
+  const cards = products === undefined ? saved.cards : normalizeProductCards(products);
   const blocks: MessageBlock[] = [], sourceLinks: MessageLink[] = [];
   let paragraph: string[] = [];
   const flush = () => {
     if (paragraph.length) blocks.push({kind: 'paragraph', spans: inlineSpans(paragraph.join('\n'))});
     paragraph = [];
   };
-  for (const line of content.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const line of saved.text.replace(/\r\n?/g, '\n').split('\n')) {
     const namedSource = line.startsWith('Source · ') ? inlineSpans(line.slice('Source · '.length)) : [];
     if (namedSource.length === 1 && namedSource[0].url) {
       flush(); sourceLinks.push({label: namedSource[0].text, url: namedSource[0].url}); continue;
@@ -69,6 +73,7 @@ export function messagePresentation(content: string, links: MessageLink[] = []) 
   }
   flush();
   const inlineUrls = new Set(blocks.flatMap(block => block.kind === 'paragraph' ? block.spans : block.items.flat()).flatMap(span => span.url ? [span.url] : []));
+  for (const card of cards) inlineUrls.add(card.url);
   const unique = new Map<string, MessageLink>();
   for (const link of [...(Array.isArray(links) ? links : []), ...sourceLinks]) {
     const url = messageUrl(link?.url);
@@ -76,7 +81,7 @@ export function messagePresentation(content: string, links: MessageLink[] = []) 
       unique.set(url, {label: link.label.slice(0, 200), url});
     }
   }
-  return {blocks, links: [...unique.values()].slice(0, 4)};
+  return {blocks, links: [...unique.values()].slice(0, 4), cards};
 }
 
 // Keep generated presentation syntax out of model history and owner snippets.
@@ -88,11 +93,73 @@ export function messagePlainText(content: string): string {
   ).join('\n\n');
 }
 
+export function messageForConversation(content: string): string {
+  const {text, cards} = splitProductCards(content);
+  const reply = messagePlainText(text);
+  if (!cards.length) return reply;
+  const order = cards.map((card, index) => `${index + 1}. ${card.name}`).join('\n');
+  return reply + '\n\nProduct cards shown (display order):\n' + order;
+}
+
+function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
+  const doc = body.ownerDocument;
+  const single = cards.length === 1;
+  const group = doc.createElement('div');
+  group.className = 'hd-product-cards';
+
+  function list(items: ProductCard[], start: number) {
+    const result = doc.createElement('ol');
+    result.className = 'hd-product-list';
+    result.start = start;
+    result.setAttribute('aria-label', 'Products');
+    items.forEach((card, index) => {
+      const row = doc.createElement('li');
+      const link = doc.createElement('a');
+      link.className = single ? 'hd-product-card hd-product-card-single' : 'hd-product-card';
+      link.href = card.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const source = productCardPhoto(card, single);
+      if (source) {
+        const image = doc.createElement('img');
+        image.className = 'hd-product-image';
+        image.alt = `Catalog photo of ${card.name}`;
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.referrerPolicy = 'no-referrer';
+        image.addEventListener('error', () => { image.hidden = true; }, {once: true});
+        image.src = source;
+        link.append(image);
+      }
+      const title = doc.createElement('span');
+      title.className = 'hd-product-title';
+      title.textContent = single ? card.name : `${start + index}. ${card.name}`;
+      const view = doc.createElement('small');
+      view.textContent = 'View product ↗';
+      title.append(view);
+      link.append(title);
+      row.append(link);
+      result.append(row);
+    });
+    return result;
+  }
+
+  group.append(list(cards.slice(0, visibleProductCards), 1));
+  if (cards.length > visibleProductCards) {
+    const more = doc.createElement('details');
+    const summary = doc.createElement('summary');
+    summary.textContent = `Show ${cards.length - visibleProductCards} more`;
+    more.append(summary, list(cards.slice(visibleProductCards), visibleProductCards + 1));
+    group.append(more);
+  }
+  body.append(group);
+}
+
 /** Plain DOM counterpart of AssistantMessage; no innerHTML or HTML interpretation. */
-export function renderAssistantMessage(element: HTMLElement, content: string, links?: MessageLink[]) {
+export function renderAssistantMessage(element: HTMLElement, content: string, links?: MessageLink[], products?: unknown) {
   const doc = element.ownerDocument, body = doc.createElement('div');
   body.className = 'hd-answer';
-  const presentation = messagePresentation(content, links);
+  const presentation = messagePresentation(content, links, products);
   function appendSpans(parent: HTMLElement, spans: MessageSpan[]) {
     for (const span of spans) {
       if (!span.url) { parent.append(doc.createTextNode(span.text)); continue; }
@@ -114,6 +181,7 @@ export function renderAssistantMessage(element: HTMLElement, content: string, li
       body.append(list);
     }
   }
+  if (presentation.cards.length) appendProductCards(body, presentation.cards);
   if (presentation.links.length) {
     const sources = doc.createElement('div'); sources.className = 'hd-answer-sources'; sources.setAttribute('aria-label', 'Sources');
     for (const link of presentation.links) appendSpans(sources, [{text: link.label, url: link.url}]);

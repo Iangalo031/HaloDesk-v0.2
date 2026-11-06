@@ -6,6 +6,7 @@ export type WebsiteReviewSelection = {
   excluded_website_facts?: number[];
   excluded_products?: string[];
   excluded_product_details?: string[];
+  excluded_product_photos?: string[];
 };
 
 /** Keep the stored snapshot. Review requests can omit entries but cannot replace their source data. */
@@ -23,11 +24,17 @@ export function reviewedWebsiteFields(source: ImportDraft, selection: Record<str
     const selected = Array.isArray(selection.product_names) ? new Set(selection.product_names) : null;
     const excluded = new Set(Array.isArray(selection.excluded_products) ? selection.excluded_products : []);
     const withoutDetails = new Set(Array.isArray(selection.excluded_product_details) ? selection.excluded_product_details : []);
+    const withoutPhotos = new Set(Array.isArray(selection.excluded_product_photos) ? selection.excluded_product_photos : []);
     result.products = source.products.filter(product => (!selected || selected.has(product.name)) && !excluded.has(product.name))
       .map(product => {
-        if (!withoutDetails.has(product.name)) return product;
-        const {variants, bestseller, details, ...basic} = product;
-        return basic;
+        const approved = {...product};
+        if (withoutDetails.has(product.name)) {
+          delete approved.variants;
+          delete approved.bestseller;
+          delete approved.details;
+        }
+        if (withoutPhotos.has(product.name)) delete approved.photo;
+        return approved;
       });
   }
   return result;

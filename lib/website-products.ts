@@ -1,5 +1,6 @@
 import type {CheerioAPI} from 'cheerio';
 import {catalogKey, catalogUrl, isProductUrl, productUrlKey, type PreviewProduct, type PreviewVariant, type WebsiteObservation} from './preview-catalog';
+import {productPhotoUrl, type ProductPhotoAsset} from './product-media';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const stockValues = new Map<string, PreviewVariant['stock']>([
@@ -12,6 +13,36 @@ const asList = (value: unknown): unknown[] => Array.isArray(value) ? value : val
 const text = (value: unknown, limit: number) => typeof value === 'string' ? value.replace(/[\p{Cc}<>]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, limit) : '';
 const typeName = (value: unknown) => typeof value === 'string' ? value.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, '') : '';
 const hasType = (item: Record<string, unknown>, type: string) => asList(item['@type']).some(value => typeName(value) === type);
+
+function resolvePhoto(value: unknown, page: URL): string | null {
+  if (typeof value !== 'string' || !value.trim() || value.length > 1_024) return null;
+  try {
+    return productPhotoUrl(new URL(value, page).href);
+  } catch {
+    return null;
+  }
+}
+
+function structuredPhoto(value: unknown, page: URL): ProductPhotoAsset | undefined {
+  for (const entry of asList(value).slice(0, 12)) {
+    const image = asRecord(entry);
+    const url = resolvePhoto(entry, page) ?? resolvePhoto(image.contentUrl, page) ?? resolvePhoto(image.url, page);
+    if (!url) continue;
+    const thumbnailUrl = resolvePhoto(image.thumbnailUrl, page);
+    return thumbnailUrl && thumbnailUrl !== url ? {url, thumbnailUrl} : {url};
+  }
+}
+
+function responsivePhotos(srcset: string | undefined, page: URL) {
+  if (!srcset || srcset.length > 12_000) return [];
+  return [...srcset.matchAll(/(?:^|,\s*)(\S+)\s+(\d{1,5})w\s*(?=,|$)/g)]
+    .slice(0, 24)
+    .flatMap(match => {
+      const url = resolvePhoto(match[1], page);
+      return url && Number(match[2]) >= 40 ? [{url, width: Number(match[2])}] : [];
+    })
+    .sort((a, b) => a.width - b.width);
+}
 
 function isCurrent(end: unknown, checkedAt: string) {
   if (end == null) return true;
@@ -68,7 +99,11 @@ export function websiteProductData(nodes: unknown[], page: URL, checkedAt: strin
       if (name && url && (url.pathname !== '/' || url.search)) {
         const variants = (group ? asList(item.hasVariant).slice(0, 24).map(asRecord) : [item])
           .flatMap(value => readVariant(value, page, source) ?? []);
-        products.push({name, url: url.href, category: text(item.category, 70), description: text(item.description, 240), variants});
+        const photo = itemUrl || catalogKey(heading) === catalogKey(name) ? structuredPhoto(item.image, page) : undefined;
+        products.push({
+          name, url: url.href, category: text(item.category, 70), description: text(item.description, 240), variants,
+          ...(photo ? {photo: {...photo, source}} : {}),
+        });
       }
     }
     for (const key of ['@graph', 'itemListElement', 'item', 'mainEntity']) visit(item[key], depth + 1);
@@ -163,7 +198,40 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
   const sizes = options('sizes');
   const colors = options('colors');
   const hasPurchaseControl = scope.find('button').toArray().some(node => /^(?:add to (?:cart|bag)|buy now)$/i.test(text($(node).text(), 60)));
-  if (!structuredProduct && !sizes.length && !colors.length && !chartVisible && !hasPurchaseControl) return null;
+
+  // Match a gallery photo to the heading or a product media region. General
+  // page banners and recommendation cards are poor evidence for an item photo.
+  const gallerySelector = '[data-product-gallery],[data-product-media],.product-gallery,.product__media-wrapper';
+  const relatedSelector = '[data-product-card],.product-card,.related-products,[data-related-products],[data-recommendations],aside';
+  const gallery = scope.find('img').slice(0, 80).toArray().filter(node => {
+    const image = $(node);
+    if (image.closest(relatedSelector).length || ['width', 'height'].some(attr => {
+      const size = Number(image.attr(attr));
+      return size > 0 && size < 16;
+    })) return false;
+    const link = catalogUrl(image.closest('a[href]').attr('href'), page);
+    if (link && isProductUrl(link) && productUrlKey(link.href, page) !== pageKey) return false;
+    return catalogKey(image.attr('alt') ?? '') === catalogKey(name) || image.closest(gallerySelector).length > 0;
+  });
+  let photo = structuredProduct?.photo;
+  for (const node of gallery) {
+    const image = $(node);
+    const responsive = responsivePhotos(image.attr('data-srcset') || image.attr('srcset'), page);
+    const primary = resolvePhoto(image.attr('data-src'), page) ?? resolvePhoto(image.attr('src'), page);
+    const structuredUrl = photo?.url;
+    if (structuredUrl && primary !== structuredUrl && !responsive.some(candidate => candidate.url === structuredUrl)) continue;
+    const full = structuredUrl ?? primary ?? responsive.at(-1)?.url;
+    if (!full) continue;
+    const smaller = responsive.find(candidate => candidate.width >= 160 && candidate.width <= 360);
+    const thumbnailUrl = photo?.thumbnailUrl ?? smaller?.url;
+    photo = {
+      url: full,
+      ...(thumbnailUrl && thumbnailUrl !== full ? {thumbnailUrl} : {}),
+      source: {url: url.href, checkedAt},
+    };
+    break;
+  }
+  if (!structuredProduct && !sizes.length && !colors.length && !chartVisible && !hasPurchaseControl && !photo) return null;
 
   return {
     name,
@@ -171,6 +239,7 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
     category: structuredProduct?.category ?? '',
     description: structuredProduct?.description ?? '',
     ...(structuredProduct?.variants?.length ? {variants: structuredProduct.variants} : {}),
+    ...(photo ? {photo} : {}),
     details: {
       source: {url: url.href, checkedAt},
       sizes,

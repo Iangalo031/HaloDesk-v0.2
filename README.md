@@ -1,4 +1,6 @@
-> **Current v0.8.7.** See [UPGRADE-v0.8.7.md](UPGRADE-v0.8.7.md) for receptionist presets, the owner and preview flows, and the v0.8.6 comparison.
+> **Current v0.8.8.** See [UPGRADE-v0.8.8.md](UPGRADE-v0.8.8.md) to try reviewed product photos in preview and live chat.
+
+> **v0.8.7.** See [UPGRADE-v0.8.7.md](UPGRADE-v0.8.7.md) for receptionist presets, the owner and preview flows, and the v0.8.6 comparison.
 
 > **Earlier: v0.8.4 — conversational guidance and opt-in availability alerts.** Start with [UPGRADE-v0.8.4.md](UPGRADE-v0.8.4.md). Alerts require a database migration, email configuration and explicit owner activation. Public website previews never subscribe visitors to alerts for scanned businesses.
 

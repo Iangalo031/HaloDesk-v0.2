@@ -7,10 +7,12 @@ import {boundedJson,sourceKey,hashToken,isSameOrigin,RequestError} from '@/lib/r
 import {validateImport} from '@/lib/import-draft';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {apiError} from '@/lib/api-errors';
-import {messageLink,messagePlainText} from '@/lib/chat-message';
+import {messageLink,messageForConversation} from '@/lib/chat-message';
+import {storeProductCards} from '@/lib/product-media';
+import type {PreviewProduct} from '@/lib/preview-catalog';
 
 import {websitePassages} from '@/lib/website-knowledge';
-import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace} from '@/lib/conversation-answer';
+import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
 import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,clinicReferral,clinicRoutingInstructions,receptionistPolicyVersion} from '@/lib/receptionist-policy';
 import {profileForCategory} from '@/lib/receptionist-style';
 import { DateTime } from 'luxon';
@@ -91,7 +93,7 @@ export async function POST(req: Request){
     const storedHistory=await sql`SELECT role,content FROM (
       SELECT role,content,id FROM messages WHERE business_id=${business.id} AND session_id=${session} ORDER BY id DESC LIMIT 14
     ) recent ORDER BY id ASC`;
-    const history=storedHistory.map(row=>({role:String(row.role),content:row.role==='assistant'?messagePlainText(String(row.content)):String(row.content)}));
+    const history=storedHistory.map(row=>({role:String(row.role),content:row.role==='assistant'?messageForConversation(String(row.content)):String(row.content)}));
     await sql`INSERT INTO messages (business_id,session_id,role,content) VALUES (${business.id},${session},'user',${message})`;
     try{await notifyFirstConversation(business,session);}catch(e){console.error('New chat alert failed',e);}
     const [faqs,informational,roster,siteImports]=await Promise.all([
@@ -105,10 +107,12 @@ export async function POST(req: Request){
         ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1`,
     ]);
     const site=siteImports[0];
+    const catalog:PreviewProduct[]=Array.isArray(site?.products)?site.products:[];
+    const productCards=catalog.some(product=>!!product.url);
     const passages=websitePassages(site?.knowledge??[],message,history.map(turn=>turn.content));
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
-    const evidence=conversationEvidence(knownFacts,passages,site?.profile??[],site?.products??[],{question:message,history});
+    const evidence=conversationEvidence(knownFacts,passages,site?.profile??[],catalog,{question:message,history});
     const alertsEnabled=stockAlertsAvailable(business);
     if(alertsEnabled){
       const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests WHERE business_id=${business.id} AND session_id=${session} ORDER BY consent_at DESC LIMIT 5`;
@@ -120,7 +124,7 @@ export async function POST(req: Request){
       ...(services.length?bookingTools:[]),
       ...(alertsEnabled?[stockAlertTool]:[]),
     ];
-    const policy=buildReceptionistInstructions({profile,mode:'live',booking:services.length>0,alerts:alertsEnabled})+
+    const policy=buildReceptionistInstructions({profile,mode:'live',booking:services.length>0,alerts:alertsEnabled,productCards})+
       (alertsEnabled?'\n\n'+stockAlertPolicy:'')+
       '\n\nUse only enabled tools and real customer details. Informational services cannot be booked automatically. Request the booking review after the customer agrees. Treat dismissed alert offers as preferences and re-offer only on explicit request.';
     const context=JSON.stringify({
@@ -140,7 +144,7 @@ export async function POST(req: Request){
       model,
       input:clinicScreen?[{role:'system',content:policy+'\n\n'+clinicRoutingInstructions},...input.slice(1)]:input,
       ...(clinicScreen?{}:{tools:activeTools}),
-      text:{format:clinicScreen?clinicConversationFormat:conversationFormat},
+      text:{format:withProductSelection(clinicScreen?clinicConversationFormat:conversationFormat,productCards)},
       store:false,max_output_tokens:1600,
     });
     let toolEvidenceCount=0;
@@ -158,7 +162,7 @@ export async function POST(req: Request){
       natural=clinicReferral(decision);
       useTools=decision.route==='action'&&activeTools.length>0;
       if(useTools)response=await requestReply();
-      else if(!natural)natural=renderConversation(parsed,evidence);
+      else if(!natural)natural=renderConversation(parsed,evidence,catalog);
     }
     for(let loop=0;useTools&&loop<4;loop++){
       const calls=response.output.filter(o=>o.type==='function_call');
@@ -198,12 +202,13 @@ export async function POST(req: Request){
     }
     const latestControl=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
     if(latestControl[0]?.mode==='human')return NextResponse.json({reply:null,mode:'human',notice:'Staff has taken over this conversation.'});
-    if(!pendingBooking&&!natural)natural=renderConversation(parseConversationResponse(response),evidence);
+    if(!pendingBooking&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog);
     const replyText=pendingBooking?`Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
     const answer=replyText+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
+    const cards=natural?.product_cards;
     const traceId=answerTrace('live',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute,replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||toolEvidenceCount)});
-    await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES (${business.id},${session},'assistant',${answer})`;
-    return NextResponse.json({reply:answer,links:natural?.links??[],trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});
+    await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES (${business.id},${session},'assistant',${storeProductCards(answer,cards)})`;
+    return NextResponse.json({reply:answer,links:natural?.links??[],...(cards?{product_cards:cards}:{}),trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});
   }catch(e){
     return apiError(e);
   }finally{if(lease){const sql=db();await sql`DELETE FROM chat_leases WHERE business_id=${lease.business} AND session_id=${lease.session} AND lease_token=${lease.token}`.catch(()=>{});}}

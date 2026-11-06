@@ -1,5 +1,6 @@
 import type {ImportDraft} from './import-draft';
 import type {ReceptionistProfile} from './receptionist-style';
+import {normalizeProductPhoto, type ProductPhotoAsset} from './product-media';
 import {validatePublicWebsiteUrl} from './website-safety';
 
 export type WebsiteLink = {label: string; url: string};
@@ -18,6 +19,7 @@ export type PreviewProduct = {
   description: string;
   url: string | null;
   variants?: PreviewVariant[];
+  photo?: ProductPhotoAsset & {source: WebsiteObservation};
   bestseller?: WebsiteObservation;
   details?: {
     source: WebsiteObservation;
@@ -117,13 +119,16 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
     const atDestination = observations.filter(item => linkedKey && productUrlKey(item.url, site) === linkedKey);
     const identities = atDestination.some(item => item.details)
       ? atDestination.filter(item => item.details)
-      : atDestination.filter(item => item.variants?.length);
+      : atDestination.filter(item => item.variants?.length || item.photo);
     const conflictingName = identities.some(item => catalogKey(item.name) !== name);
     if (!sameName.length && !labeled.length && !visibleNames.includes(' ' + name + ' ')) continue;
     // An unread alias can point at a different item. Require an observed name or a matching label and slug.
     const url = conflictingName || (observedUrls.size > 1 && !observed.length)
       ? null : observedUrl ?? (match?.slug === name ? match.url : null);
     const badge = observed.find(item => item.bestseller && productUrlKey(item.url, site) === productUrlKey(url, site));
+    const photoRecord = [detailPage, ...observed].find(item =>
+      item?.photo && url && productUrlKey(item.url, site) === productUrlKey(url, site));
+    const photo = normalizeProductPhoto(photoRecord?.photo);
     result.set(name, {
       name: detailPage?.name ?? product.name,
       description: detailPage?.description || product.description || offer?.description || '',
@@ -131,6 +136,7 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
       url,
       ...(url && offer?.variants?.length ? {variants: offer.variants} : {}),
       ...(url && detailPage?.details ? {details: detailPage.details} : {}),
+      ...(photo && photoRecord?.photo ? {photo: {...photo, source: photoRecord.photo.source}} : {}),
       ...(badge ? {bestseller: badge.bestseller} : {}),
     });
   }

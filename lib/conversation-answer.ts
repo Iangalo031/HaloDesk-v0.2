@@ -6,10 +6,25 @@ import type {VerifiedFact} from './verified-facts';
 import type {WebsitePassage} from './website-knowledge';
 import type {WebsiteBusinessFact} from './website-business';
 import {catalogKey,type PreviewProduct} from './preview-catalog';
+import {maxProductCards, normalizeProductCards, normalizeProductPhoto, type ProductCard} from './product-media';
 import {messageLink} from './chat-message';
 export type Evidence={id:string;text:string;url?:string;label?:string};
 export const conversationSchema={type:'object',additionalProperties:false,required:['parts'],properties:{parts:{type:'array',items:{type:'object',additionalProperties:false,required:['text','kind','evidence_ids'],properties:{text:{type:'string'},kind:{type:'string',enum:['supported','uncertain','conversation']},evidence_ids:{type:'array',items:{type:'string'}}}}}}} as const;
 export const conversationFormat={type:'json_schema',name:'grounded_conversation',strict:true,schema:conversationSchema} as const;
+export const productCardInstructions = `When a customer wants to see, explore, or compare specific products, select relevant product evidence IDs in product_ids. Use the exact product name in the reply and cite its ID. Select up to eight products, in the order discussed. Product cards are optional and useful for browsing, picture requests and comparisons. Use an empty array for greetings, policy questions, or a clarification without a known item. A recent "Product cards shown" list records the order in which the customer saw items. Use that order for references such as "the second one" or "yung pangalawa", then confirm the item against current evidence. The app attaches the reviewed product photo or a direct product link. Never write an image URL or say a photo was sent. If only a general catalog photo is available for a requested variant, describe it as a product photo without promising the exact color, size or stock.`;
+
+export function withProductSelection<T extends {name: string; schema: {required: readonly string[]; properties: object}}>(format: T, enabled: boolean) {
+ if (!enabled) return format;
+ return {
+  ...format,
+  name: format.name + '_products',
+  schema: {
+   ...format.schema,
+   required: [...format.schema.required, 'product_ids'],
+   properties: {...format.schema.properties, product_ids: {type: 'array', items: {type: 'string'}}},
+  },
+ };
+}
 export function parseConversationResponse(response: {status?: string | null; output_text?: string}): unknown {
  if(response.status!=='completed'||!response.output_text)throw new RequestError('AI could not complete this reply. Please try again.',503);
  try{return JSON.parse(response.output_text);}
@@ -38,8 +53,8 @@ function productEvidence(products: PreviewProduct[], focus?: ConversationFocus):
  }).sort((a,b) => b.score-a.score);
  let detailBudget = 16_000;
  return ranked.map(({product,index}) => {
-  const {name,category,description,details,variants,bestseller} = product;
-  const basic = {name,category,description};
+  const {name,category,description,details,variants,bestseller,photo} = product;
+  const basic = {name,category,description,...(normalizeProductPhoto(photo) ? {catalog_photo_available:true} : {})};
   const expanded = JSON.stringify({
    ...basic,
    ...(details && {
@@ -81,7 +96,9 @@ function supportedNumbers(text:string,support:string){
  const allowed=new Set(numericTokens(support));
  return numericTokens(withoutPhones).every(n=>allowed.has(n));
 }
-export function renderConversation(raw:unknown,evidence:Evidence[]){
+type ConversationReply = {reply: string; links: {label: string; url: string}[]; product_cards?: ProductCard[]};
+
+export function renderConversation(raw:unknown,evidence:Evidence[],catalog:PreviewProduct[]=[]): ConversationReply {
  const parts=(raw as any)?.parts;
  if(!Array.isArray(parts)||!parts.length||parts.length>8)throw new RequestError('The AI reply was incomplete. Please try again.',502,'INVALID_AI_REPLY');
  const byId=new Map(evidence.map(e=>[e.id,e])),links=new Map<string,{label:string;url:string;product:boolean}>();
@@ -95,6 +112,9 @@ export function renderConversation(raw:unknown,evidence:Evidence[]){
  }catch{}}
  const inlined=new Set<string>();
  const texts:string[]=[];
+ const selectedIds=(raw as {product_ids?:unknown})?.product_ids;
+ const requested=new Set(Array.isArray(selectedIds)?selectedIds.slice(0,maxProductCards):[]);
+ const selectedCards:ProductCard[]=[];
  for(const p of parts){
   if(!p||typeof p.text!=='string'||!p.text.trim()||p.text.length>2400||!['supported','uncertain','conversation'].includes(p.kind)||!Array.isArray(p.evidence_ids)||p.evidence_ids.some((id:unknown)=>typeof id!=='string'||!byId.has(id)))throw new RequestError('The AI reply could not be validated. Please try again.',502,'INVALID_AI_REPLY');
   const sources=p.evidence_ids.map((id:string)=>byId.get(id)!);
@@ -106,7 +126,7 @@ export function renderConversation(raw:unknown,evidence:Evidence[]){
   if(emails.some((email:string)=>!support.includes(email)))throw new RequestError('The AI reply contained an unsupported contact.',502,'INVALID_AI_EVIDENCE');
   if(p.kind==='supported'&&!supportedNumbers(p.text,support))throw new RequestError('The AI reply contained an unsupported number.',502,'INVALID_AI_EVIDENCE');
   const text=p.text.trim().replace(/\\([*_])/g,'$1').replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__/g,'$1$2');
-  const mentions:{start:number;end:number;url:string}[]=[];
+  const mentions:{start:number;end:number;url:string;id:string}[]=[];
   // Match longer product names first so "Court Shorts" is not linked as "Court".
   const candidates=(sources as Evidence[]).filter(s=>s.id.startsWith('P')&&s.label&&s.url).sort((a,b)=>b.label!.length-a.label!.length);
   for(const source of candidates){try{
@@ -117,11 +137,18 @@ export function renderConversation(raw:unknown,evidence:Evidence[]){
    for(const match of text.matchAll(pattern)){
     const start=match.index!,end=start+match[0].length;
     if(mentions.some(m=>start<m.end&&end>m.start))continue;
-    mentions.push({start,end,url});inlined.add(url);break;
+    mentions.push({start,end,url,id:source.id});inlined.add(url);break;
    }
   }catch{}}
+  mentions.sort((a,b)=>a.start-b.start);
+  for(const mention of mentions){
+   if(!requested.has(mention.id)||!/^P\d{1,2}$/.test(mention.id))continue;
+   const product=catalog[Number(mention.id.slice(1))];
+   if(!product||product.url!==mention.url||product.name!==byId.get(mention.id)?.label)continue;
+   selectedCards.push({name:product.name,url:mention.url,photo:normalizeProductPhoto(product.photo)});
+  }
   let linked=text;
-  for(const mention of mentions.sort((a,b)=>b.start-a.start)){
+  for(const mention of mentions.reverse()){
    linked=linked.slice(0,mention.start)+messageLink(text.slice(mention.start,mention.end),mention.url)+linked.slice(mention.end);
   }
   texts.push(linked);
@@ -133,7 +160,8 @@ export function renderConversation(raw:unknown,evidence:Evidence[]){
  const reply=texts.join('\n\n');
  if(reply.length>6000)throw new RequestError('The AI reply was too long. Please try again.',502,'INVALID_AI_REPLY');
  const orderedLinks=[...links.values()].filter(link=>!inlined.has(link.url)).sort((a,b)=>Number(b.product)-Number(a.product)).slice(0,4);
- return {reply,links:orderedLinks.map(({label,url})=>({label,url}))};
+ const cards=normalizeProductCards(selectedCards);
+ return {reply,links:orderedLinks.map(({label,url})=>({label,url})),...(cards.some(card=>card.photo)?{product_cards:cards}:{})};
 }
 export function answerTrace(mode:'preview'|'live',model:string,evidence:Evidence[],details:Record<string,unknown>={}){
  const traceId=randomUUID();

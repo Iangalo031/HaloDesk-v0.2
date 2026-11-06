@@ -5,6 +5,7 @@ import type {ImportDraft} from '@/lib/import-draft';
 import {websiteFactLabels} from '@/lib/website-business';
 import type {WebsiteReviewSelection} from '@/lib/website-review';
 import type {WebsiteCoverage} from '@/lib/website-extract';
+import {normalizeProductPhoto} from '@/lib/product-media';
 
 const pageStatus = {
   read: 'Read',
@@ -64,6 +65,7 @@ export default function WebsiteDetailsReview({draft,selection,disabled,onChange}
       <p>Listed sizes and colors describe choices. Check the offer for a specific combination before quoting stock or price.</p>
       {draft.products.map(product => {
         const details = product.details;
+        const photo = normalizeProductPhoto(product.photo);
         const kept = !selection.excluded_products?.includes(product.name);
         const sizes = details?.sizes.length ? details.sizes
           : [...new Set((product.variants ?? []).flatMap(variant => variant.size ? [variant.size] : []))];
@@ -76,6 +78,16 @@ export default function WebsiteDetailsReview({draft,selection,disabled,onChange}
           {product.url
             ? <p><a href={product.url} target="_blank" rel="noopener noreferrer">Open product page ↗</a></p>
             : <p>Product link could not be matched confidently.</p>}
+          {photo && <div>
+            <img className="hd-review-product-photo" src={photo.thumbnailUrl ?? photo.url}
+              alt={`Catalog photo of ${product.name}`} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+              onError={event => { event.currentTarget.hidden = true; }}/>
+            <label><input type="checkbox" checked={kept && !selection.excluded_product_photos?.includes(product.name)} disabled={!kept}
+              onChange={event => onChange({...selection,excluded_product_photos:toggle(selection.excluded_product_photos,product.name,event.target.checked)})}/>
+              Use this product photo in chat
+            </label>
+            {product.photo?.source && <a href={product.photo.source.url} target="_blank" rel="noopener noreferrer">Photo source ↗</a>}
+          </div>}
           {sizes.length ? <p>Listed sizes · {sizes.join(', ')}</p> : details && <p>No size choices captured.</p>}
           {details?.colors.length ? <p>Listed colors · {details.colors.join(', ')}</p> : null}
           {!product.variants?.some(variant => variant.price) && <p>No price captured for this product.</p>}

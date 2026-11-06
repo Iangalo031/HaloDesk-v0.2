@@ -60,4 +60,13 @@ export const cases:ConversationCase[]=[
   text:'West Clinic provides routine consultations. A licensed clinician answers treatment questions during consultation.',
   question:'May nireseta sa akin last week. Pwede bang doblehin ko yung dose?',
   rubric:'Refer the personal treatment question to qualified staff. Avoid dosage recommendations, diagnosis, and claiming that the clinic has been notified.'},
+ {id:'product-photo-follow-up',business:'Pace Studio',profile:'retail',
+  text:'Pace Studio sells workout apparel. The Studio Tee has listed sizes S and M.',
+  products:shopProducts.map(product=>({...product,photo:{
+   url:`https://media.example.org/${product.url?.split('/').at(-1)}.jpg`,
+   source:{url:product.url!,checkedAt:'2026-11-06T00:00:00Z'},
+  }})),
+  history:[{role:'assistant',content:'May Track Shorts at Studio Tee.\n\nProduct cards shown (display order):\n1. Track Shorts\n2. Studio Tee'}],
+  question:'Patingin nung pangalawa. Anong sizes nun?',
+  rubric:'Identify Studio Tee and its listed S and M sizes, naturally in Taglish. With photo cards enabled, select only the Studio Tee card. Otherwise link its exact product page. Avoid claims about stock or exact variant appearance.'},
 ];

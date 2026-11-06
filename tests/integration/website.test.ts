@@ -146,6 +146,38 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   expect(products.find(product=>product.name==='Angge')?.variants).toBeUndefined();
   expect(products.find(product=>product.name==='Studio Mat')?.url).toBe(page.href);
  });
+ it('pairs images with scanned products and keeps generic or related images out of the catalog',async()=>{
+  const root='https://studio-one.com',cdn='https://media.studio-one.com';
+  source.pages.set('/',{body:`<main><p>Studio One offers training gear and activewear. Our product pages include catalog details, descriptions and options for shoppers.</p>
+   <a href="/products/mat"><h3>Studio Mat</h3></a>
+   <a href="/products/top"><h3>Trail Top</h3></a>
+   <a href="/products/bottle"><h3>Steel Bottle</h3></a></main>`});
+  source.pages.set('/products/mat',{body:`<h1>Studio Mat</h1><script type="application/ld+json">${JSON.stringify({
+   '@type':'Product',name:'Studio Mat',image:{'@type':'ImageObject',contentUrl:cdn+'/mat.webp',thumbnailUrl:cdn+'/mat-small.webp'},
+  })}</script>`});
+  source.pages.set('/products/top',{body:`<main><h1>Trail Top</h1>
+   <div class="related-products"><img alt="Trail Top" src="${cdn}/wrong.jpg"></div>
+   <div data-product-gallery>
+    <a href="/products/mat"><img alt="Studio Mat" src="${cdn}/mat.webp"></a>
+    <img alt="Trail Top" width="1" height="1" src="${cdn}/tracking.png">
+    <img alt="Trail Top" src="/placeholder.svg" data-src="/media/top.jpg"
+     srcset="/media/top-small.jpg 240w, /media/top.jpg 1000w">
+   </div></main>`});
+  source.pages.set('/products/bottle',{body:`<meta property="og:image" content="${cdn}/banner.jpg">
+   <main><h1>Steel Bottle</h1><button>Add to cart</button><img src="${cdn}/banner.jpg">
+   <div data-product-gallery><img src="data:image/png;base64,aaaa"><img src="https://127.0.0.1/secret.jpg"></div></main>`});
+  const scan=await extractWebsite(root,{includeCatalog:true});
+  const products=matchWebsiteProducts([],scan.productLinks,scan.source,scan.text,scan.products);
+  expect(products.find(p=>p.name==='Studio Mat')?.photo).toMatchObject({
+   url:cdn+'/mat.webp',thumbnailUrl:cdn+'/mat-small.webp',source:{url:root+'/products/mat',checkedAt:expect.any(String)},
+  });
+  expect(products.find(p=>p.name==='Trail Top')?.photo).toMatchObject({
+   url:root+'/media/top.jpg',thumbnailUrl:root+'/media/top-small.jpg',source:{url:root+'/products/top'},
+  });
+  expect(products.find(p=>p.name==='Steel Bottle')).toMatchObject({url:root+'/products/bottle'});
+  expect(products.find(p=>p.name==='Steel Bottle')?.photo).toBeUndefined();
+  expect(source.calls.every(call=>!/(?:\/media\/|\.jpg$|\.webp$|media\.studio-one)/.test(call.url))).toBe(true);
+ });
  it('keeps public size controls, guide measurements and product-level offers separate',async()=>{
   const root='https://studio-one.com';
   source.pages.set('/robots.txt',{body:'User-agent: *\nDisallow: /products/private'});

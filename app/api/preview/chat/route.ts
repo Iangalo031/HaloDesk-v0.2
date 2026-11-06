@@ -6,10 +6,11 @@ import {getPreview, previewReceptionistProfile} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts} from '@/lib/verified-facts';
 import {websitePassages} from '@/lib/website-knowledge';
-import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace} from '@/lib/conversation-answer';
+import {conversationEvidence,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
 import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,clinicReferral,clinicRoutingInstructions,receptionistPolicyVersion} from '@/lib/receptionist-policy';
 import {apiError,noStore} from '@/lib/api-errors';
-import {messagePlainText} from '@/lib/chat-message';
+import {messageForConversation} from '@/lib/chat-message';
+import {storeProductCards} from '@/lib/product-media';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
  let lease:{id:string;turn:number}|undefined;
@@ -30,8 +31,9 @@ export async function POST(req:Request){
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   const catalog=session.draft.products??[];
+  const productCards=catalog.some(product=>!!product.url);
   const websiteFacts=session.draft.websiteFacts;
-  const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messagePlainText(content):content}));
+  const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messageForConversation(content):content}));
   const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.map(turn=>turn.content));
   const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog,{question:message,history});
   const profile=previewReceptionistProfile(session.draft);
@@ -39,16 +41,17 @@ export async function POST(req:Request){
   const model=process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini';
   const started=Date.now();
   const response=await client.responses.create({model,store:false,max_output_tokens:1600,
-   instructions:buildReceptionistInstructions({profile,mode:'preview'})+(clinic?'\n\n'+clinicRoutingInstructions:''),
-   input:JSON.stringify({evidence,history,message}),text:{format:clinic?clinicConversationFormat:conversationFormat}});
+   instructions:buildReceptionistInstructions({profile,mode:'preview',productCards})+(clinic?'\n\n'+clinicRoutingInstructions:''),
+   input:JSON.stringify({evidence,history,message}),text:{format:withProductSelection(clinic?clinicConversationFormat:conversationFormat,productCards)}});
   const parsed=parseConversationResponse(response);
   const decision=clinic?clinicDecision(parsed):null;
   const referral=decision?clinicReferral(decision):null;
-  const {reply,links}=referral??renderConversation(parsed,evidence);
+  const answer:ReturnType<typeof renderConversation>=referral??renderConversation(parsed,evidence,catalog);
+  const {reply,product_cards}=answer;
   const traceId=answerTrace('preview',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute:decision?.route,durationMs:Date.now()-started,usage:response.usage,replyCharacters:reply.length});
-  const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply,shopping:null}].slice(-40);
+  const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:storeProductCards(reply,product_cards),shopping:null}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;
-  return NextResponse.json({reply,links,trace_id:traceId,remaining:limit-1-session.requests},{headers:noStore});
+  return NextResponse.json({...answer,trace_id:traceId,remaining:limit-1-session.requests},{headers:noStore});
  }catch(e){return apiError(e);}finally{if(lease){const sql=db();await sql`UPDATE preview_sessions SET busy_until=NULL WHERE id=${lease.id} AND requests=${lease.turn}`.catch(()=>{});}}
 }
 
