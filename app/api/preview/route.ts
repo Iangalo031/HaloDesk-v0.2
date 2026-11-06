@@ -10,7 +10,7 @@ import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
 import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/owner-preview';
 import {previewConfiguration} from '@/lib/preview-config';
-import {matchWebsiteProducts,type PreviewDraft,type WebsiteLink} from '@/lib/preview-catalog';
+import {matchWebsiteProducts,type PreviewDraft,type PreviewProduct,type WebsiteLink} from '@/lib/preview-catalog';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 function configured(isWebsite:boolean){
@@ -39,9 +39,9 @@ export async function POST(req:Request){
   const guestWebsite=isJson&&config.guestWebsiteEnabled;
   const owner=config.ownerEnabled?await previewOwner(guestWebsite):null;
   await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
-  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],truncated=false;
+  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],products:PreviewProduct[]=[],truncated=false;
   if(isJson){
-   try{const result=await extractWebsite(websiteUrl);text=result.text;sources=result.pages;productLinks=result.productLinks??[];truncated=result.truncated;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+   try{const result=await extractWebsite(websiteUrl,{includeCatalog:true});text=result.text;sources=result.pages;productLinks=result.productLinks??[];products=result.products??[];truncated=result.truncated;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
   }else{
    if(!(req.headers.get('content-type')||'').includes('multipart/form-data'))throw new RequestError('Choose a supported file.',415);
    const request=await boundedRequest(req,6_000_000);
@@ -59,7 +59,10 @@ export async function POST(req:Request){
   if(owner)await reserveOwnerPreview(owner.id,'import');
   else if(guestWebsite)await reserveGuestWebsiteImport(req);
   const draft=await structureImport(business,text,undefined,undefined,photos,isJson);
-  if(draft.products?.length)draft.products=matchWebsiteProducts(draft.products,productLinks,sources[0],text);
+  if(isJson){
+   draft.products=matchWebsiteProducts(draft.products??[],productLinks,sources[0],text,products);
+   if(draft.products.length)draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');
+  }
   if(!draft.business.description&&!draft.services.length&&!draft.products?.length&&!draft.faqs.length&&!draft.staff.length&&!draft.business.open_time)
    throw new RequestError('No readable business information was found. Upload a menu, business document or clear screenshot instead.',422,'NO_BUSINESS_DATA');
   if(truncated)draft.warnings.push('This source was truncated. Review the original for omitted details.');
@@ -88,7 +91,12 @@ export async function PATCH(req:Request){
   // Only keep products originally found by this session's crawl. The client may remove them.
   if(session.draft.products){
    const selected=Array.isArray(body.product_names)?new Set(body.product_names):null;
-   draft.products=session.draft.products.filter(product=>!selected||selected.has(product.name));
+   const excludedDetails=new Set(Array.isArray(body.excluded_product_details)?body.excluded_product_details:[]);
+   draft.products=session.draft.products.filter(product=>!selected||selected.has(product.name)).map(product=>{
+    if(!excludedDetails.has(product.name))return product;
+    const {variants,bestseller,...basicProduct}=product;
+    return basicProduct;
+   });
    if(draft.products.length)draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
   }
   const rows=await sql`UPDATE preview_sessions SET draft=${JSON.stringify(draft)}::jsonb,reviewed=true,revision=revision+1,messages='[]'::jsonb

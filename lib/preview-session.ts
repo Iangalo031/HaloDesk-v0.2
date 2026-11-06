@@ -2,8 +2,10 @@ import {db} from './db';
 import {hashToken,RequestError} from './request-security';
 import type {PreviewDraft} from './preview-catalog';
 import {getOwner} from './owner-auth';
+import type {ShoppingContext} from './preview-shopping';
 export const PREVIEW_COOKIE='halodesk_preview';
-export type PreviewSession={id:string;draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;messages:{role:'user'|'assistant';content:string}[];requests:number;expires_at:string;owner_user_id?:string|null;facebook_page_id?:string|null;workspace_business_id?:string|null};
+type PreviewMessage={role:'user'|'assistant';content:string;shopping?:ShoppingContext|null};
+export type PreviewSession={id:string;draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;messages:PreviewMessage[];requests:number;expires_at:string;owner_user_id?:string|null;facebook_page_id?:string|null;workspace_business_id?:string|null};
 export async function getPreview(request:Request):Promise<PreviewSession>{
  const cookie=request.headers.get('cookie')||'';
  const token=cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(PREVIEW_COOKIE+'='))?.slice(PREVIEW_COOKIE.length+1)||'';
@@ -16,4 +18,23 @@ export async function getPreview(request:Request):Promise<PreviewSession>{
  if(session.owner_user_id){const owner=await getOwner();if(!owner||owner.force_password_change||owner.id!==session.owner_user_id)throw new RequestError('Sign in to the owner account that created this preview.',403,'PREVIEW_OWNER_REQUIRED');}
  return session;
 }
-export function publicPreview(s:PreviewSession){return {draft:s.draft,sources:s.sources,excerpt:s.excerpt,reviewed:s.reviewed,revision:s.revision,expires_at:s.expires_at,...(s.facebook_page_id?{source_provider:'facebook',has_workspace:!!s.workspace_business_id}:{})};}
+function suggestedQuestions(draft:PreviewDraft){
+ const products=draft.products??[],questions:string[]=[];
+ if(products.length){
+  questions.push('What products do you have?');
+  const options=products.flatMap(product=>(product.variants??[]).filter(variant=>variant.size||variant.color).map(variant=>({product,variant})));
+  const match=options.find(({variant})=>variant.size&&variant.color)??options[0];
+  if(match){
+   const {product,variant}=match;
+   questions.push(`Do you have ${product.name} in ${[variant.size,variant.color].filter(Boolean).join(' and ')}?`);
+  }
+  const returns=draft.faqs.find(faq=>/\b(?:return|returns|exchange|refund)\b/i.test(faq.question));
+  if(returns)questions.push(returns.question);
+  else if(products.some(product=>product.bestseller))questions.push('Which products have a Bestseller badge?');
+ }
+ if(draft.services.length)questions.push('What services do you offer?');
+ if(draft.business.open_time&&draft.business.close_time&&draft.business.open_days.length)questions.push('What are your opening hours?');
+ for(const faq of draft.faqs)if(!questions.includes(faq.question)&&faq.question.length<=100)questions.push(faq.question);
+ return questions.slice(0,3);
+}
+export function publicPreview(s:PreviewSession){return {draft:s.draft,sources:s.sources,excerpt:s.excerpt,reviewed:s.reviewed,revision:s.revision,expires_at:s.expires_at,...(s.reviewed?{suggested_questions:suggestedQuestions(s.draft)}:{}),...(s.facebook_page_id?{source_provider:'facebook',has_workspace:!!s.workspace_business_id}:{})};}

@@ -29,7 +29,7 @@
     $('.drawer-context span:last-child').textContent=real?'Reviewed knowledge':'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
     $('#takeoverBtn').textContent=real?'About human takeover':'Human takeover';
     addMessage('ai',real?'Hello! Ask about the business details you reviewed. Unknown information will be referred to the business. This preview cannot make bookings.':getScenario().intro);
-    const questions=real&&state.preview.draft.products?.length?['What products do you have?','Can you show me a few examples?','Where can I shop?']:real?['What services do you offer?','What are your opening hours?','Can I book an appointment?']:getScenario().qs;
+    const questions=real?(state.preview.suggested_questions??['What can you tell me about this business?']):getScenario().qs;
     for(const q of questions){const btn=document.createElement('button');btn.textContent=q;listen(btn,'click',()=>send(q));$('#quickActions').append(btn);}
   }
   async function send(text){const q=(text??$('#chatMessage').value).trim();if(!q||state.busy)return;addMessage('user',q);$('#chatMessage').value='';

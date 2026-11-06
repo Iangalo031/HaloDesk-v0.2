@@ -6,11 +6,11 @@ import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {DateTime} from 'luxon';
 import {renderToStaticMarkup} from 'react-dom/server';
-const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0}));
+const fixture=vi.hoisted(()=>({sql:null as any,cookie:'',adminCookie:'',nextResponse:null as any,calls:0,productSnapshot:[] as import('@/lib/preview-catalog').PreviewProduct[],lastAI:null as any}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>name==='halodesk_owner_session'&&fixture.cookie?{value:fixture.cookie}:name==='halodesk_admin_v02'&&fixture.adminCookie?{value:fixture.adminCookie}:undefined})}));
-vi.mock('openai',()=>({default:class {responses={create:async()=>{fixture.calls++;return fixture.nextResponse;}}}}));
-vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:[url],truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}]})}));
+vi.mock('openai',()=>({default:class {responses={create:async(input:unknown)=>{fixture.calls++;fixture.lastAI=input;return fixture.nextResponse;}}}}));
+vi.mock('@/lib/website-extract',()=>({extractWebsite:async(url:string)=>({text:'Studio One offers a consultation for PHP 500. A consultation takes 30 minutes. Our opening hours are Monday to Friday from 09:00 to 17:00. Catalog: Angge and Removed item.',source:url,pages:[url],truncated:false,productLinks:[{label:'Angge',url:'https://studio-one.com/products/angge'}],products:fixture.productSnapshot})}));
 import {makeToken} from '@/lib/auth';
 import * as adminOwners from '@/app/api/admin/owners/route';
 import * as adminBusiness from '@/app/api/admin/businesses/route';
@@ -45,7 +45,7 @@ beforeAll(async()=>{
  await sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${business.id})`;
 },30000);
 afterAll(async()=>{await pg?.close();});
-beforeEach(()=>{fixture.cookie='';fixture.adminCookie='';fixture.calls=0;ai(extracted());});
+beforeEach(()=>{fixture.cookie='';fixture.adminCookie='';fixture.calls=0;fixture.productSnapshot=[];fixture.lastAI=null;ai(extracted());});
 describe('tenant membership and review gates using real SQL',()=>{
  it('renders real workspace metrics and protects other tenants’ dashboard data',async()=>{
   const sql=fixture.sql,session=randomUUID(),outside=randomUUID(),aiSession=randomUUID(),appointmentId=randomUUID();
@@ -233,6 +233,66 @@ describe('guest website preview',()=>{
   ai({intent:'off_topic',language:'fil'});
   const offTopic=await previewChat(json('/api/preview/chat',{message:'Nagbebenta ba kayo ng bike dito?'},'POST',cookie));
   expect(await offTopic.json()).toMatchObject({reply:expect.stringContaining('tungkol sa Studio One'),links:[{label:'Bisitahin ang website',url:'https://studio-one.com/'}]});
+ });
+ it('answers the Jo Collection-style five-turn conversation from reviewed variant evidence',async()=>{
+  const item=(name:string,slug:string,amount:number,color:string,stock:'in_stock'|'out_of_stock')=>{
+   const url='https://studio-one.com/products/'+slug,source={url,checkedAt:'2026-11-06T07:00:00.000Z'};
+   return {name,url,category:'Shorts',description:'Workout shorts',variants:[{size:'Large',color,price:{amount,currency:'PHP'},stock,url:url+'?variant=large',source}]};
+  };
+  const edge=item('Studio Shorts','studio-shorts',450,'Navy','in_stock');
+  const more=item('Sprint Shorts','sprint-shorts',875,'Black','out_of_stock');
+  const less=item('Trail Shorts','trail-shorts',720,'Black','in_stock');
+  fixture.productSnapshot=[edge,more,less,{name:'Edzz',url:'https://studio-one.com/products/edzz',description:'Training set',category:'Sets',bestseller:{url:'https://studio-one.com/',checkedAt:'2026-11-06T07:00:00.000Z'}}];
+  const imported=await importSite();expect(imported.status).toBe(200);
+  const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(draft.draft.products).toHaveLength(4);
+  draft.draft.products[2].variants[0].price.amount=1;
+  const approved=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,reviewed:true,revision:draft.revision},'PATCH',cookie));
+  expect(approved.status).toBe(200);
+  const reviewed=await approved.json();
+  expect(reviewed.draft.products[2].variants[0].price.amount).toBe(720);
+  expect(reviewed.suggested_questions).toEqual(['What products do you have?','Do you have Studio Shorts in Large and Navy?','Which products have a Bestseller badge?']);
+
+  const ask=async(message:string,shopping:unknown,product_ids:number[]=[])=>{
+   ai({fact_ids:[],product_ids,needs_staff:false,intent:'facts',language:'fil',localized_text:'Guaranteed live stock for all sizes for PHP 1.',referral_text:'',shopping});
+   const response=await previewChat(json('/api/preview/chat',{message},'POST',cookie));
+   expect(response.status).toBe(200);
+   return response.json();
+  };
+  const popular=await ask('Ano ang pinaka mabenta nyong products?',null);
+  expect(popular.reply).toContain('Bestseller badge');
+  expect(popular.reply).toContain('sales ranking');
+  expect(popular.reply).toContain('Edzz');
+  expect(popular.reply).not.toContain('Guaranteed');
+  const unknown=await ask('May mga belts ba kayo dito?',{action:'find',mode:'new',query:'belts',size:null,color:null});
+  expect(unknown.reply).toMatch(/wal[aá].*nakitang tugma/i);
+  expect(unknown.links).toEqual([{label:'Bisitahin ang website',url:'https://studio-one.com/'}]);
+  const shorts=await ask('May shorts ba kayong large?',{action:'availability',mode:'new',query:'shorts',size:'Large',color:null},[1,2]);
+  expect(shorts.reply).toContain('Studio Shorts · Large / Navy');
+  const black=await ask('black sana',{action:'find',mode:'new',query:null,size:null,color:'black'},[0]);
+  expect(black.reply).toContain('Trail Shorts · Large / Black · nakalistang may stock');
+  expect(black.reply).toContain('Sprint Shorts · Large / Black · nakalistang out of stock');
+  expect(black.reply).not.toContain('Navy');
+  const prices=await ask('Alin ang mas mura?',null);
+  expect(JSON.parse(fixture.lastAI.input).shopping_context).toMatchObject({query:'shorts',size:'large',color:'black'});
+  expect(prices.reply.indexOf('Trail Shorts')).toBeLessThan(prices.reply.indexOf('Sprint Shorts'));
+  expect(prices.reply).toContain('₱720.00');
+  expect(prices.reply).not.toMatch(/Navy|₱450|PHP 1\b|Guaranteed/);
+  expect(prices.links.map((link:{url:string})=>link.url)).toEqual(['https://studio-one.com/products/trail-shorts?variant=large','https://studio-one.com/products/sprint-shorts?variant=large']);
+  expect(prices.remaining).toBe(0);
+  expect(fixture.calls).toBe(6);
+ });
+ it('lets the reviewer keep a product and discard its website details without accepting replacement facts',async()=>{
+  fixture.productSnapshot=[{name:'Shorts',url:'https://studio-one.com/products/shorts',category:'Clothing',description:'Workout shorts',variants:[{size:'Large',color:'Black',price:{amount:800,currency:'PHP'},stock:'in_stock',url:null,source:{url:'https://studio-one.com/products/shorts',checkedAt:'2026-11-06T07:00:00Z'}}]}];
+  const imported=await importSite(),draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  draft.draft.products[0].bestseller={url:'https://forged.net',checkedAt:'2026-11-06T08:00:00Z'};
+  const review=await publicPreview.PATCH(json('/api/preview',{draft:draft.draft,excluded_product_details:['Shorts'],revision:draft.revision,reviewed:true},'PATCH',cookie));
+  expect(review.status).toBe(200);
+  expect((await review.json()).draft.products).toEqual([{name:'Shorts',url:'https://studio-one.com/products/shorts',category:'Clothing',description:'Workout shorts'}]);
+  ai({intent:'facts',language:'en',shopping:{action:'availability',mode:'new',query:'shorts',size:'L',color:'black'}});
+  const answer=await (await previewChat(json('/api/preview/chat',{message:'Do you have shorts in Black and size L?'},'POST',cookie))).json();
+  expect(answer.reply).toContain('could not confirm L + black');
+  expect(answer.reply).not.toMatch(/in stock|800|Bestseller/);
  });
  it('keeps file imports owner-only and invited owner website previews private',async()=>{
   const files=new FormData();

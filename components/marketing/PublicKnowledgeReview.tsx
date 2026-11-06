@@ -6,11 +6,13 @@ import type {PreviewDraft} from '@/lib/preview-catalog';
 type Preview={draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;expires_at:string;source_provider?:'facebook';has_workspace?:boolean};
 export default function PublicKnowledgeReview(){
  const [preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
- useEffect(()=>{const receive=(event:Event)=>{setPreview((event as CustomEvent<Preview>).detail);setConfirmed(false);setError('');};const clear=()=>setPreview(null);document.addEventListener('halodesk:review',receive);document.addEventListener('halodesk:clear-review',clear);return()=>{document.removeEventListener('halodesk:review',receive);document.removeEventListener('halodesk:clear-review',clear);};},[]);
+ const [excludedDetails,setExcludedDetails]=useState<string[]>([]);
+ useEffect(()=>{const receive=(event:Event)=>{setPreview((event as CustomEvent<Preview>).detail);setConfirmed(false);setError('');setExcludedDetails([]);};const clear=()=>setPreview(null);document.addEventListener('halodesk:review',receive);document.addEventListener('halodesk:clear-review',clear);return()=>{document.removeEventListener('halodesk:review',receive);document.removeEventListener('halodesk:clear-review',clear);};},[]);
  if(!preview)return null;
  const target=document.getElementById('knowledgeReviewRoot');if(!target)return null;
  async function approve(){if(!preview||!confirmed)return;setBusy(true);setError('');try{
-  const response=await fetch('/api/preview',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:preview.draft,product_names:preview.draft.products?.map(product=>product.name),revision:preview.revision,reviewed:true})});
+  const {products,...businessDraft}=preview.draft;
+  const response=await fetch('/api/preview',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:businessDraft,product_names:products?.map(product=>product.name),excluded_product_details:excludedDetails,revision:preview.revision,reviewed:true})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not save review.');setPreview(data);
   document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:data}));
  }catch(e){setError(e instanceof Error?e.message:'Review failed.');}finally{setBusy(false);}}
@@ -22,6 +24,15 @@ export default function PublicKnowledgeReview(){
     <strong>{product.name}</strong>{product.category&&<span> · {product.category}</span>}
     {product.description&&<p>{product.description}</p>}
     {product.url&&<p><a href={product.url} target="_blank" rel="noopener noreferrer">Open product page ↗</a></p>}
+    {(!!product.variants?.length||product.bestseller)&&<details>
+     <summary>Website snapshot{product.variants?.length?` · ${product.variants.length} listed options`:''}</summary>
+     <p>Prices and stock reflect what the website listed when scanned.</p>
+     {product.bestseller&&<p>Bestseller badge · <a href={product.bestseller.url} target="_blank" rel="noopener noreferrer">Source ↗</a></p>}
+     {!!product.variants?.length&&<ul>{product.variants.map((variant,i)=><li key={i}>
+      {[variant.size,variant.color,variant.price&&`${variant.price.currency} ${variant.price.amount}`,variant.stock?.replaceAll('_',' ')||'stock unconfirmed'].filter(Boolean).join(' · ')} · <a href={variant.source.url} target="_blank" rel="noopener noreferrer">Source ↗</a>
+     </li>)}</ul>}
+     <label><input type="checkbox" checked={!excludedDetails.includes(product.name)} onChange={event=>{setExcludedDetails(current=>event.target.checked?current.filter(name=>name!==product.name):[...current,product.name]);setConfirmed(false);}}/>Use these snapshot details in the preview</label>
+    </details>}
     <button type="button" onClick={()=>{setPreview({...preview,draft:{...preview.draft,products:preview.draft.products?.filter(item=>item.name!==product.name)}});setConfirmed(false);}}>Remove product</button>
    </div>)}
   </fieldset>}

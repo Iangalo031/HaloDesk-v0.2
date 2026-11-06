@@ -5,12 +5,13 @@ import {GUEST_PREVIEW_CHAT_LIMIT,previewReplyMode,reservePreviewReply} from '@/l
 import {getPreview} from '@/lib/preview-session';
 import {boundedJson,rateLimit,requireSameOrigin,sourceKey,RequestError} from '@/lib/request-security';
 import {verifiedFacts} from '@/lib/verified-facts';
-import {previewReplyFormat,previewReplyInstructions,renderPreviewReply} from '@/lib/preview-reply';
+import {previewReplyFormat,previewReplyInstructions,previewShoppingInstructions,renderPreviewReply,type PreviewChoice} from '@/lib/preview-reply';
+import {planShopping,shoppingReply} from '@/lib/preview-shopping';
 import {businessReceptionistGuidance} from '@/lib/receptionist-style';
 import {apiError,noStore} from '@/lib/api-errors';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
- let lease:string|undefined;
+ let lease:{id:string;turn:number}|undefined;
  try{
   requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,8_000);
   if(!session.reviewed)throw new RequestError('Review and approve the extracted information first.',409,'REVIEW_REQUIRED');
@@ -20,26 +21,35 @@ export async function POST(req:Request){
   const mode=previewReplyMode(session),limit=mode==='guest'?GUEST_PREVIEW_CHAT_LIMIT:20;
   await rateLimit('preview-chat:'+sourceKey(req),40);await rateLimit('preview-chat-global',Number(process.env.HALODESK_PREVIEW_CHAT_HOURLY_LIMIT)||200);
   const sql=db();const claimed=await sql`UPDATE preview_sessions SET busy_until=now()+interval '45 seconds',requests=requests+1
-   WHERE id=${session.id} AND reviewed=true AND revision=${session.revision} AND requests<${limit} AND expires_at>now()
+   WHERE id=${session.id} AND reviewed=true AND revision=${session.revision} AND requests=${session.requests} AND requests<${limit} AND expires_at>now()
     AND (busy_until IS NULL OR busy_until<now()) RETURNING id`;
   if(!claimed.length)throw new RequestError(`Preview is busy or its ${limit}-message limit has been reached.`,429);
-  lease=session.id;
+  lease={id:session.id,turn:session.requests+1};
   await reservePreviewReply(mode);
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   const catalog=session.draft.products??[];
+  const source=session.draft.products?session.sources[0]:null;
+  const last=session.messages.at(-1);
+  const shoppingContext=last?.role==='assistant'?last.shopping??null:null;
+  const instructions=[previewReplyInstructions,businessReceptionistGuidance(catalog.length?'Retail':[session.draft.business.name,session.draft.business.description].filter(Boolean).join(' ')),catalog.length?previewShoppingInstructions:'Set shopping=null.'].join('\n');
   const response=await client.responses.create({
    model:process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini',
-   store:false,max_output_tokens:520,instructions:previewReplyInstructions+'\n'+businessReceptionistGuidance(catalog.length?'Retail':[session.draft.business.name,session.draft.business.description].filter(Boolean).join(' ')),
-   input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),history:session.messages.slice(-8),message}),
+   store:false,max_output_tokens:640,instructions,
+   input:JSON.stringify({facts,products:catalog.map(({name,category,description},id)=>({id,name,category,description})),shopping_context:shoppingContext,history:session.messages.slice(-8).map(({role,content})=>({role,content})),message}),
    text:{format:previewReplyFormat},
   });
   if(response.status!=='completed'||!response.output_text)throw new RequestError('AI could not complete this reply. Please try again.',503);
-  const {reply,links}=renderPreviewReply(facts,catalog,session.draft.products?session.sources[0]:null,JSON.parse(response.output_text),session.draft.business.name);
-  const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply}].slice(-40);
-  await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision}`;lease=undefined;
+  const choice=JSON.parse(response.output_text) as PreviewChoice;
+  const shopping=catalog.length&&['facts','clarify','off_topic'].includes(String(choice.intent))
+   ? planShopping(message,choice.shopping,choice.product_ids,catalog,shoppingContext) : null;
+  const {reply,links}=shopping
+   ? shoppingReply(shopping.action,shopping.context,catalog,source,choice.language==='fil')
+   : renderPreviewReply(facts,catalog,source,choice,session.draft.business.name);
+  const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:reply,shopping:shopping?.context??null}].slice(-40);
+  await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;
   return NextResponse.json({reply,links,remaining:limit-1-session.requests},{headers:noStore});
- }catch(e){return apiError(e);}finally{if(lease){const sql=db();await sql`UPDATE preview_sessions SET busy_until=NULL WHERE id=${lease}`.catch(()=>{});}}
+ }catch(e){return apiError(e);}finally{if(lease){const sql=db();await sql`UPDATE preview_sessions SET busy_until=NULL WHERE id=${lease.id} AND requests=${lease.turn}`.catch(()=>{});}}
 }
 
 export async function DELETE(req:Request){try{requireSameOrigin(req);const s=await getPreview(req);const sql=db();

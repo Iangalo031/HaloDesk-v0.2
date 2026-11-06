@@ -10,5 +10,5 @@ export async function POST(req:Request){try{requireSameOrigin(req);const s=await
  const mode=previewReplyMode(s);
  await rateLimit('preview-summary:'+s.id,mode==='guest'?1:3);
  await reservePreviewReply(mode);
- return NextResponse.json({summary:await summarizeConversation(s.messages)},{headers:noStore});
+ return NextResponse.json({summary:await summarizeConversation(s.messages.map(({role,content})=>({role,content})))},{headers:noStore});
 }catch(e){return apiError(e);}}

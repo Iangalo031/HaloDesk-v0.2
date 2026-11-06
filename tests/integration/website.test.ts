@@ -5,6 +5,8 @@ vi.mock('node:dns/promises',()=>({lookup:async()=>source.dns}));
 vi.mock('node:http',()=>({default:{request:(...args:any[])=>source.request(...args)}}));
 vi.mock('node:https',()=>({default:{request:(...args:any[])=>source.request(...args)}}));
 import {extractWebsite} from '@/lib/website-extract';
+import {matchWebsiteProducts} from '@/lib/preview-catalog';
+import {websiteProductData} from '@/lib/website-products';
 beforeEach(()=>{
  source.dns=[{family:4,address:'8.8.8.8'}];source.calls=[];source.pages=new Map();
  source.request=(url:URL,options:any,callback:any)=>{
@@ -31,6 +33,53 @@ describe('public crawler with controlled HTTP/DNS',()=>{
    {label:'Angge',url:'https://studio-one.com/products/angge'},
    {label:'Short Leggings',url:'https://studio-one.com/products/short-leggings'},
   ]);
+ });
+ it('reads variant offers from bounded product pages and ties a badge to its own card',async()=>{
+  const root='https://studio-one.com';
+  source.pages.set('/robots.txt',{body:'User-agent: *\nDisallow: /products/private'});
+  source.pages.set('/',{body:`<main><p>Studio One features training apparel. Browse our selection, including shorts and exercise sets made for an active lifestyle.</p>
+   <article class="product-card"><h3>Edzz</h3><span>Bestseller</span><a href="/products/edzz?utm_source=home">View item</a></article>
+   <article><a href="/products/shorts"><h3>Training Shorts</h3></a></article>
+   <a href="/products/private"><h3>Hidden</h3></a><a href="/products/redirected"><h3>Redirected</h3></a>
+   <a href="/products/cart-redirect"><h3>Cart redirect</h3></a></main>`});
+  source.pages.set('/products/edzz',{body:'<h1>Edzz</h1>'});
+  source.pages.set('/products/shorts',{body:`<h1>Training Shorts</h1><script type="application/ld+json">${JSON.stringify({
+   '@type':'ProductGroup',name:'Training Shorts',hasVariant:[
+    {'@type':'Product',size:'L',color:'Black',offers:{'@type':'Offer',price:'870',priceCurrency:'PHP',availability:'https://schema.org/InStock',url:'/products/shorts?variant=1&tracking=remove'}},
+    {'@type':'Product',size:'M',color:'White',offers:{'@type':'Offer',price:'530',availability:'https://schema.org/OutOfStock',url:'https://outside.com/products/shorts'}},
+    {'@type':'Product',size:'XS',color:'Black',offers:{'@type':'AggregateOffer',lowPrice:'450',priceCurrency:'PHP',availability:'https://schema.org/InStock'}},
+    {url:'/products/not-fetched?variant=9'},
+   ],
+  })}</script>`});
+  source.pages.set('/products/redirected',{status:302,headers:{location:'https://outside.com/products/elsewhere'}});
+  source.pages.set('/products/cart-redirect',{status:302,headers:{location:'/cart?add=1'}});
+  const result=await extractWebsite(root,{includeCatalog:true});
+  const products=matchWebsiteProducts([],result.productLinks,result.source,result.text,result.products);
+  expect(products.find(product=>product.name==='Edzz')?.bestseller?.url).toBe(root+'/');
+  const shorts=products.find(product=>product.name==='Training Shorts');
+  expect(shorts?.bestseller).toBeUndefined();
+  expect(shorts?.variants).toMatchObject([
+   {size:'L',color:'Black',price:{amount:870,currency:'PHP'},stock:'in_stock',url:root+'/products/shorts?variant=1',source:{url:root+'/products/shorts'}},
+   {size:'M',color:'White',price:null,stock:'out_of_stock',url:null},
+   {size:'XS',color:'Black',price:null,stock:null},
+  ]);
+  expect(source.calls.map(call=>call.url)).not.toContain(root+'/products/private');
+  expect(source.calls.every(call=>!/(outside\.com|\/cart\?|not-fetched)/.test(call.url))).toBe(true);
+ });
+ it('omits expired and conflicting offers and rejects a product link with a different observed name',()=>{
+  const page=new URL('https://studio-one.com/products/studio-mat');
+  const offer=(price:number,availability:string)=>({'@type':'Offer',price,priceCurrency:'PHP',availability});
+  const observations=websiteProductData([{
+   '@type':'ProductGroup',name:'Studio Mat',hasVariant:[
+    {'@type':'Product',size:'Large',color:'Black',offers:[offer(810,'InStock'),offer(990,'OutOfStock')]},
+    {'@type':'Product',size:'Medium',color:'Black',offers:{...offer(790,'InStock'),priceValidUntil:'2000-01-01',availabilityStarts:'2090-01-01'}},
+   ],
+  }],page,'2026-11-06T07:00:00Z','Studio Mat');
+  expect(observations[0].variants).toMatchObject([{price:null,stock:null},{price:null,stock:null}]);
+  const products=matchWebsiteProducts([{name:'Angge',url:null,description:'',category:''}],[{label:'Angge',url:page.href}],page.origin,'Angge',observations);
+  expect(products.find(product=>product.name==='Angge')).toMatchObject({url:null});
+  expect(products.find(product=>product.name==='Angge')?.variants).toBeUndefined();
+  expect(products.find(product=>product.name==='Studio Mat')?.url).toBe(page.href);
  });
  it('denies private DNS and unsafe redirects before connecting to their targets',async()=>{
   source.dns=[{family:4,address:'127.0.0.1'}];await expect(extractWebsite('https://studio-one.com')).rejects.toThrow('blocked');expect(source.calls).toHaveLength(0);
