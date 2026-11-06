@@ -3,6 +3,7 @@ import {hashToken,RequestError} from './request-security';
 import type {PreviewDraft} from './preview-catalog';
 import {getOwner} from './owner-auth';
 import {isReceptionistProfile, receptionistProfiles, suggestReceptionistProfile} from './receptionist-style';
+import {ownerPreviewTestEnabled} from './preview-config';
 export const PREVIEW_COOKIE='halodesk_preview';
 type PreviewMessage={role:'user'|'assistant';content:string;shopping?:unknown};
 export type PreviewSession={id:string;draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;messages:PreviewMessage[];requests:number;expires_at:string;owner_user_id?:string|null;facebook_page_id?:string|null;workspace_business_id?:string|null};
@@ -53,6 +54,7 @@ export function publicPreview(s: PreviewSession) {
   revision: s.revision, expires_at: s.expires_at,
   receptionist_profile: profile, receptionist_profile_label: receptionistProfiles[profile].label,
   ...(s.reviewed ? {suggested_questions: suggestedQuestions(s.draft)} : {}),
+  ...(s.owner_user_id&&!s.facebook_page_id&&ownerPreviewTestEnabled()?{test_mode:true}:{}),
   ...(s.facebook_page_id ? {source_provider: 'facebook', has_workspace: !!s.workspace_business_id} : {}),
  };
 }

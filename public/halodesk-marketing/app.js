@@ -36,7 +36,45 @@
     salon:{name:'Aura Hair Studio',intro:'Hello! Welcome to Aura Hair Studio. Ask about hair services, prices or appointments.',qs:['How much is a haircut?','Are you open today?','Can I book hair color?'],answers:[{re:/haircut|price|cost/i,text:'A haircut starts at $25 in this example. Exact prices vary by service.',topic:'Salon pricing',action:'No action needed'},{re:/hours|open|today|sunday|saturday/i,text:'Our example salon is open daily, 10 AM–8 PM.',topic:'Opening hours',action:'No action needed'},{re:/book|appointment|color|schedule/i,text:'We can take a booking request for color services. Choose an example time:',topic:'Appointment request',action:'Staff should confirm the request',slots:true}]},
     auto:{name:'Northline Auto Care',intro:'Hi! Welcome to Northline Auto Care. I can help with services, inspections and appointments.',qs:['How much is diagnostics?','Are you open Saturday?','Can I book a service?'],answers:[{re:/diagnos|price|cost|oil/i,text:'Diagnostics start at $45 in this example. A final repair estimate may require inspection.',topic:'Service pricing',action:'Offer inspection if requested'},{re:/hours|open|saturday|sunday/i,text:'Our example hours are Monday–Saturday, 8 AM–5 PM. Sunday is closed.',topic:'Opening hours',action:'No action needed'},{re:/book|service|appointment|tomorrow/i,text:'Sure! I can help request a service appointment. Here are example times:',topic:'Appointment request',action:'Staff should confirm the requested time',slots:true}]}
   };
-  const state={scenario:'dental',messages:[],human:false,requestedSlot:null,lastTopic:'General inquiry',lastAction:'None',preview:null,busy:false,mode:'sample'};
+  const state={scenario:'dental',messages:[],human:false,requestedSlot:null,lastTopic:'General inquiry',lastAction:'None',preview:null,busy:false,mode:'sample',testMode:{enabled:false,active:false}};
+  function ownerSignInLink(text, newTab){
+    const link=document.createElement('a');
+    link.className='example-link';
+    link.href='/owner/login';
+    link.textContent=text;
+    if(newTab){link.target='_blank';link.rel='noopener noreferrer';}
+    return link;
+  }
+  const testControl=document.createElement('div');
+  testControl.className='preview-test-mode';
+  testControl.hidden=true;
+  const testSignIn=ownerSignInLink('Test mode ↗',true);
+  const testStatus=document.createElement('span');
+  testStatus.setAttribute('aria-live','polite');
+  testControl.append(testSignIn,testStatus);
+  $('#urlHint').after(testControl);
+  controller.signal.addEventListener('abort',()=>testControl.remove(),{once:true});
+  let testStatusRequest=0;
+  async function refreshTestMode(){
+    const request=++testStatusRequest;
+    try{
+      const info=await requestPreview('/api/preview/test-mode',{cache:'no-store',signal:controller.signal},'Test mode status is unavailable.');
+      if(controller.signal.aborted||request!==testStatusRequest)return;
+      const enabled=info.enabled===true,active=enabled&&info.active===true;
+      const becameActive=active&&!state.testMode.active;
+      state.testMode={enabled,active};
+      testControl.hidden=!enabled;
+      testControl.classList.toggle('is-active',active);
+      testSignIn.hidden=active;
+      testStatus.textContent=active?'Test mode active · Invited owner':'Sign in as an invited owner, then return to this tab.';
+      $('#generateBtn .submit-full').textContent=active?'Test my AI':'Try my AI';
+      $('#generateBtn').setAttribute('aria-label',active?'Run an owner test scan':'Generate your AI demo');
+      const error=$('#formError');
+      if(becameActive&&['PREVIEW_GUEST_SCAN_LIMIT','PREVIEW_OWNER_REQUIRED'].includes(error.dataset.previewError))error.hidden=true;
+    }catch{/* An unavailable status check should leave the preview form usable. */}
+  }
+  void refreshTestMode();
+  listen(window,'focus',()=>{if(state.testMode.enabled)void refreshTestMode();});
   function getScenario(){return scenarios[state.scenario];}
   function addMessage(role,content,links,products,galleries){
     const el=document.createElement('div');el.className='message '+role;el.textContent=content;
@@ -52,10 +90,11 @@
     $('#messages').append(el);state.messages.push({role,text:content});$('#messages').scrollTop=$('#messages').scrollHeight;
   }
   function status(text){$('#demoStatus').textContent=text;}
+  const previewLabel=()=>state.preview?.test_mode?'Test mode':'AI';
   function resetChat(){state.messages=[];state.human=false;$('#messages').replaceChildren();$('#summaryOverlay').hidden=true;$('#quickActions').replaceChildren();
     const real=state.mode==='reviewed';$('#demoBusiness').textContent=real?(state.preview.draft.business.name||'Your business'):'Example business';
     const category=real&&state.preview.receptionist_profile_label;
-    $('.drawer-context span:last-child').textContent=real?(category?'Reviewed knowledge · '+category:'Reviewed knowledge'):'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
+    $('.drawer-context span:last-child').textContent=real?(category?'Reviewed knowledge · '+category:'Reviewed knowledge'):'Scripted example';status(real?previewLabel()+' · Reviewed private preview':'Sample demo · Fictional business');
     $('#takeoverBtn').textContent=real?'About human takeover':'Human takeover';
     addMessage('ai',real?'Hi! Ask me about the products, services, or policies you reviewed.':getScenario().intro);
     const questions=real?(state.preview.suggested_questions??['What can you tell me about this business?']):getScenario().qs;
@@ -64,8 +103,8 @@
   async function send(text){const q=(text??$('#chatMessage').value).trim();if(!q||state.busy)return;addMessage('user',q);$('#chatMessage').value='';
     if(state.mode!=='reviewed'){const found=getScenario().answers.find(a=>a.re.test(q));addMessage('ai',found?found.text:'This is a fictional sample. Import your website or files for a real AI preview.');return;}
     state.busy=true;$('#chatForm button').disabled=true;status('AI is finding reviewed facts…');
-    try{const data=await requestPreview('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})},'Reply unavailable. Please try again.');addMessage('ai',data.reply,data.links,data.product_cards,data.gallery_cards);status(`AI · ${data.remaining} preview messages left`);}
-    catch(e){addMessage('system',e.message||'Reply unavailable.');status(e.code==='PREVIEW_SESSION_LIMIT'?'AI · 0 preview messages left':'Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
+    try{const data=await requestPreview('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})},'Reply unavailable. Please try again.');addMessage('ai',data.reply,data.links,data.product_cards,data.gallery_cards);status(`${previewLabel()} · ${data.remaining} preview messages left`);}
+    catch(e){addMessage('system',e.message||'Reply unavailable.');status(e.code==='PREVIEW_SESSION_LIMIT'?previewLabel()+' · 0 preview messages left':'Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
   }
   function openDemo(){if(state.mode==='unreviewed'){if(state.preview)window.HaloDeskPreview.review(state.preview);else{$('#formError').textContent='Complete a website or file import first.';$('#formError').hidden=false;}return;}if(!state.messages.length)resetChat();$('#demoBackdrop').hidden=false;$('#demoDrawer').hidden=false;document.body.style.overflow='hidden';$('#chatMessage').focus();}
   function closeDemo(){document.body.style.overflow='';$('#demoDrawer').hidden=true;$('#demoBackdrop').hidden=true;$('#summaryOverlay').hidden=true;$('#openChatLive').focus();}
@@ -101,16 +140,17 @@
         const data=await requestPreview('/api/preview',{
           method:'POST',
           headers:files?undefined:{'Content-Type':'application/json'},
-          body:files?payload:JSON.stringify({...payload,consent:true}),
+          body:files?payload:JSON.stringify({...payload,consent:true,...(state.testMode.active?{test_mode:true}:{})}),
         },'Could not analyze this source. Please try again.');
         $('#facebookOwnerSetup')?.remove();$('#readyStrip').hidden=true;state.messages=[];this.review(data);
       }
-      catch(e){const error=$('#formError');error.textContent=e.message;error.hidden=false;
+      catch(e){const error=$('#formError');error.textContent=e.message;error.dataset.previewError=e.code??'';error.hidden=false;
         const signInAvailable=['PREVIEW_OWNER_REQUIRED','PREVIEW_GUEST_SCAN_LIMIT'].includes(e.code);
         if(e.code==='FACEBOOK_CONNECTION_REQUIRED'){const connect=document.createElement('a');connect.className='example-link';connect.href='/connect/facebook';connect.textContent='Connect Facebook Page';error.append(document.createTextNode(' '),connect);}if(!(payload instanceof FormData)&&['FACEBOOK_CONNECTION_REQUIRED','WEBSITE_UNAVAILABLE','PREVIEW_TIMEOUT'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Upload screenshots or files';listen(button,'click',()=>document.dispatchEvent(new CustomEvent('halodesk:open-import')));error.append(document.createTextNode(' '),button);}
-        else if(signInAvailable){const signIn=document.createElement('a');signIn.className='example-link';signIn.href='/owner/login';signIn.textContent=e.code==='PREVIEW_GUEST_SCAN_LIMIT'?'Sign in as an invited owner':'Sign in to HaloDesk';error.append(document.createTextNode(' '),signIn);}
+        else if(signInAvailable){const text=state.testMode.enabled?'Open Test mode ↗':e.code==='PREVIEW_GUEST_SCAN_LIMIT'?'Sign in as an invited owner':'Sign in to HaloDesk';error.append(document.createTextNode(' '),ownerSignInLink(text,state.testMode.enabled));}
         else if(['PREVIEW_DISABLED','PREVIEW_NOT_CONFIGURED','PREVIEW_BETA_REQUIRED'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Try an example';listen(button,'click',()=>$('#exampleBtn').click());error.append(document.createTextNode(' '),button);}
         if(e.status===429){const resume=document.createElement('button');resume.type='button';resume.className='example-link';resume.textContent='Resume previous preview';listen(resume,'click',resumePreviousPreview);error.append(document.createTextNode(' '),resume);}
+        if(state.testMode.active&&['PREVIEW_OWNER_REQUIRED','PREVIEW_BETA_REQUIRED','PREVIEW_TEST_DISABLED'].includes(e.code))void refreshTestMode();
         document.dispatchEvent(new CustomEvent('halodesk:import-error',{detail:{message:e.message,signIn:signInAvailable}}));}
       finally{state.busy=false;$('#analysisFeedback').hidden=true;$('#generateBtn').disabled=false;}
     }

@@ -9,7 +9,7 @@ import {boundedRequest,boundedJson,hashToken,rateLimit,requireSameOrigin,sourceK
 import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
 import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/owner-preview';
-import {previewConfiguration} from '@/lib/preview-config';
+import {ownerPreviewTestEnabled,previewConfiguration} from '@/lib/preview-config';
 import {matchWebsiteProducts,type PreviewDraft,type PreviewProduct,type WebsiteLink} from '@/lib/preview-catalog';
 import {readWebsiteBusinessFacts,type WebsiteBusinessPage} from '@/lib/website-business';
 import {buildWebsiteKnowledge} from '@/lib/website-knowledge';
@@ -32,17 +32,20 @@ export async function POST(req:Request){
  try{
   requireSameOrigin(req);
   const isJson=(req.headers.get('content-type')||'').startsWith('application/json');
-  let websiteUrl='';
+  let websiteUrl='',testRequested=false;
   // Validate unsupported sources without touching a database, AI, or the website.
   // Facebook must explain its separate access requirement even before server setup.
   if(isJson){
    const body=await boundedJson(req,8_000);
    if(body.consent!==true||typeof body.url!=='string')throw new RequestError('Confirm that you may submit this business information for AI analysis.');
+   testRequested=body.test_mode===true;
    try{websiteUrl=validatePublicWebsiteUrl(body.url).toString();}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
   }
   const config=configured(isJson);
+  if(testRequested&&!ownerPreviewTestEnabled())
+   throw new RequestError('Owner test mode is turned off on this deployment.',403,'PREVIEW_TEST_DISABLED');
   const guestWebsite=isJson&&config.guestWebsiteEnabled;
-  const owner=config.ownerEnabled?await previewOwner(guestWebsite):null;
+  const owner=config.ownerEnabled?await previewOwner(guestWebsite&&!testRequested):null;
   const source=owner?'owner:'+owner.id:sourceKey(req);
   await rateLimit('preview-source:'+source,5,3600,{
    message:owner?'This owner account has reached its hourly preview scan limit.':'This connection has reached its hourly preview scan limit.',
@@ -108,7 +111,7 @@ export async function POST(req:Request){
       VALUES(${tokenHash},${draftJson}::jsonb,${sourceJson}::jsonb,${excerpt})
       RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;
   const response=NextResponse.json({
-   ...publicPreview(rows[0] as any),
+   ...publicPreview({...rows[0],owner_user_id:owner?.id} as any),
    ...(partialWebsiteAnalysis?{partial_website_analysis:true}:{}),
   },{headers:noStore});
   response.cookies.set(PREVIEW_COOKIE,token,{httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',path:'/',maxAge:3600});

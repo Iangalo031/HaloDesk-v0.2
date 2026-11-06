@@ -23,6 +23,7 @@ import {makeToken} from '@/lib/auth';
 import * as adminOwners from '@/app/api/admin/owners/route';
 import * as adminBusiness from '@/app/api/admin/businesses/route';
 import * as publicPreview from '@/app/api/preview/route';
+import {GET as previewTestMode} from '@/app/api/preview/test-mode/route';
 import {POST as previewChat} from '@/app/api/preview/chat/route';
 import * as ownerImport from '@/app/api/owner/import/route';
 import * as ownerConversation from '@/app/api/owner/conversations/route';
@@ -208,6 +209,11 @@ describe('invited owner preview',()=>{
   expect(uninvited.status).toBe(403);expect((await uninvited.json()).code).toBe('PREVIEW_BETA_REQUIRED');
   expect(fixture.calls).toBe(0);
   vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','OWNER@example.com');
+  const disabled=await previewTestMode();
+  expect(await disabled.json()).toEqual({enabled:false,active:false});
+  const testOff=await publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true,test_mode:true}));
+  expect(testOff.status).toBe(403);
+  expect(await testOff.json()).toMatchObject({code:'PREVIEW_TEST_DISABLED'});
   const imported=await importSite();
   expect(imported.status).toBe(200);
   const draft=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
@@ -241,7 +247,14 @@ describe('invited owner preview',()=>{
   vi.stubEnv('HALODESK_OWNER_PREVIEW_TEST_MODE','true');
   const sql=fixture.sql;
   await sql`DELETE FROM rate_limits WHERE key LIKE 'preview-%' OR key LIKE 'guest-preview-%' OR key LIKE 'owner-preview-%'`;
-  const scan=()=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}));
+  const scan=(testMode=false)=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true,test_mode:testMode}));
+  const guestStatus=await previewTestMode();
+  expect(guestStatus.headers.get('cache-control')).toBe('no-store');
+  expect(await guestStatus.json()).toEqual({enabled:true,active:false});
+  const forgedTest=await scan(true);
+  expect(forgedTest.status).toBe(401);
+  expect(await forgedTest.json()).toMatchObject({code:'PREVIEW_OWNER_REQUIRED'});
+  expect(fixture.calls).toBe(0);
   for(let i=0;i<2;i++)expect((await scan()).status).toBe(200);
   const denied=await scan();
   expect(denied.status).toBe(429);
@@ -254,7 +267,12 @@ describe('invited owner preview',()=>{
   await sql`UPDATE rate_limits SET hits=5 WHERE key LIKE 'preview-source:%'`;
   await rateLimit('owner-preview-import:'+owner.id,1,86400);
   await signIn();
-  for(let i=0;i<5;i++)expect((await scan()).status).toBe(200);
+  expect(await (await previewTestMode()).json()).toEqual({enabled:true,active:true});
+  for(let i=0;i<5;i++){
+   const imported=await scan(true);
+   expect(imported.status).toBe(200);
+   expect(await imported.json()).toMatchObject({test_mode:true});
+  }
   await sql`DELETE FROM rate_limits WHERE key=${'preview-source:owner:'+owner.id}`;
   const exhausted=await scan();
   expect(exhausted.status).toBe(429);

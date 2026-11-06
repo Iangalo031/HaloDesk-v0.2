@@ -5,7 +5,11 @@ const component=readFileSync('components/marketing/HaloDeskLanding.tsx','utf8');
 const markup=JSON.parse(component.match(/const landingMarkup = (".*");/)![1]);
 const script=readFileSync('public/halodesk-marketing/app.js','utf8');
 const host=window as unknown as Window&{HaloDeskPreview:{analyze:(value:unknown)=>Promise<void>};haloDeskAppCleanup?:()=>void;haloDeskImportCleanup?:()=>void};
-beforeEach(()=>{document.body.innerHTML='<div id="hd-marketing">'+markup+'</div>';window.eval(script);});
+beforeEach(()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({enabled:false,active:false})));
+ document.body.innerHTML='<div id="hd-marketing">'+markup+'</div>';
+ window.eval(script);
+});
 afterEach(()=>{host.haloDeskImportCleanup?.();host.haloDeskAppCleanup?.();vi.unstubAllGlobals();document.body.replaceChildren();document.body.style.overflow='';});
 it('offers an upload action for Facebook access errors without fabricating a preview',async()=>{
  vi.stubGlobal('fetch',vi.fn());
@@ -50,6 +54,37 @@ it('keeps an approved chat available when a new scan hits the guest limit',async
  expect(document.getElementById('demoDrawer')!.hidden).toBe(false);
  expect(document.getElementById('demoBusiness')!.textContent).toBe('Studio One');
  expect(request).toHaveBeenCalledTimes(1);
+});
+it('offers Test mode on a limited guest scan and keeps the website URL after owner sign-in',async()=>{
+ let signedIn=false;
+ const request=vi.fn(async (path:string,options?:RequestInit)=>{
+  if(path==='/api/preview/test-mode')return Response.json({enabled:true,active:signedIn});
+  if(!signedIn)return Response.json({
+   code:'PREVIEW_GUEST_SCAN_LIMIT',error:'This connection has reached its hourly preview scan limit.',
+  },{status:429});
+  return Response.json({draft:{business:{name:'Studio One'}},reviewed:false,test_mode:true});
+ });
+ vi.stubGlobal('fetch',request);
+ window.eval(script);
+ const website='https://studio-one.com/';
+ const input=document.querySelector<HTMLInputElement>('#businessUrl')!;
+ input.value=website;
+ await vi.waitFor(()=>expect(document.querySelector<HTMLElement>('.preview-test-mode')?.hidden).toBe(false));
+ const testLink=document.querySelector<HTMLAnchorElement>('.preview-test-mode a')!;
+ expect(testLink.textContent).toContain('Test mode');
+ expect(testLink.getAttribute('href')).toBe('/owner/login');
+ expect(testLink.target).toBe('_blank');
+ await host.HaloDeskPreview.analyze({url:input.value});
+ expect(document.querySelector<HTMLAnchorElement>('#formError a')?.target).toBe('_blank');
+ signedIn=true;
+ window.dispatchEvent(new Event('focus'));
+ await vi.waitFor(()=>expect(document.querySelector('.preview-test-mode')?.textContent).toContain('Test mode active'));
+ expect(document.querySelector<HTMLElement>('#formError')?.hidden).toBe(true);
+ expect(document.querySelector('#generateBtn .submit-full')?.textContent).toBe('Test my AI');
+ expect(input.value).toBe(website);
+ await host.HaloDeskPreview.analyze({url:input.value});
+ const scans=request.mock.calls.filter(([path])=>path==='/api/preview').map(([,options])=>JSON.parse(String(options?.body)));
+ expect(scans).toEqual([{url:website,consent:true},{url:website,consent:true,test_mode:true}]);
 });
 it('can reopen a saved preview after reloading without running another scan',async()=>{
  const request=vi.fn(async (_path:string,options?:RequestInit)=>options?.method==='POST'

@@ -42,6 +42,8 @@ body:has(#hd-marketing){margin:0;background:radial-gradient(ellipse at 75% 4%,#e
 #hd-marketing .url-footer{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:#777999;font-size:11px;margin:10px 1px 0}
 #hd-marketing .mini-check{font-weight:900;color:#6842f0}
 #hd-marketing .example-link{border:0;background:transparent;color:#5a3aed;font-size:11px;font-weight:750;padding:0;text-decoration:underline}
+#hd-marketing .preview-test-mode{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;margin-top:8px;font-size:11px;color:#61557d}
+#hd-marketing .preview-test-mode.is-active{color:#5233ba;font-weight:750}
 #hd-marketing .dot{opacity:.5}
 #hd-marketing .inline-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:12px;font-weight:650;color:#5444aa;margin-top:12px}
 #hd-marketing .pulse-dot{height:8px;width:8px;border-radius:50%;background:#6c50ef;animation:pulse 1.2s infinite}

@@ -1,6 +1,6 @@
 import {getOwner, type OwnerUser} from './owner-auth';
 import {ownerBetaEligible} from './owner-beta';
-import {previewConfiguration} from './preview-config';
+import {ownerPreviewTestEnabled,previewConfiguration} from './preview-config';
 import {rateLimit, RequestError, sourceKey} from './request-security';
 import type {PreviewSession} from './preview-session';
 
@@ -28,7 +28,7 @@ export async function previewOwner(allowGuest = false) {
 }
 
 export async function reserveOwnerPreview(ownerId: string, action: keyof typeof dailyLimits) {
-  const testing=process.env.HALODESK_OWNER_PREVIEW_TEST_MODE==='true';
+  const testing=ownerPreviewTestEnabled();
   const accountLimit=testing?ownerTestLimits[action]:dailyLimits[action].owner;
   const operation=action==='import'?'scans':'replies and summaries';
   const scope=testing?'owner-preview-test':'owner-preview';

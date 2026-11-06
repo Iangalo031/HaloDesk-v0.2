@@ -1,4 +1,6 @@
-> **Current v0.9.1.** See [UPGRADE-v0.9.1.md](UPGRADE-v0.9.1.md) for owner testing and preview limits.
+> **Current v0.9.2.** See [UPGRADE-v0.9.2.md](UPGRADE-v0.9.2.md) to open Test mode from the website preview.
+
+> **v0.9.1.** See [UPGRADE-v0.9.1.md](UPGRADE-v0.9.1.md) for owner testing and preview limits.
 
 > **v0.9.0.** See [UPGRADE-v0.9.0.md](UPGRADE-v0.9.0.md) for inline work samples and combined service replies.
 
