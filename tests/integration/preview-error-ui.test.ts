@@ -34,6 +34,35 @@ it('offers owner sign-in from both the website card and file drawer',async()=>{
  expect(document.querySelector('#importResults a')?.getAttribute('href')).toBe('/owner/login');
  expect(document.getElementById('readyStrip')!.hidden).toBe(true);
 });
+it('keeps an approved chat available when a new scan hits the guest limit',async()=>{
+ const request=vi.fn(async()=>Response.json({
+  code:'PREVIEW_GUEST_SCAN_LIMIT',error:'This connection has used its two guest website scans for the current hour. Try again in 12 minutes.',
+ },{status:429,headers:{'Retry-After':'720'}}));
+ vi.stubGlobal('fetch',request);
+ document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Studio One'}},reviewed:true}}));
+ document.querySelector<HTMLButtonElement>('#closeDrawer')!.click();
+ await host.HaloDeskPreview.analyze({url:'https://studio-one.com'});
+ const error=document.getElementById('formError')!;
+ expect(error.textContent).toContain('12 minutes');
+ expect(error.querySelector('a')?.getAttribute('href')).toBe('/owner/login');
+ expect(document.getElementById('readyStrip')!.hidden).toBe(false);
+ error.querySelector('button')!.click();
+ expect(document.getElementById('demoDrawer')!.hidden).toBe(false);
+ expect(document.getElementById('demoBusiness')!.textContent).toBe('Studio One');
+ expect(request).toHaveBeenCalledTimes(1);
+});
+it('can reopen a saved preview after reloading without running another scan',async()=>{
+ const request=vi.fn(async (_path:string,options?:RequestInit)=>options?.method==='POST'
+  ?Response.json({code:'RATE_LIMITED',error:'The site has reached its hourly preview scan allowance. Try again in 5 minutes.'},{status:429})
+  :Response.json({draft:{business:{name:'Saved studio'}},reviewed:true}));
+ vi.stubGlobal('fetch',request);
+ await host.HaloDeskPreview.analyze({url:'https://studio-one.com'});
+ const resume=document.querySelector<HTMLButtonElement>('#formError button')!;
+ expect(resume.textContent).toBe('Resume previous preview');
+ resume.click();
+ await vi.waitFor(()=>expect(document.getElementById('demoBusiness')!.textContent).toBe('Saved studio'));
+ expect(request.mock.calls.map(([,options])=>options?.method??'GET')).toEqual(['POST','GET']);
+});
 it.each([
  [504,'text/html','HaloDesk took too long to respond.'],
  [502,'text/html','HaloDesk is temporarily unavailable.'],

@@ -13,7 +13,7 @@ import {messageForConversation} from '@/lib/chat-message';
 import {storeMessageMedia} from '@/lib/product-media';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
- let lease:{id:string;turn:number}|undefined;
+ let lease:{id:string;turn:number;budgetReserved:boolean}|undefined;
  try{
   requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,8_000);
   if(!session.reviewed)throw new RequestError('Review and approve the extracted information first.',409,'REVIEW_REQUIRED');
@@ -21,13 +21,21 @@ export async function POST(req:Request){
   if(!message||message.length>1600)throw new RequestError('Message must be 1–1600 characters.');
   if(!process.env.OPENAI_API_KEY)throw new RequestError('AI is not configured.',503);
   const mode=previewReplyMode(session),limit=mode==='guest'?GUEST_PREVIEW_CHAT_LIMIT:20;
-  await rateLimit('preview-chat:'+sourceKey(req),40);await rateLimit('preview-chat-global',Number(process.env.HALODESK_PREVIEW_CHAT_HOURLY_LIMIT)||200);
+  if(session.requests>=limit)throw new RequestError(`This preview has used its ${limit} messages. Start a new preview to continue.`,429,'PREVIEW_SESSION_LIMIT');
+  const source=mode==='owner'?'owner:'+session.owner_user_id:sourceKey(req);
+  await rateLimit('preview-chat:'+source,40,3600,{
+   message:mode==='owner'?'This owner account has reached its hourly preview reply limit.':'This connection has reached its hourly preview reply limit.',
+  });
+  await rateLimit('preview-chat-global',Number(process.env.HALODESK_PREVIEW_CHAT_HOURLY_LIMIT)||200,3600,{
+   message:'The site has reached its hourly preview reply allowance.',
+  });
   const sql=db();const claimed=await sql`UPDATE preview_sessions SET busy_until=now()+interval '45 seconds',requests=requests+1
    WHERE id=${session.id} AND reviewed=true AND revision=${session.revision} AND requests=${session.requests} AND requests<${limit} AND expires_at>now()
     AND (busy_until IS NULL OR busy_until<now()) RETURNING id`;
-  if(!claimed.length)throw new RequestError(`Preview is busy or its ${limit}-message limit has been reached.`,429);
-  lease={id:session.id,turn:session.requests+1};
+  if(!claimed.length)throw new RequestError('This preview is already answering or has changed. Try again in a moment.',409,'PREVIEW_BUSY');
+  lease={id:session.id,turn:session.requests+1,budgetReserved:false};
   await reservePreviewReply(mode);
+  lease.budgetReserved=true;
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   const catalog=session.draft.products??[];
@@ -53,7 +61,14 @@ export async function POST(req:Request){
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:storeMessageMedia(reply,answer),shopping:null}].slice(-40);
   await sql`UPDATE preview_sessions SET messages=${JSON.stringify(messages)}::jsonb,busy_until=NULL WHERE id=${session.id} AND revision=${session.revision} AND requests=${lease.turn}`;lease=undefined;
   return NextResponse.json({...answer,trace_id:traceId,remaining:limit-1-session.requests},{headers:noStore});
- }catch(e){return apiError(e);}finally{if(lease){const sql=db();await sql`UPDATE preview_sessions SET busy_until=NULL WHERE id=${lease.id} AND requests=${lease.turn}`.catch(()=>{});}}
+ }catch(e){return apiError(e);}finally{
+  if(lease){
+   const sql=db();
+   // A quota denial happens before the provider call and does not spend a preview message.
+   await sql`UPDATE preview_sessions SET busy_until=NULL,requests=requests-${lease.budgetReserved?0:1}
+    WHERE id=${lease.id} AND requests=${lease.turn}`.catch(()=>{});
+  }
+ }
 }
 
 export async function DELETE(req:Request){try{requireSameOrigin(req);const s=await getPreview(req);const sql=db();

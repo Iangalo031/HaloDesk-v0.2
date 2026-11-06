@@ -43,7 +43,14 @@ export async function POST(req:Request){
   const config=configured(isJson);
   const guestWebsite=isJson&&config.guestWebsiteEnabled;
   const owner=config.ownerEnabled?await previewOwner(guestWebsite):null;
-  await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
+  const source=owner?'owner:'+owner.id:sourceKey(req);
+  await rateLimit('preview-source:'+source,5,3600,{
+   message:owner?'This owner account has reached its hourly preview scan limit.':'This connection has reached its hourly preview scan limit.',
+   code:guestWebsite&&config.ownerEnabled&&!owner?'PREVIEW_GUEST_SCAN_LIMIT':undefined,
+  });
+  await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30,3600,{
+   message:'The site has reached its hourly preview scan allowance.',
+  });
   let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],products:PreviewProduct[]=[],businessPages:WebsiteBusinessPage[]=[],truncated=false;
   let websiteCoverage:WebsiteCoverage|undefined;
   if(isJson){
@@ -63,7 +70,7 @@ export async function POST(req:Request){
   }
   const business={name:'Business being reviewed',category:'Unknown; use source only',ai_tier:'default'} as Business;
   if(owner)await reserveOwnerPreview(owner.id,'import');
-  else if(guestWebsite)await reserveGuestWebsiteImport(req);
+  else if(guestWebsite)await reserveGuestWebsiteImport(req,config.ownerEnabled);
   const knowledge=isJson?buildWebsiteKnowledge(businessPages,sources[0]):[];
   let draft:PreviewDraft;
   let partialWebsiteAnalysis=false;

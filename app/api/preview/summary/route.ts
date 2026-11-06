@@ -8,7 +8,7 @@ export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){try{requireSameOrigin(req);const s=await getPreview(req);
  if(!s.reviewed||!s.messages.length)throw new RequestError('Start a reviewed preview conversation first.',409);
  const mode=previewReplyMode(s);
- await rateLimit('preview-summary:'+s.id,mode==='guest'?1:3);
+ await rateLimit('preview-summary:'+s.id,mode==='guest'?1:3,3600,{message:'This preview has reached its hourly summary limit.'});
  await reservePreviewReply(mode);
  return NextResponse.json({summary:await summarizeConversation(s.messages.map(({role,content})=>({role,content})))},{headers:noStore});
 }catch(e){return apiError(e);}}

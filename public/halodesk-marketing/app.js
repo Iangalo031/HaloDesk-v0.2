@@ -19,12 +19,13 @@
     if (!response.ok && typeof data?.error === 'string' && data.error.trim()) {
       const error = Error(data.error);
       error.code = data.code;
+      error.status = response.status;
       throw error;
     }
     if ([408, 504].includes(response.status)) {
       throw Object.assign(Error('HaloDesk took too long to respond. Please try again.'), {code:'PREVIEW_TIMEOUT'});
     }
-    if (response.status === 429) throw Error('The preview request limit was reached. Please try again later.');
+    if (response.status === 429) throw Object.assign(Error('The preview request limit was reached. Please try again later.'), {status:429});
     if (response.status === 413) throw Error('The preview request was too large. Choose a smaller file and try again.');
     if (response.status >= 500) throw Error('HaloDesk is temporarily unavailable. Please try again in a moment.');
     if (response.ok) throw Error('HaloDesk returned an unexpected response. Refresh the page and try again.');
@@ -64,7 +65,7 @@
     if(state.mode!=='reviewed'){const found=getScenario().answers.find(a=>a.re.test(q));addMessage('ai',found?found.text:'This is a fictional sample. Import your website or files for a real AI preview.');return;}
     state.busy=true;$('#chatForm button').disabled=true;status('AI is finding reviewed facts…');
     try{const data=await requestPreview('/api/preview/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})},'Reply unavailable. Please try again.');addMessage('ai',data.reply,data.links,data.product_cards,data.gallery_cards);status(`AI · ${data.remaining} preview messages left`);}
-    catch(e){addMessage('system',e.message||'Reply unavailable.');status('Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
+    catch(e){addMessage('system',e.message||'Reply unavailable.');status(e.code==='PREVIEW_SESSION_LIMIT'?'AI · 0 preview messages left':'Preview needs attention');}finally{state.busy=false;$('#chatForm button').disabled=false;}
   }
   function openDemo(){if(state.mode==='unreviewed'){if(state.preview)window.HaloDeskPreview.review(state.preview);else{$('#formError').textContent='Complete a website or file import first.';$('#formError').hidden=false;}return;}if(!state.messages.length)resetChat();$('#demoBackdrop').hidden=false;$('#demoDrawer').hidden=false;document.body.style.overflow='hidden';$('#chatMessage').focus();}
   function closeDemo(){document.body.style.overflow='';$('#demoDrawer').hidden=true;$('#demoBackdrop').hidden=true;$('#summaryOverlay').hidden=true;$('#openChatLive').focus();}
@@ -80,10 +81,21 @@
   function facebookConnectionPrompt(url){state.mode='unreviewed';state.preview=null;state.messages=[];$('#readyStrip').hidden=true;$('#facebookOwnerSetup')?.remove();const error=$('#formError');error.hidden=false;error.textContent='Connect your Facebook Page first. Facebook will verify your owner sign-in and let you choose which Page to authorize. You will review the information before using it. ';
     const connect=document.createElement('a');connect.className='example-link';connect.href='/connect/facebook?source='+encodeURIComponent(url);connect.textContent='Connect Facebook Page';const upload=document.createElement('button');upload.type='button';upload.className='example-link';upload.textContent='Upload files instead';listen(upload,'click',()=>document.dispatchEvent(new CustomEvent('halodesk:open-import')));error.append(connect,document.createTextNode(' · '),upload);
   }
+  async function resumePreviousPreview(){
+    if(state.busy)return;
+    if(state.preview){openDemo();return;}
+    state.busy=true;
+    try{
+      const previous=await requestPreview('/api/preview',{cache:'no-store'},'Could not reopen the previous preview.');
+      if(!previous.reviewed){window.HaloDeskPreview.review(previous);return;}
+      state.preview=previous;state.mode='reviewed';state.messages=[];$('#readyStrip').hidden=false;openDemo();
+    }catch(e){$('#formError').textContent=e.message;}
+    finally{state.busy=false;}
+  }
   window.HaloDeskPreview={
     request:requestPreview,
     review(data){state.preview=data;state.mode=data.reviewed?'reviewed':'unreviewed';document.dispatchEvent(new CustomEvent('halodesk:open-import'));document.dispatchEvent(new CustomEvent('halodesk:review',{detail:data}));},
-    async analyze(payload){if(state.busy)return;if(!(payload instanceof FormData)&&facebookLink(payload.url)){facebookConnectionPrompt(facebookLink(payload.url));return;}$('#facebookOwnerSetup')?.remove();state.busy=true;state.mode='unreviewed';state.preview=null;$('#formError').hidden=true;$('#readyStrip').hidden=true;$('#analysisFeedback').hidden=false;$('#analysisText').textContent='Reading public business information and extracting facts…';$('#analysisBar').style.width='45%';$('#generateBtn').disabled=true;
+    async analyze(payload){if(state.busy)return;if(!(payload instanceof FormData)&&facebookLink(payload.url)){facebookConnectionPrompt(facebookLink(payload.url));return;}state.busy=true;$('#formError').hidden=true;$('#analysisFeedback').hidden=false;$('#analysisText').textContent='Reading public business information and extracting facts…';$('#analysisBar').style.width='45%';$('#generateBtn').disabled=true;
       try{
         const files=payload instanceof FormData;
         const data=await requestPreview('/api/preview',{
@@ -91,13 +103,15 @@
           headers:files?undefined:{'Content-Type':'application/json'},
           body:files?payload:JSON.stringify({...payload,consent:true}),
         },'Could not analyze this source. Please try again.');
-        this.review(data);
+        $('#facebookOwnerSetup')?.remove();$('#readyStrip').hidden=true;state.messages=[];this.review(data);
       }
       catch(e){const error=$('#formError');error.textContent=e.message;error.hidden=false;
+        const signInAvailable=['PREVIEW_OWNER_REQUIRED','PREVIEW_GUEST_SCAN_LIMIT'].includes(e.code);
         if(e.code==='FACEBOOK_CONNECTION_REQUIRED'){const connect=document.createElement('a');connect.className='example-link';connect.href='/connect/facebook';connect.textContent='Connect Facebook Page';error.append(document.createTextNode(' '),connect);}if(!(payload instanceof FormData)&&['FACEBOOK_CONNECTION_REQUIRED','WEBSITE_UNAVAILABLE','PREVIEW_TIMEOUT'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Upload screenshots or files';listen(button,'click',()=>document.dispatchEvent(new CustomEvent('halodesk:open-import')));error.append(document.createTextNode(' '),button);}
-        else if(e.code==='PREVIEW_OWNER_REQUIRED'){const signIn=document.createElement('a');signIn.className='example-link';signIn.href='/owner/login';signIn.textContent='Sign in to HaloDesk';error.append(document.createTextNode(' '),signIn);}
+        else if(signInAvailable){const signIn=document.createElement('a');signIn.className='example-link';signIn.href='/owner/login';signIn.textContent=e.code==='PREVIEW_GUEST_SCAN_LIMIT'?'Sign in as an invited owner':'Sign in to HaloDesk';error.append(document.createTextNode(' '),signIn);}
         else if(['PREVIEW_DISABLED','PREVIEW_NOT_CONFIGURED','PREVIEW_BETA_REQUIRED'].includes(e.code)){const button=document.createElement('button');button.type='button';button.className='example-link';button.textContent='Try an example';listen(button,'click',()=>$('#exampleBtn').click());error.append(document.createTextNode(' '),button);}
-        document.dispatchEvent(new CustomEvent('halodesk:import-error',{detail:{message:e.message,signIn:e.code==='PREVIEW_OWNER_REQUIRED'}}));}
+        if(e.status===429){const resume=document.createElement('button');resume.type='button';resume.className='example-link';resume.textContent='Resume previous preview';listen(resume,'click',resumePreviousPreview);error.append(document.createTextNode(' '),resume);}
+        document.dispatchEvent(new CustomEvent('halodesk:import-error',{detail:{message:e.message,signIn:signInAvailable}}));}
       finally{state.busy=false;$('#analysisFeedback').hidden=true;$('#generateBtn').disabled=false;}
     }
   };

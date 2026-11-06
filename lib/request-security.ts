@@ -3,6 +3,18 @@ import {db} from './db';
 export class RequestError extends Error {
  constructor(message:string,public status=400,public code='INVALID_REQUEST'){super(message);}
 }
+type RateLimitNotice={message?:string;code?:string};
+export class RateLimitError extends RequestError {
+ constructor(public retryAfterSeconds:number,{message='Request limit reached.',code='RATE_LIMITED'}:RateLimitNotice={}){
+  const minutes=Math.ceil(retryAfterSeconds/60);
+  const hours=Math.floor(minutes/60),remainder=minutes%60;
+  const wait=[
+   hours?hours+' '+(hours===1?'hour':'hours'):'',
+   remainder?remainder+' '+(remainder===1?'minute':'minutes'):'',
+  ].filter(Boolean).join(' ');
+  super(message+' Try again in '+wait+'.',429,code);
+ }
+}
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export function isSameOrigin(request:Request,requireOrigin=false){
@@ -62,9 +74,19 @@ export function sourceKey(request:Request){
  return createHmac('sha256',secret).update(ip||'shared-unknown-source').digest('hex');
 }
 export function hashToken(token:string){return createHash('sha256').update(token).digest('hex');}
-export async function rateLimit(key:string,limit:number,seconds=3600){
- const sql=db();const rows=await sql`INSERT INTO rate_limits(key,bucket,hits)
-  VALUES(${key},to_timestamp(floor(extract(epoch from now())/${seconds})*${seconds}),1)
-  ON CONFLICT(key,bucket) DO UPDATE SET hits=rate_limits.hits+1 RETURNING hits`;
- if(Number(rows[0].hits)>limit)throw new RequestError('Request limit reached. Please try again later.',429,'RATE_LIMITED');
+export async function rateLimit(key:string,limit:number,seconds=3600,notice?:RateLimitNotice){
+ const sql=db();
+ const max=Math.floor(limit);
+ const [result]=await sql`WITH active_bucket AS (
+   SELECT to_timestamp(floor(extract(epoch from now())/${seconds})*${seconds}) AS bucket
+  ), reservation AS (
+   INSERT INTO rate_limits(key,bucket,hits)
+   SELECT ${key},bucket,1 FROM active_bucket WHERE ${max}::numeric>0
+   ON CONFLICT(key,bucket) DO UPDATE SET hits=rate_limits.hits+1 WHERE rate_limits.hits<${max}
+   RETURNING hits
+  )
+  SELECT EXISTS(SELECT 1 FROM reservation) AS allowed,
+   greatest(1,ceil(extract(epoch from bucket + ${seconds}::integer * interval '1 second' - now()))) AS retry_after
+  FROM active_bucket`;
+ if(!result.allowed)throw new RateLimitError(Number(result.retry_after),notice);
 }

@@ -40,6 +40,7 @@ import {createBooking,availableSlots,rescheduleBooking,cancelBooking} from '@/li
 import {learnFromNewStaffReply} from '@/lib/learning';
 import {validateImport} from '@/lib/import-draft';
 import {websitePassages} from '@/lib/website-knowledge';
+import {hashToken,rateLimit} from '@/lib/request-security';
 import OwnerBusinessPage from '@/app/owner/[slug]/page';
 let pg:PGlite,business:any,other:any,owner:any,previewCookie='';
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);},then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);}};}
@@ -222,8 +223,45 @@ describe('invited owner preview',()=>{
   for(let i=0;i<10;i++){
    expect((await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie))).status).toBe(200);
   }
-  expect((await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie))).status).toBe(429);
+  const refused=await previewChat(json('/api/preview/chat',{message:'Price?'},'POST',cookie));
+  expect(refused.status).toBe(429);
+  const retryAfter=Number(refused.headers.get('retry-after'));
+  expect(retryAfter).toBeGreaterThan(0);
+  expect(retryAfter).toBeLessThanOrEqual(86400);
+  expect(await refused.json()).toMatchObject({code:'PREVIEW_OWNER_LIMIT',retry_after_seconds:retryAfter});
+  const [session]=await sql`SELECT requests,busy_until FROM preview_sessions WHERE token_hash=${hashToken(cookie.split('=')[1])}`;
+  expect(session).toEqual({requests:10,busy_until:null});
   expect(fixture.calls).toBe(11);
+ });
+ it('gives the invited tester a separate bounded allowance after guest and ordinary owner usage',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_PREVIEW_ENABLED','false');
+  vi.stubEnv('HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED','true');
+  vi.stubEnv('HALODESK_OWNER_PREVIEW_ENABLED','true');
+  vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','owner@example.com');
+  vi.stubEnv('HALODESK_OWNER_PREVIEW_TEST_MODE','true');
+  const sql=fixture.sql;
+  await sql`DELETE FROM rate_limits WHERE key LIKE 'preview-%' OR key LIKE 'guest-preview-%' OR key LIKE 'owner-preview-%'`;
+  const scan=()=>publicPreview.POST(json('/api/preview',{url:'https://studio-one.com',consent:true}));
+  for(let i=0;i<2;i++)expect((await scan()).status).toBe(200);
+  const denied=await scan();
+  expect(denied.status).toBe(429);
+  const retryAfter=Number(denied.headers.get('retry-after'));
+  expect(retryAfter).toBeGreaterThan(0);
+  expect(retryAfter).toBeLessThanOrEqual(3600);
+  expect(await denied.json()).toMatchObject({code:'PREVIEW_GUEST_SCAN_LIMIT',retry_after_seconds:retryAfter});
+  const guestBudget=await sql`SELECT hits FROM rate_limits WHERE key LIKE 'guest-preview-source:%'`;
+  expect(guestBudget).toEqual([{hits:2}]);
+  await sql`UPDATE rate_limits SET hits=5 WHERE key LIKE 'preview-source:%'`;
+  await rateLimit('owner-preview-import:'+owner.id,1,86400);
+  await signIn();
+  for(let i=0;i<5;i++)expect((await scan()).status).toBe(200);
+  await sql`DELETE FROM rate_limits WHERE key=${'preview-source:owner:'+owner.id}`;
+  const exhausted=await scan();
+  expect(exhausted.status).toBe(429);
+  expect(await exhausted.json()).toMatchObject({
+   code:'PREVIEW_OWNER_LIMIT',error:expect.stringContaining('5 preview scans'),
+  });
+  expect(fixture.calls).toBe(7);
  });
 });
 describe('guest website preview',()=>{
@@ -314,7 +352,10 @@ describe('guest website preview',()=>{
    expect(reply.status).toBe(200);
    expect(await reply.json()).toMatchObject({reply:expect.stringContaining('PHP 500'),remaining});
   }
-  expect((await send()).status).toBe(429);
+  const exhausted=await send();
+  expect(exhausted.status).toBe(429);
+  expect(await exhausted.json()).toMatchObject({code:'PREVIEW_SESSION_LIMIT'});
+  expect(exhausted.headers.get('retry-after')).toBeNull();
   expect(fixture.calls).toBe(7);
   vi.stubEnv('HALODESK_GUEST_WEBSITE_PREVIEW_ENABLED','false');
   expect((await send()).status).toBe(403);
