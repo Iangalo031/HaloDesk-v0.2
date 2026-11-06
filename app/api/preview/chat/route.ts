@@ -30,8 +30,8 @@ export async function POST(req:Request){
   const catalog=session.draft.products??[];
   const websiteFacts=session.draft.websiteFacts;
   const history=session.messages.slice(-8).map(({role,content})=>({role,content}));
-  const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.filter(turn=>turn.role==='user').map(turn=>turn.content));
-  const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog);
+  const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.map(turn=>turn.content));
+  const evidence=conversationEvidence(facts,passages,websiteFacts??[],catalog,{question:message,history});
   const model=process.env.OPENAI_PREVIEW_MODEL||process.env.OPENAI_MODEL||'gpt-4.1-mini';
   const started=Date.now();
   const response=await client.responses.create({model,store:false,max_output_tokens:1600,

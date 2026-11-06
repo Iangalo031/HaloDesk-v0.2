@@ -1,4 +1,7 @@
 import type {WebsiteKnowledgePage} from './website-knowledge';
+import type {PreviewProduct} from './preview-catalog';
+import type {WebsiteBusinessFact} from './website-business';
+import type {WebsiteCoverage} from './website-extract';
 
 export type ImportQuestion={id:string;question:string;kind:'clarify'|'conflict';options?:string[]};
 export type ImportDraft={
@@ -9,6 +12,9 @@ export type ImportDraft={
  questions:ImportQuestion[];
  warnings:string[];
  websiteKnowledge?:WebsiteKnowledgePage[];
+ websiteFacts?:WebsiteBusinessFact[];
+ products?:PreviewProduct[];
+ websiteCoverage?:WebsiteCoverage;
 };
 const nameKey=(s:string)=>s.trim().toLocaleLowerCase('en-US');
 const priceModes=['exact','starts_at','range','upon_assessment','variable','not_provided'] as const;

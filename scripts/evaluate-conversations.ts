@@ -5,7 +5,7 @@ import {buildWebsiteKnowledge,websitePassages} from '../lib/website-knowledge';
 import {conversationEvidence,conversationFormat,conversationInstructions,renderConversation} from '../lib/conversation-answer';
 async function main(){
 // Explicit opt-in to spend API tokens. Never reads production chats or databases.
-if(!process.argv.includes('--live')){console.error('No API calls made. Run with --live and OPENAI_API_KEY to evaluate the actual model. Optional: --compare (double calls), --limit=N (1–16).');process.exit(2);}
+if(!process.argv.includes('--live')){console.error(`No API calls made. Run with --live and OPENAI_API_KEY to evaluate the actual model. Optional: --compare (double calls), --limit=N (1–${cases.length}).`);process.exit(2);}
 if(!process.env.OPENAI_API_KEY){console.error('NOT RUN: OPENAI_API_KEY is missing. No quality score is available.');process.exit(2);}
 const limitArg=process.argv.find(v=>v.startsWith('--limit='));
 const limit=limitArg?Number(limitArg.split('=')[1]):cases.length;
@@ -17,7 +17,8 @@ const results:unknown[]=[];
 await mkdir('evaluation/results',{recursive:true});
 for(const test of cases.slice(0,limit)){
  const pages=buildWebsiteKnowledge([{url:'https://example.org/details',title:test.business,text:test.text}],'https://example.org');
- const evidence=conversationEvidence([],websitePassages(pages,test.question));
+ const history=test.history??[];
+ const evidence=conversationEvidence([],websitePassages(pages,test.question,history.map(turn=>turn.content)),[],test.products??[],{question:test.question,history});
  const variants=compare?['halodesk','direct'] as const:['halodesk'] as const;
  for(const variant of variants){
   const started=Date.now();

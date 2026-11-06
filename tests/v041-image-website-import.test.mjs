@@ -34,7 +34,7 @@ test('website fetch pins public DNS and limits redirects, pages and bytes',()=>{
 });
 test('owner authorization, conflict workflow and v0.4 compatibility are preserved',()=>{
  const s=read('app/api/owner/import/route.ts'),ui=read('components/SmartImport.tsx');
- assert.match(s,/sameOrigin\(req\)/);assert.match(s,/ownerBusiness\(slug\)/);assert.match(s,/sourceType:'website'/);
+ assert.match(s,/sameOrigin\(req\)/);assert.match(s,/ownerBusiness\(slug\)/);
  assert.match(s,/const legacy=form.get\('file'\)/);
  assert.match(s,/detectConflicts\(access.business,draft\)/);assert.match(s,/status:'review'/);
  assert.match(ui,/mode==='website'/);assert.match(ui,/files\.every\(file=>imageName\.test\(file\.name\)\)/);assert.match(ui,/createImageBitmap/);

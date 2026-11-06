@@ -318,6 +318,56 @@ describe('guest website preview',()=>{
   expect(answer.reply).toContain('could not confirm L + black');
   expect(answer.reply).not.toMatch(/in stock|800|Bestseller/);
  });
+ it('carries reviewed size choices through follow-up chat and into the published owner catalog',async()=>{
+  const origin='https://studio-one.com';
+  const shortsUrl=origin+'/products/court';
+  const topUrl=origin+'/products/summit';
+  const product=(name:string,url:string,sizes:string[])=>({
+   name,url,description:'Activewear',category:'Clothing',
+   details:{source:{url,checkedAt:'2026-11-06T00:00:00Z'},sizes,colors:['Black'],sizeChart:{measurements:null}},
+  });
+  fixture.productSnapshot=[product('Court Shorts',shortsUrl,['S','M','L']),product('Summit Tank',topUrl,['XS','S'])];
+  const imported=await importSite(),scan=await imported.json(),cookie=imported.headers.get('set-cookie')!.split(';')[0];
+  expect(scan.draft.products[0].details.sizes).toEqual(['S','M','L']);
+  scan.draft.products[0].details.sizes=['Forged size'];
+  const reviewed=await publicPreview.PATCH(json('/api/preview',{draft:scan.draft,reviewed:true,revision:scan.revision},'PATCH',cookie));
+  expect(reviewed.status).toBe(200);
+  expect((await reviewed.json()).draft.products[0].details.sizes).toEqual(['S','M','L']);
+  const send=(message:string)=>previewChat(json('/api/preview/chat',{message},'POST',cookie));
+  ai({parts:[{text:'May Court Shorts at Summit Tank.',kind:'supported',evidence_ids:['P0','P1']}]});
+  expect((await send('May samples ba kayo?')).status).toBe(200);
+  ai({parts:[{text:'Court Shorts: S, M, L. Summit Tank: XS, S.',kind:'supported',evidence_ids:['P0','P1']}]});
+  expect(await (await send('Anong sizes nitong dalawa?')).json()).toMatchObject({
+   reply:'Court Shorts: S, M, L. Summit Tank: XS, S.',
+   links:[{label:'Court Shorts',url:shortsUrl},{label:'Summit Tank',url:topUrl}],
+  });
+  const context=JSON.parse(fixture.lastAI.input);
+  expect(context.history.at(-1).content).toContain('Court Shorts at Summit Tank');
+  expect(context.evidence.filter((item:any)=>item.id.startsWith('P')).map((item:any)=>JSON.parse(item.text).listed_size_options))
+   .toEqual([['S','M','L'],['XS','S']]);
+
+  await signIn();
+  const staged=await ownerImport.POST(json('/api/owner/import',{slug:business.slug,preview:true},'POST',cookie));
+  expect(staged.status).toBe(200);
+  const draft=await staged.json();
+  expect(draft.preview.products).toHaveLength(2);
+  try{
+   const applied=await ownerImport.PATCH(json('/api/owner/import',{
+    slug:business.slug,job_id:draft.job_id,revision:draft.revision,action:'finish',confirmed:true,excluded_products:['Summit Tank'],
+   },'PATCH'));
+   expect(applied.status).toBe(200);
+   await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;
+   ai({parts:[{text:'Court Shorts come in S, M, and L.',kind:'supported',evidence_ids:['P0']}]});
+   const live=await chat(json('/api/chat',{slug:business.slug,session_id:randomUUID(),message:'What sizes are the Court Shorts?'}));
+   expect(live.status).toBe(200);
+   expect(await live.json()).toMatchObject({links:[{label:'Court Shorts',url:shortsUrl}]});
+   const policy=fixture.lastAI.input[0].content as string;
+   const evidence=JSON.parse(policy.split('Approved evidence: ')[1].split('.\nCustomer dismissed')[0]);
+   const catalog=evidence.filter((item:any)=>item.id.startsWith('P'));
+   expect(catalog).toHaveLength(1);
+   expect(JSON.parse(catalog[0].text)).toMatchObject({name:'Court Shorts',listed_size_options:['S','M','L']});
+  }finally{await fixture.sql`DELETE FROM import_jobs WHERE id=${draft.job_id}`;}
+ });
  it('passes complete contact evidence and conversational history without replacing model prose',async()=>{
   const home='https://studio-one.com/',contact=home+'contact';
   fixture.businessPages=[{url:home,title:'Studio',text:'Mina Santos is a makeup artist.'},{url:contact,title:'Contact',text:'Mobile 310.555.0118. Email makeup@example.org. Office 310.555.0107.'}];

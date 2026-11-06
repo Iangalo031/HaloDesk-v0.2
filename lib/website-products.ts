@@ -1,4 +1,5 @@
-import {catalogKey, catalogUrl, isProductUrl, type PreviewProduct, type PreviewVariant, type WebsiteObservation} from './preview-catalog';
+import type {CheerioAPI} from 'cheerio';
+import {catalogKey, catalogUrl, isProductUrl, productUrlKey, type PreviewProduct, type PreviewVariant, type WebsiteObservation} from './preview-catalog';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const stockValues = new Map<string, PreviewVariant['stock']>([
@@ -74,4 +75,107 @@ export function websiteProductData(nodes: unknown[], page: URL, checkedAt: strin
   }
   for (const node of nodes) visit(node);
   return products;
+}
+
+const optionLabels = {
+  sizes: /^(?:(?:select|choose) (?:a |your )?)?(?:size|sizes|sukat)(?:\s*[:(]|$)/i,
+  colors: /^(?:(?:select|choose) (?:a |your )?)?(?:colou?rs?|kulay)(?:\s*[:(]|$)/i,
+};
+const chartLabel = /\b(?:size|sizing|measurement) (?:chart|guide)\b/i;
+
+/** Read the site's product controls before the general text extractor removes buttons and forms. */
+export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, structured: PreviewProduct[]): PreviewProduct | null {
+  const url = catalogUrl(page.href, page);
+  if (!url) return null;
+  const pageKey = productUrlKey(url.href, page);
+  if (!isProductUrl(url) && !structured.some(product => productUrlKey(product.url, page) === pageKey)) return null;
+  const scope = ($('main').length ? $('main').first() : $('body')).clone();
+  scope.find('script,style,noscript,template,nav,header,footer,[hidden],[inert],[aria-hidden="true"]').remove();
+  scope.find('[style]').filter((_i, node) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test($(node).attr('style') ?? '')).remove();
+  const name = text(scope.find('h1').first().text(), 90);
+  if (!name) return null;
+  const structuredProduct = structured.find(product => catalogKey(product.name) === catalogKey(name) &&
+    productUrlKey(product.url, page) === pageKey);
+  if (!structuredProduct && !isProductUrl(url)) return null;
+
+  function options(axis: keyof typeof optionLabels) {
+    const groups: Map<string, string>[] = [];
+    function record(labels: (string | undefined)[]) {
+      const choices = new Map<string, string>();
+      for (const label of labels) {
+        const value = text(label?.replace(/^(?:choose|select)\s+/i, ''), 48);
+        const key = catalogKey(value);
+        if (!key || optionLabels[axis].test(value) || /^(?:please |pick |choose |select |default$)/i.test(value)) continue;
+        if (choices.size < 24 && !choices.has(key)) choices.set(key, value);
+      }
+      if (choices.size) groups.push(choices);
+    }
+    scope.find('select').slice(0, 40).each((_index, node) => {
+      const select = $(node);
+      const label = scope.find('label[for]').filter((_i, el) => !!select.attr('id') && $(el).attr('for') === select.attr('id')).first().text();
+      const wrappingLabel = select.closest('label').clone();
+      wrappingLabel.find('select').remove();
+      const labels = [select.attr('aria-label'), label, wrappingLabel.text(), select.attr('name')];
+      if (labels.some(value => optionLabels[axis].test(text(value, 80)))) {
+        record(select.find('option').slice(0, 48).toArray().filter(option => $(option).attr('value') !== '').map(option => $(option).text()));
+      }
+    });
+    scope.find('fieldset,[role="group"],[role="radiogroup"]').slice(0, 40).each((_index, node) => {
+      const group = $(node);
+      const label = group.attr('aria-label') || group.children('legend').first().text();
+      if (!optionLabels[axis].test(text(label, 80))) return;
+      const values: (string | undefined)[] = [];
+      group.find('button[type="button"],button[aria-pressed],[role="radio"]').slice(0, 48).each((_i, choice) => {
+        const control = $(choice);
+        if (control.attr('value') !== '') values.push(control.attr('aria-label') || control.text());
+      });
+      const radioIds = new Set(group.find('input[type="radio"][id]').map((_i, radio) => $(radio).attr('id')).get());
+      group.find('label').slice(0, 48).each((_i, choice) => {
+        const label = $(choice);
+        const id = label.attr('for');
+        if (label.find('input[type="radio"]').length || (id && radioIds.has(id))) values.push(label.text());
+      });
+      record(values);
+    });
+    const first = groups[0];
+    // Repeated controls can belong to a related product. Only keep a consistent set.
+    if (!first || groups.some(group => group.size !== first.size || [...group.keys()].some(key => !first.has(key)))) return [];
+    return [...first.values()];
+  }
+
+  let measurements: string | null = null;
+  scope.find('table').each((_index, node) => {
+    if (measurements) return;
+    const table = $(node);
+    const disclosure = table.closest('details');
+    const label = text(table.children('caption').text() || table.attr('aria-label') || disclosure.children('summary').text(), 160);
+    if (!chartLabel.test(label)) return;
+    const rows = table.find('tr').slice(0, 24).map((_i, row) =>
+      $(row).find('th,td').slice(0, 9).map((_j, cell) => text($(cell).text(), 64)).get().join(' | ')
+    ).get().filter(Boolean);
+    if (rows.length > 1 && rows.slice(1).some(row => /\d/.test(row))) {
+      const guide = text(disclosure.children('p').first().text(), 200);
+      measurements = [label, guide, ...rows].filter(Boolean).join('\n').slice(0, 2_400);
+    }
+  });
+  const chartVisible = !!measurements || scope.find('button,summary,a').toArray().some(node =>
+    chartLabel.test(text($(node).attr('aria-label') || $(node).text(), 160)));
+  const sizes = options('sizes');
+  const colors = options('colors');
+  const hasPurchaseControl = scope.find('button').toArray().some(node => /^(?:add to (?:cart|bag)|buy now)$/i.test(text($(node).text(), 60)));
+  if (!structuredProduct && !sizes.length && !colors.length && !chartVisible && !hasPurchaseControl) return null;
+
+  return {
+    name,
+    url: url.href,
+    category: structuredProduct?.category ?? '',
+    description: structuredProduct?.description ?? '',
+    ...(structuredProduct?.variants?.length ? {variants: structuredProduct.variants} : {}),
+    details: {
+      source: {url: url.href, checkedAt},
+      sizes,
+      colors,
+      ...(chartVisible ? {sizeChart: {measurements}} : {}),
+    },
+  };
 }

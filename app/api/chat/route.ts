@@ -85,9 +85,10 @@ export async function POST(req: Request){
       ON CONFLICT (business_id,day) DO UPDATE SET requests=daily_usage.requests+1 RETURNING requests`;
     if(Number(usage[0].requests)>150) return NextResponse.json({error:'This business reached its daily AI chatbot quota. Please contact the business directly.'},{status:429});
 
-    const history=await sql`SELECT role,content FROM (
+    const storedHistory=await sql`SELECT role,content FROM (
       SELECT role,content,id FROM messages WHERE business_id=${business.id} AND session_id=${session} ORDER BY id DESC LIMIT 14
     ) recent ORDER BY id ASC`;
+    const history=storedHistory.map(row=>({role:String(row.role),content:String(row.content)}));
     await sql`INSERT INTO messages (business_id,session_id,role,content) VALUES (${business.id},${session},'user',${message})`;
     try{await notifyFirstConversation(business,session);}catch(e){console.error('New chat alert failed',e);}
     const [faqs,informational,roster,siteImports]=await Promise.all([
@@ -95,14 +96,16 @@ export async function POST(req: Request){
         ORDER BY ts_rank(to_tsvector('simple',question || ' ' || answer),plainto_tsquery('simple',${message})) DESC, question LIMIT 12`,
       sql`SELECT name,description,price_mode,price_text,duration_mode,duration_text FROM service_import_notes WHERE business_id=${business.id} ORDER BY name LIMIT 80`,
       sql`SELECT name FROM staff_members WHERE business_id=${business.id} AND active=true ORDER BY name LIMIT 30`,
-      sql`SELECT draft->'websiteKnowledge' AS knowledge FROM import_jobs
-        WHERE business_id=${business.id} AND status='applied' AND jsonb_typeof(draft->'websiteKnowledge')='array'
+      sql`SELECT draft->'websiteKnowledge' AS knowledge, draft->'websiteFacts' AS profile, draft->'products' AS products FROM import_jobs
+        WHERE business_id=${business.id} AND status='applied' AND
+          (jsonb_typeof(draft->'websiteKnowledge')='array' OR jsonb_typeof(draft->'products')='array' OR jsonb_typeof(draft->'websiteFacts')='array')
         ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1`,
     ]);
-    const passages=websitePassages(siteImports[0]?.knowledge??[],message,history.filter(turn=>turn.role==='user').map(turn=>turn.content));
+    const site=siteImports[0];
+    const passages=websitePassages(site?.knowledge??[],message,history.map(turn=>turn.content));
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
-    const evidence=conversationEvidence(knownFacts,passages);
+    const evidence=conversationEvidence(knownFacts,passages,site?.profile??[],site?.products??[],{question:message,history});
     const alertsEnabled=stockAlertsAvailable(business);
     if(alertsEnabled){
       const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests WHERE business_id=${business.id} AND session_id=${session} ORDER BY consent_at DESC LIMIT 5`;

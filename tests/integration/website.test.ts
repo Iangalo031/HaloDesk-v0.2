@@ -146,6 +146,43 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   expect(products.find(product=>product.name==='Angge')?.variants).toBeUndefined();
   expect(products.find(product=>product.name==='Studio Mat')?.url).toBe(page.href);
  });
+ it('keeps public size controls, guide measurements and product-level offers separate',async()=>{
+  const root='https://studio-one.com';
+  source.pages.set('/robots.txt',{body:'User-agent: *\nDisallow: /products/private'});
+  source.pages.set('/',{body:`<main><p>Our shop offers everyday apparel for training and travel. Compare the sizes and colors on each of our product pages.</p>
+   <a href="/products/old-item-slug"><h3>Summit Shorts</h3></a>
+   <a href="/products/guide-top"><h3>Guide Top</h3></a>
+   <a href="/products/water-bottle"><h3>Old Jacket</h3></a>
+   <a href="/products/missing"><h3>Missing</h3></a><a href="/products/private"><h3>Private</h3></a></main>`});
+  source.pages.set('/products/old-item-slug',{body:`<main><h1>Summit Shorts</h1>
+   <fieldset><legend>Size: S</legend><button type="button" aria-pressed="true">S</button><button type="button">M</button><button type="button" disabled>L</button><button type="button" hidden>XXL</button></fieldset>
+   <fieldset><legend>Color: Blue</legend><button type="button" aria-label="Choose Blue"></button><button type="button" aria-label="Choose Red"></button></fieldset>
+   <button type="button">Size chart Find your best fit</button></main>
+   <script type="application/ld+json">{"@type":"Product","name":"Summit Shorts","offers":{"@type":"Offer","price":"850","priceCurrency":"PHP","availability":"https://schema.org/InStock"}}</script>`});
+  source.pages.set('/products/guide-top',{body:`<main><h1>Guide Top</h1><label for="sizes">Size</label>
+   <select id="sizes"><option value="">Select a size</option><option>M</option><option>L</option></select>
+   <details><summary>Size guide (cm)</summary><p>Body measurements in centimeters.</p><table>
+   <tr><th>Size</th><th>Chest</th></tr><tr><td>M</td><td>88–94</td></tr></table></details></main>`});
+  source.pages.set('/products/water-bottle',{body:`<main><h1>Water Bottle</h1><button>Add to cart</button>
+   <fieldset><legend>Size</legend><button type="button">750 ml</button></fieldset>
+   <fieldset><legend>Size</legend><button type="button">2 L</button></fieldset></main>`});
+  const scan=await extractWebsite(root,{includeCatalog:true});
+  const products=matchWebsiteProducts([{name:'Old Jacket',description:'',category:'',url:null}],scan.productLinks,scan.source,scan.text,scan.products);
+  expect(products.find(product=>product.name==='Summit Shorts')).toMatchObject({
+   url:root+'/products/old-item-slug',
+   details:{sizes:['S','M','L'],colors:['Blue','Red'],sizeChart:{measurements:null}},
+   variants:[{size:null,color:null,price:{amount:850,currency:'PHP'},stock:'in_stock'}],
+  });
+  expect(products.find(product=>product.name==='Guide Top')?.details?.sizeChart?.measurements)
+   .toBe('Size guide (cm)\nBody measurements in centimeters.\nSize | Chest\nM | 88–94');
+  expect(products.find(product=>product.name==='Old Jacket')?.url).toBeNull();
+  expect(products.find(product=>product.name==='Water Bottle')).toMatchObject({url:root+'/products/water-bottle',details:{sizes:[]}});
+  expect(scan.coverage.pages).toEqual(expect.arrayContaining([
+   {url:root+'/products/old-item-slug',kind:'product',status:'read'},
+   {url:root+'/products/missing',kind:'product',status:'unavailable'},
+   {url:root+'/products/private',kind:'product',status:'blocked'},
+  ]));
+ });
  it('denies private DNS and unsafe redirects before connecting to their targets',async()=>{
   source.dns=[{family:4,address:'127.0.0.1'}];await expect(extractWebsite('https://studio-one.com')).rejects.toThrow('blocked');expect(source.calls).toHaveLength(0);
   source.dns=[{family:4,address:'8.8.8.8'}];source.pages.set('/',{status:302,headers:{location:'http://169.254.169.254/secret'}});

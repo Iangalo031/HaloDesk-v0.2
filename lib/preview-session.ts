@@ -26,6 +26,9 @@ function suggestedQuestions(draft:PreviewDraft){
   if(match){
    const {product,variant}=match;
    questions.push(`Do you have ${product.name} in ${[variant.size,variant.color].filter(Boolean).join(' and ')}?`);
+  }else{
+   const sized=products.find(product=>product.details?.sizes.length);
+   if(sized)questions.push(`What sizes are listed for ${sized.name}?`);
   }
   const returns=draft.faqs.find(faq=>/\b(?:return|returns|exchange|refund)\b/i.test(faq.question));
   if(returns)questions.push(returns.question);

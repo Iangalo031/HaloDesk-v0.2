@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {randomBytes} from 'node:crypto';
 import {db,type Business} from '@/lib/db';
-import {extractWebsite} from '@/lib/website-extract';
+import {extractWebsite,type WebsiteCoverage} from '@/lib/website-extract';
 import {extractUpload} from '@/lib/file-extract';
 import {preparePhotos} from '@/lib/photo-extract';
 import {structureImport,validateImport,WEBSITE_ANALYSIS_BUDGET_MS,WebsiteAnalysisTimeoutError} from '@/lib/import-engine';
@@ -12,7 +12,8 @@ import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/
 import {previewConfiguration} from '@/lib/preview-config';
 import {matchWebsiteProducts,type PreviewDraft,type PreviewProduct,type WebsiteLink} from '@/lib/preview-catalog';
 import {readWebsiteBusinessFacts,type WebsiteBusinessPage} from '@/lib/website-business';
-import {buildWebsiteKnowledge,retainWebsiteKnowledge} from '@/lib/website-knowledge';
+import {buildWebsiteKnowledge} from '@/lib/website-knowledge';
+import {reviewedWebsiteFields} from '@/lib/website-review';
 import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 function configured(isWebsite:boolean){
@@ -43,8 +44,9 @@ export async function POST(req:Request){
   const owner=config.ownerEnabled?await previewOwner(guestWebsite):null;
   await rateLimit('preview-source:'+sourceKey(req),5);await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30);
   let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],products:PreviewProduct[]=[],businessPages:WebsiteBusinessPage[]=[],truncated=false;
+  let websiteCoverage:WebsiteCoverage|undefined;
   if(isJson){
-   try{const result=await extractWebsite(websiteUrl,{includeCatalog:true});text=result.text;sources=result.pages;productLinks=result.productLinks??[];products=result.products??[];businessPages=result.businessPages??[];truncated=result.truncated;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+   try{const result=await extractWebsite(websiteUrl,{includeCatalog:true});text=result.text;sources=result.pages;productLinks=result.productLinks??[];products=result.products??[];businessPages=result.businessPages??[];truncated=result.truncated;websiteCoverage=result.coverage;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
   }else{
    if(!(req.headers.get('content-type')||'').includes('multipart/form-data'))throw new RequestError('Choose a supported file.',415);
    const request=await boundedRequest(req,6_000_000);
@@ -78,6 +80,7 @@ export async function POST(req:Request){
   }
   if(isJson){
    draft.products=matchWebsiteProducts(draft.products??[],productLinks,sources[0],text,products);
+   if(websiteCoverage)draft.websiteCoverage=websiteCoverage;
    if(knowledge.length)draft.websiteKnowledge=knowledge;
    if(draft.products.length||knowledge.length)draft.questions=draft.questions.filter(question=>question.id!=='source:no-data');
   }
@@ -108,27 +111,9 @@ export async function PATCH(req:Request){
  try{
   requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,160_000);
   if(body.reviewed!==true||body.revision!==session.revision)throw new RequestError('Confirm your review of the latest draft.',409);
-  const draft:PreviewDraft=validateImport(body.draft),sql=db();
-  // Only keep products originally found by this session's crawl. The client may remove them.
-  if(session.draft.products){
-   const selected=Array.isArray(body.product_names)?new Set(body.product_names):null;
-   const excludedDetails=new Set(Array.isArray(body.excluded_product_details)?body.excluded_product_details:[]);
-   draft.products=session.draft.products.filter(product=>!selected||selected.has(product.name)).map(product=>{
-    if(!excludedDetails.has(product.name))return product;
-    const {variants,bestseller,...basicProduct}=product;
-    return basicProduct;
-   });
-   if(draft.products.length)draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
-  }
-  if(session.draft.websiteFacts){
-   const excludedFacts=new Set(Array.isArray(body.excluded_website_facts)?body.excluded_website_facts:[]);
-   draft.websiteFacts=session.draft.websiteFacts.filter((_fact,index)=>!excludedFacts.has(index));
-   if(draft.websiteFacts.length)draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
-  }
-  if(session.draft.websiteKnowledge){
-   draft.websiteKnowledge=retainWebsiteKnowledge(session.draft.websiteKnowledge,body.excluded_website_pages);
-   if(draft.websiteKnowledge.length)draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
-  }
+  const draft:PreviewDraft={...validateImport(body.draft),...reviewedWebsiteFields(session.draft,body)},sql=db();
+  if(draft.products?.length||draft.websiteFacts?.length||draft.websiteKnowledge?.length)
+   draft.questions=draft.questions.filter(q=>q.id!=='source:no-data');
   const rows=await sql`UPDATE preview_sessions SET draft=${JSON.stringify(draft)}::jsonb,reviewed=true,revision=revision+1,messages='[]'::jsonb
    WHERE id=${session.id} AND revision=${session.revision} AND expires_at>now() AND (busy_until IS NULL OR busy_until<now())
    RETURNING id,draft,sources,excerpt,reviewed,revision,expires_at`;

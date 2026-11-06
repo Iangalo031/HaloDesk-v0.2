@@ -23,6 +23,20 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
  it('does not insert links into greetings or clarification',()=>{
   expect(renderConversation({parts:[part('Kumusta! Anong serbisyo ang kailangan mo?','conversation',[])]},evidence).links).toEqual([]);
  });
+ it('keeps recently discussed product options under the context cap and removes literal emphasis markers',()=>{
+  const url='https://example.org/products/court';
+  const products=Array.from({length:20},(_,index)=>({
+   name:index===19?'Court Shorts':`Other item ${index}`,category:'Clothing',description:'',
+   url:index===19?url:`https://example.org/products/item-${index}`,
+   details:{source:{url,checkedAt:'2026-11-06T00:00:00Z'},sizes:['S','M','L'],colors:['Black'],sizeChart:{measurements:'X'.repeat(2_000)}},
+  }));
+  const evidence=conversationEvidence([],[],[],products,{question:'Anong sizes nito?',history:[{role:'assistant',content:'Try the Court Shorts.'}]});
+  expect(evidence[0]).toMatchObject({id:'P19',url,label:'Court Shorts'});
+  expect(JSON.parse(evidence[0].text).listed_size_options).toEqual(['S','M','L']);
+  expect(evidence.reduce((count,item)=>count+item.text.length,0)).toBeLessThan(18_000);
+  expect(renderConversation({parts:[part('\\*\\*Court Shorts\\*\\* come in S, M, and L.','supported',['P19'])]},evidence))
+   .toEqual({reply:'Court Shorts come in S, M, and L.',links:[{url,label:'Court Shorts'}]});
+ });
  it('retains the complete bounded corpus for multilingual questions',()=>{
   const pages=Array.from({length:7},(_,i)=>({url:`https://example.org/p${i}`,title:'Info',text:('Information for visitors. ').repeat(250)+` Special fact ${i}.`}));
   const knowledge=buildWebsiteKnowledge(pages,'https://example.org');
@@ -32,7 +46,7 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
  });
  it.each(cases)('passes source evidence for evaluation scenario $id',test=>{
   const pages=buildWebsiteKnowledge([{url:'https://example.org/',title:test.business,text:test.text}],'https://example.org');
-  const context=conversationEvidence([],websitePassages(pages,test.question));
+  const context=conversationEvidence([],websitePassages(pages,test.question),[],test.products??[],{question:test.question,history:test.history??[]});
   // No assertion about what an uncalled model would answer.
   expect(context.length).toBeGreaterThan(0);
   expect(context.every(p=>p.id&&p.text)).toBe(true);

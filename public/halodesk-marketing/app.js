@@ -54,7 +54,7 @@
     const real=state.mode==='reviewed';$('#demoBusiness').textContent=real?(state.preview.draft.business.name||'Your business'):'Example business';
     $('.drawer-context span:last-child').textContent=real?'Reviewed knowledge':'Scripted example';status(real?'AI · Reviewed private preview':'Sample demo · Fictional business');
     $('#takeoverBtn').textContent=real?'About human takeover':'Human takeover';
-    addMessage('ai',real?'Hello! Ask about the business details you reviewed. Unknown information will be referred to the business. This preview cannot make bookings.':getScenario().intro);
+    addMessage('ai',real?'Hi! Ask me about the products, services, or policies you reviewed.':getScenario().intro);
     const questions=real?(state.preview.suggested_questions??['What can you tell me about this business?']):getScenario().qs;
     for(const q of questions){const btn=document.createElement('button');btn.textContent=q;listen(btn,'click',()=>send(q));$('#quickActions').append(btn);}
   }

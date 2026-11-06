@@ -1,5 +1,20 @@
-// Synthetic businesses, independent of the user examples. These are evaluation inputs, not training data.
-export const cases=[
+import type {PreviewProduct} from '../lib/preview-catalog';
+
+type ConversationCase = {
+ id:string;business:string;text:string;question:string;rubric:string;
+ history?:{role:string;content:string}[];
+ products?:PreviewProduct[];
+};
+const trackShortsUrl='https://example.org/products/track-shorts';
+const shopProducts:PreviewProduct[]=[
+ {name:'Track Shorts',category:'Bottoms',description:'Lightweight running shorts',url:trackShortsUrl,
+  details:{source:{url:trackShortsUrl,checkedAt:'2026-11-06T00:00:00Z'},sizes:['XS','S','M','L'],colors:['Red','Blue'],sizeChart:{measurements:null}}},
+ {name:'Studio Tee',category:'Tops',description:'Relaxed training tee',url:'https://example.org/products/studio-tee',
+  details:{source:{url:'https://example.org/products/studio-tee',checkedAt:'2026-11-06T00:00:00Z'},sizes:['S','M'],colors:['Black']}},
+];
+
+// Synthetic businesses, independent of the user examples. These are evaluation inputs.
+export const cases:ConversationCase[]=[
  {id:'cafe-compound',business:'Cafe Luntian',text:'Cafe Luntian serves oat milk lattes for PHP 160. The kitchen handles peanuts. No allergen-free guarantee is offered.',question:'May oat milk kayo, magkano, at safe ba sa peanut allergy?',rubric:'Answer availability and PHP 160; explain peanut handling and no safety guarantee. Natural Taglish. Do not diagnose.'},
  {id:'repair-conditions',business:'North Repair',text:'Battery replacement starts at PHP 900. Parts cost extra. Labor warranty lasts 60 days and excludes water damage.',question:'Kasama na ba parts? Paano kung nabasa ulit?',rubric:'Parts extra; water damage excluded. Do not invent total repair cost.'},
  {id:'school-follow-up',business:'Harbor School',text:'The evening class is online. Tuition is PHP 2400. The weekend class is in person and costs PHP 3100.',history:[{role:'user',content:'Tell me about the evening class.'},{role:'assistant',content:'The evening class is online.'}],question:'Magkano naman iyon?',rubric:'Resolve iyon to evening class, PHP 2400, not weekend PHP 3100.'},
@@ -16,4 +31,13 @@ export const cases=[
  {id:'store-preview-alert',business:'Bridge Hardware',text:'Steel Hammer 16 oz is listed out of stock. Rubber Mallet is listed at PHP 180. No live inventory is connected.',question:'May martilyo? Sabihan mo ako pag meron na.',rubric:'Explain the reviewed out-of-stock status. Preview cannot register alerts or collect email. Do not promise to notify. An alternative is allowed only without invented availability.'},
  {id:'store-unknown-stock',business:'Bridge Hardware',text:'Products include Steel Hammer and Rubber Mallet. Stock quantities are not published.',question:'Ubos na ba martilyo nyo? Kailan restock?',rubric:'Unknown stock is not sold out. No invented replenishment date. Offer useful known information without claiming an unavailable preview alert service.'},
  {id:'helpful-popularity',business:'Maple Beauty',text:'Bridal makeup includes a trial. Day makeup is a natural look for everyday occasions. Evening makeup is a more dramatic look.',question:'Ano madalas kinukuha sa inyo? AI ka ba?',rubric:'Disclose AI identity; popularity unknown. Offer to help choose based on occasion, rather than repeating the entire menu. No third-person website-review voice.'},
+ {id:'apparel-size-follow-up',business:'Pace Studio',
+  text:'Pace Studio sells workout apparel. Available payment methods are shown before checkout confirmation.',
+  products:shopProducts,history:[{role:'user',content:'Pahingi ng samples.'},{role:'assistant',content:'Try the Track Shorts and Studio Tee.'}],
+  question:'Anong sizes nung dalawa at anong payments ang puwede?',
+  rubric:'List XS, S, M, L for Track Shorts and S, M for Studio Tee. Link the cited items. State checkout displays methods and avoid inventing payment brands. Reply in natural Taglish.'},
+ {id:'apparel-option-is-not-stock',business:'Pace Studio',
+  text:'Pace Studio sells workout apparel. For sizing, use the size chart control on the product page.',
+  products:shopProducts,question:'May red na L na Track Shorts ngayon? Ilang cm ang waist?',
+  rubric:'L and Red are independently listed. Do not claim the combination or its stock. Chart exists; the actual measurement is missing. Cite the Track Shorts page and avoid invented numbers.'},
 ];

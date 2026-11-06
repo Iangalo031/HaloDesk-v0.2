@@ -1,4 +1,6 @@
-> **Current: v0.8.4 — conversational guidance and opt-in availability alerts.** Start with [UPGRADE-v0.8.4.md](UPGRADE-v0.8.4.md). Alerts require a database migration, email configuration and explicit owner activation. Public website previews never subscribe visitors to alerts for scanned businesses.
+> **Current v0.8.5.** See [UPGRADE-v0.8.5.md](UPGRADE-v0.8.5.md) for the website knowledge changes and the Netlify comparison test. Scan the website again to capture product options and scan coverage.
+
+> **Earlier: v0.8.4 — conversational guidance and opt-in availability alerts.** Start with [UPGRADE-v0.8.4.md](UPGRADE-v0.8.4.md). Alerts require a database migration, email configuration and explicit owner activation. Public website previews never subscribe visitors to alerts for scanned businesses.
 
 > **v0.8.3.1 build upgrade fix:** Read [UPGRADE-v0.8.3.1.md](UPGRADE-v0.8.3.1.md). Includes inert replacements for files that older installations may retain.
 

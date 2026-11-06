@@ -1,6 +1,5 @@
 import type {ImportDraft} from './import-draft';
 import {validatePublicWebsiteUrl} from './website-safety';
-import type {WebsiteBusinessFact} from './website-business';
 
 export type WebsiteLink = {label: string; url: string};
 export type WebsiteObservation = {url: string; checkedAt: string};
@@ -19,8 +18,14 @@ export type PreviewProduct = {
   url: string | null;
   variants?: PreviewVariant[];
   bestseller?: WebsiteObservation;
+  details?: {
+    source: WebsiteObservation;
+    sizes: string[];
+    colors: string[];
+    sizeChart?: {measurements: string | null};
+  };
 };
-export type PreviewDraft = ImportDraft & {products?: PreviewProduct[]; websiteFacts?: WebsiteBusinessFact[]};
+export type PreviewDraft = ImportDraft;
 
 export const catalogKey = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -54,7 +59,7 @@ export function isProductUrl(url: URL) {
   return /\/(?:products?|items?)\/[^/]+/i.test(url.pathname) || ['product', 'product_id'].some(key => url.searchParams.has(key));
 }
 
-function productUrlKey(value: string | null, site: URL) {
+export function productUrlKey(value: string | null, site: URL) {
   const url = catalogUrl(value, site);
   if (!url) return '';
   for (const key of ['variant', 'size', 'color']) url.searchParams.delete(key);
@@ -87,7 +92,7 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
   const visibleNames = ' ' + catalogKey(excerpt) + ' ';
   const candidates = links.flatMap(link => {
     const url = catalogUrl(link.url, site);
-    if (!url || (url.pathname === '/' && !url.search)) return [];
+    if (!url || !isProductUrl(url)) return [];
     const slug = url.pathname.split('/').filter(Boolean).at(-1) || '';
     return [{label: catalogKey(link.label), slug: catalogKey(slug), url: url.href}];
   });
@@ -96,23 +101,36 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
     if (result.size >= 24) break;
     const name = catalogKey(product.name);
     if (!name || result.has(name)) continue;
-    const match = candidates.find(link => link.label === name || link.slug === name);
+    const labeled = candidates.filter(link => link.label === name);
+    const linkedDestinations = new Set(labeled.map(link => productUrlKey(link.url, site)));
+    const match = linkedDestinations.size === 1 ? labeled[0] : undefined;
     const sameName = observations.filter(item => catalogKey(item.name) === name);
     const destination = productUrlKey(match?.url ?? null, site);
     const observedUrls = new Set(sameName.map(item => productUrlKey(item.url, site)).filter(Boolean));
     const observed = observedUrls.size === 1 ? sameName : sameName.filter(item => destination && productUrlKey(item.url, site) === destination);
-    const details = observed.find(item => item.variants?.length);
-    const badge = observed.find(item => item.bestseller);
-    const observedUrl = observed.find(item => item.url)?.url;
-    const conflictingName = observations.some(item => Array.isArray(item.variants) && destination && productUrlKey(item.url, site) === destination && catalogKey(item.name) !== name);
-    if (!observed.length && !match && !visibleNames.includes(' ' + name + ' ')) continue;
+    const detailPage = observed.find(item => item.details);
+    const offer = observed.find(item => item.variants?.length);
+    const observedUrl = detailPage?.url ?? offer?.url ?? observed.find(item => item.url && !item.bestseller)?.url;
+    const linkedUrl = observedUrl ?? match?.url ?? null;
+    const linkedKey = productUrlKey(linkedUrl, site);
+    const atDestination = observations.filter(item => linkedKey && productUrlKey(item.url, site) === linkedKey);
+    const identities = atDestination.some(item => item.details)
+      ? atDestination.filter(item => item.details)
+      : atDestination.filter(item => item.variants?.length);
+    const conflictingName = identities.some(item => catalogKey(item.name) !== name);
+    if (!sameName.length && !labeled.length && !visibleNames.includes(' ' + name + ' ')) continue;
+    // An unread alias can point at a different item. Require an observed name or a matching label and slug.
+    const url = conflictingName || (observedUrls.size > 1 && !observed.length)
+      ? null : observedUrl ?? (match?.slug === name ? match.url : null);
+    const badge = observed.find(item => item.bestseller && productUrlKey(item.url, site) === productUrlKey(url, site));
     result.set(name, {
-      name: product.name,
-      description: product.description || details?.description || '',
-      category: product.category || details?.category || '',
-      url: details?.url ?? (conflictingName ? null : observedUrl ?? match?.url ?? null),
-      ...(details ? {variants: details.variants} : {}),
-      ...(badge && !conflictingName ? {bestseller: badge.bestseller} : {}),
+      name: detailPage?.name ?? product.name,
+      description: detailPage?.description || product.description || offer?.description || '',
+      category: product.category || offer?.category || '',
+      url,
+      ...(url && offer?.variants?.length ? {variants: offer.variants} : {}),
+      ...(url && detailPage?.details ? {details: detailPage.details} : {}),
+      ...(badge ? {bestseller: badge.bestseller} : {}),
     });
   }
   return [...result.values()];
