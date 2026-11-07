@@ -1,6 +1,6 @@
 {
   "name": "halodesk-ai",
-  "version": "0.9.2",
+  "version": "0.9.4",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -16,6 +16,7 @@
     "eval:conversations": "node --import tsx scripts/evaluate-conversations.ts"
   },
   "dependencies": {
+    "@fast-csv/parse": "4.3.6",
     "@neondatabase/serverless": "^1.0.0",
     "cheerio": "^1.2.0",
     "exceljs": "^4.4.0",

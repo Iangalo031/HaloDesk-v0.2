@@ -7,6 +7,8 @@ import OwnerWorkspace from '@/components/OwnerWorkspace';
 import SmartImport from '@/components/SmartImport';
 import BusinessFaqs from '@/components/BusinessFaqs';
 import LearningCenter from '@/components/LearningCenter';
+import BusinessDataSync from '@/components/BusinessDataSync';
+import {businessSyncEnabled} from '@/lib/business-sync';
 
 export const dynamic='force-dynamic';
 
@@ -29,6 +31,7 @@ export default async function OwnerBusinessBrain({params}:{params:Promise<{slug:
   return <OwnerWorkspace business={business} ownerName={owner.display_name} section="brain" title="Business Brain" description="Add business information and review what your AI receptionist can use.">
     <div className={styles.brain}>
       <SmartImport slug={slug}/>
+      {businessSyncEnabled()&&<BusinessDataSync slug={slug} timezone={business.timezone}/>}
       <section className={styles.status} aria-label="Published knowledge">
         <div><h2>Knowledge status</h2><p className={styles.muted}>{counts[0]?.services??0} active services · {counts[0]?.faqs??0} published FAQs</p></div>
         <Link href={`/owner/${slug}/settings#receptionist-instructions`}>AI instructions ↗</Link>

@@ -10,6 +10,7 @@ import {apiError} from '@/lib/api-errors';
 import {messageLink,messageForConversation} from '@/lib/chat-message';
 import {storeMessageMedia} from '@/lib/product-media';
 import type {PreviewProduct} from '@/lib/preview-catalog';
+import {readSyncedBusinessData} from '@/lib/business-sync';
 
 import {websitePassages} from '@/lib/website-knowledge';
 import {conversationEvidence,conversationGalleries,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
@@ -96,7 +97,7 @@ export async function POST(req: Request){
     const history=storedHistory.map(row=>({role:String(row.role),content:row.role==='assistant'?messageForConversation(String(row.content)):String(row.content)}));
     await sql`INSERT INTO messages (business_id,session_id,role,content) VALUES (${business.id},${session},'user',${message})`;
     try{await notifyFirstConversation(business,session);}catch(e){console.error('New chat alert failed',e);}
-    const [faqs,informational,roster,siteImports]=await Promise.all([
+    const [faqs,informational,roster,siteImports,synced]=await Promise.all([
       sql`SELECT question,answer FROM business_faqs WHERE business_id=${business.id}
         ORDER BY ts_rank(to_tsvector('simple',question || ' ' || answer),plainto_tsquery('simple',${message})) DESC, question LIMIT 12`,
       sql`SELECT name,description,price_mode,price_text,duration_mode,duration_text FROM service_import_notes WHERE business_id=${business.id} ORDER BY name LIMIT 80`,
@@ -105,15 +106,16 @@ export async function POST(req: Request){
         WHERE business_id=${business.id} AND status='applied' AND
           (jsonb_typeof(draft->'websiteKnowledge')='array' OR jsonb_typeof(draft->'products')='array' OR jsonb_typeof(draft->'websiteFacts')='array')
         ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1`,
+      readSyncedBusinessData(business.id,message,history),
     ]);
     const site=siteImports[0];
-    const catalog:PreviewProduct[]=Array.isArray(site?.products)?site.products:[];
-    const productCards=catalog.some(product=>!!product.url);
-    const passages=websitePassages(site?.knowledge??[],message,history.map(turn=>turn.content));
+    const catalog:PreviewProduct[]=synced?.catalog?synced.products:Array.isArray(site?.products)?site.products:[];
+    const productCards=catalog.length>0;
+    const passages=websitePassages(synced?.knowledge??site?.knowledge??[],message,history.map(turn=>turn.content));
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
     const galleries=conversationGalleries(passages);
-    const evidence=conversationEvidence(knownFacts,passages,site?.profile??[],catalog,{question:message,history},galleries);
+    const evidence=conversationEvidence(knownFacts,passages,synced?.facts??site?.profile??[],catalog,{question:message,history},galleries);
     const alertsEnabled=stockAlertsAvailable(business);
     if(alertsEnabled){
       const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests WHERE business_id=${business.id} AND session_id=${session} ORDER BY consent_at DESC LIMIT 5`;
@@ -127,10 +129,12 @@ export async function POST(req: Request){
     ];
     const policy=buildReceptionistInstructions({profile,mode:'live',booking:services.length>0,alerts:alertsEnabled,productCards})+
       (alertsEnabled?'\n\n'+stockAlertPolicy:'')+
+      (synced?.catalog?'\n\nProduct evidence is a search shortlist from the published catalog snapshot. A missing match does not establish store availability. State the scope of the search when needed and distinguish snapshot price and stock from live availability.':'')+
       '\n\nUse only enabled tools and real customer details. Informational services cannot be booked automatically. Request the booking review after the customer agrees. Treat dismissed alert offers as preferences and re-offer only on explicit request.';
     const context=JSON.stringify({
       business:{name:business.name,now:localNow,timezone:business.timezone},
       owner_preferences:business.instructions, evidence,
+      ...(synced?.catalog?{catalog_snapshot:synced.catalog}:{}),
       dismissed_alert_offers:dismissed, bookable_services:services.map(service=>service.name),
     });
     const input:any[]=[

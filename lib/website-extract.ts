@@ -2,9 +2,10 @@ import robotsParser from 'robots-parser';
 import {lookup} from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
+import {gunzipSync} from 'node:zlib';
 import {load} from 'cheerio';
-import {catalogUrl,isProductUrl,productUrlKey,type PreviewProduct,type WebsiteLink} from './preview-catalog';
-import {websiteProductData,websiteProductPage} from './website-products';
+import {catalogKey,catalogUrl,isProductUrl,productUrlKey,type WebsiteLink,type WebsiteProductObservation} from './preview-catalog';
+import {readProductPhoto,websiteProductData,websiteProductPage} from './website-products';
 import {websiteLinkPriority,type WebsiteBusinessPage} from './website-business';
 import {galleryPageHint,readWebsiteGallery} from './website-gallery';
 import {isPublicIPv4,isRestrictedIPv6,validatePublicWebsiteUrl} from './website-safety';
@@ -33,8 +34,11 @@ export type WebsiteCoverage = {
  pages: {url: string; kind: 'business' | 'product'; status: 'read' | 'unavailable' | 'blocked'}[];
  unreadProductLinks: number;
 };
-class RobotsRestrictedError extends Error {}
-async function requestPage(url:URL,redirects=0,robots=false,signal?:AbortSignal,checkRedirect?:(url:URL)=>void|Promise<void>):Promise<PageResponse>{
+export class RobotsRestrictedError extends Error {}
+export class WebsiteHttpError extends Error {
+ constructor(public status:number){super(`Website returned HTTP ${status}. Public pages only; login-protected sites are not supported.`);}
+}
+export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'sitemap'='html',signal?:AbortSignal,checkRedirect?:(url:URL)=>void|Promise<void>):Promise<PageResponse>{
  validatePublicWebsiteUrl(url.toString());
  const ip=await resolvePinnedIPv4(url.hostname);
  const transport=url.protocol==='https:'?https:http;
@@ -43,7 +47,7 @@ async function requestPage(url:URL,redirects=0,robots=false,signal?:AbortSignal,
    // Use the checked IPv4 pin with Node's single-address lookup callback.
    method:'GET',agent:false,timeout:REQUEST_TIMEOUT_MS,signal,family:4,
    lookup:(_host,_opts,callback)=>callback(null,ip,4),
-   headers:{'User-Agent':'HaloDesk-Business-Importer/0.4.1 (+Owner-requested site reading)','Accept':'text/html,application/xhtml+xml','Accept-Encoding':'identity','Connection':'close'}
+   headers:{'User-Agent':'HaloDesk-Business-Importer/0.4.1 (+Owner-requested site reading)','Accept':kind==='sitemap'?'application/xml,text/xml,application/gzip':'text/html,application/xhtml+xml','Accept-Encoding':'identity','Connection':'close'}
   },res=>{
    const chunks:Buffer[]=[];let size=0;let ended=false;
    res.on('data',(chunk:Buffer)=>{
@@ -64,23 +68,30 @@ async function requestPage(url:URL,redirects=0,robots=false,signal?:AbortSignal,
   if(redirects>=MAX_REDIRECTS||!result.headers.location)throw new Error('The website redirected too many times.');
   const target=validatePublicWebsiteUrl(new URL(result.headers.location,url).toString());
   await checkRedirect?.(target);
-  return requestPage(target,redirects+1,robots,signal,checkRedirect);
+  return requestPage(target,redirects+1,kind,signal,checkRedirect);
  }
- if(robots&&[404,410].includes(result.code))return {url,html:''};
- if(result.code!==200)throw new Error(`Website returned HTTP ${result.code}. Public pages only; login-protected sites are not supported.`);
+ if(kind==='robots'&&[404,410].includes(result.code))return {url,html:''};
+ if(result.code!==200)throw new WebsiteHttpError(result.code);
  const contentType=String(result.headers['content-type']||'').toLowerCase();
- if(!robots&&!/^text\/html|^application\/xhtml\+xml/.test(contentType))throw new Error('Website URL must lead to an HTML page. For PDF menus, use file upload instead.');
+ if(kind==='html'&&!/^text\/html|^application\/xhtml\+xml/.test(contentType))throw new Error('Website URL must lead to an HTML page. For PDF menus, use file upload instead.');
+ if(kind==='sitemap'&&result.body[0]===0x1f&&result.body[1]===0x8b){
+  return {url,html:gunzipSync(result.body,{maxOutputLength:MAX_PAGE_BYTES}).toString('utf8')};
+ }
  if(result.headers['content-encoding']&&result.headers['content-encoding']!=='identity')throw new Error('Website uses an unsupported compressed response. Try uploading a page screenshot.');
  return {url,html:result.body.toString('utf8')};
 }
-function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge:boolean){
+export function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge:boolean,discoverCatalog=false){
  const $=load(page.html);
  const links:{href:string;score:number}[]=[];
  const productLinks:WebsiteLink[]=[];
- const badges:PreviewProduct[]=[];
+ const listings=new Map<string,WebsiteProductObservation>();
  const checkedAt=new Date().toISOString();
+ const source={url:catalogUrl(page.url.href,page.url)?.href??page.url.href,checkedAt};
+ const hidden='template,noscript,[hidden],[inert],[aria-hidden="true"]';
+ const catalogCard='[data-product-card],[data-product-id],.product-card';
+ const heading='h1,h2,h3,h4,h5,h6,[itemprop="name"],[data-product-title]';
  function recordLink(label:string, raw:string){
-  if(!label||productLinks.length>=100)return null;
+  if(!label||productLinks.length>=(discoverCatalog?600:100))return null;
   const url=catalogUrl(raw,page.url);
   if(!url||(url.pathname==='/'&&!url.search))return null;
   productLinks.push({label:label.slice(0,150),url:url.href});
@@ -89,25 +100,54 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
  $('a[href]').each((_idx,el)=>{
   const raw=$(el).attr('href');if(!raw||/^(#|mailto:|tel:|javascript:)/i.test(raw))return;
   const anchor=$(el);
-  if(anchor.closest('template,[hidden],[inert],[aria-hidden="true"]').length)return;
-  const heading='h1,h2,h3,h4,[itemprop="name"]';
+  if(anchor.closest(hidden).length)return;
   const url=catalogUrl(raw,page.url);
-  const card=includeCatalog&&url&&isProductUrl(url)?anchor.closest('[data-product-card],[data-product-id],.product-card,article,li'):anchor;
-  const otherProduct=card.find('a[href]').toArray().some(link=>{
+  const productKey=includeCatalog&&url&&isProductUrl(url)?productUrlKey(url.href,page.url):'';
+  const card=productKey?anchor.closest(catalogCard+',article,li'):anchor;
+  const otherProduct=!!productKey&&card.find('a[href]').toArray().some(link=>{
    const candidate=catalogUrl($(link).attr('href'),page.url);
-   return candidate&&isProductUrl(candidate)&&candidate.href!==url?.href;
+   return candidate&&isProductUrl(candidate)&&productUrlKey(candidate.href,page.url)!==productKey;
   });
   const scope=card.length&&!otherProduct?card:anchor;
-  const cardHeadings=scope.find(heading);
-  const title=anchor.find(heading).first().text().trim()||(cardHeadings.length===1?cardHeadings.text().trim():'');
-  const labelText=title||anchor.attr('aria-label')||anchor.attr('title')||anchor.text().trim()||anchor.find('img[alt]').first().attr('alt')||'';
+  const cardHeadings=scope.find(heading).filter((_i,node)=>!$(node).closest(hidden).length);
+  const titles=[...new Set(cardHeadings.map((_i,node)=>$(node).text().replace(/\s+/g,' ').trim()).get().filter(Boolean))];
+  const linkedTitle=anchor.find(heading).filter((_i,node)=>!$(node).closest(hidden).length).first().text().trim();
+  const title=linkedTitle||(titles.length===1?titles[0]:'');
+  const anchorLabel=anchor.attr('aria-label')||anchor.attr('title')||anchor.text().trim();
+  const labelText=title||anchorLabel||anchor.find('img[alt]').first().attr('alt')||'';
   try{
    const u=validatePublicWebsiteUrl(new URL(raw,page.url).toString());
    if(u.origin!==page.url.origin||/\.(?:pdf|jpg|jpeg|png|webp|gif|zip|xml|ics)$/i.test(u.pathname))return;
    const productUrl=recordLink(labelText,raw);
-   if(includeCatalog&&title&&productUrl&&isProductUrl(productUrl)){
-    const bestseller=scope.find('span,small,strong,[data-badge]').toArray().some(badge=>/^best[ -]?seller$/i.test($(badge).text().trim()));
-    if(bestseller)badges.push({name:title.slice(0,90),category:'',description:'',url:productUrl.href,bestseller:{url:catalogUrl(page.url.href,page.url)?.href??page.url.origin,checkedAt}});
+   const name=(title||anchorLabel).replace(/\s+/g,' ').trim();
+   if(productKey&&productUrl&&name&&name.length<=90&&!anchor.closest('nav,header,footer').length){
+    const nameKey=catalogKey(name);
+    let photo:ReturnType<typeof readProductPhoto>;
+    // Keep a product's own catalog image even when its detail page is outside
+    // the crawl budget. Require the name and image in the same single-item scope.
+    for(const node of scope.find('img').slice(0,32).toArray()){
+     const image=$(node);
+     const alt=catalogKey(image.attr('alt')??'');
+     const namedVariant=!!title&&scope.is(catalogCard)&&alt.startsWith(nameKey+' in ');
+     if(image.closest(hidden).length||(alt!==nameKey&&!namedVariant))continue;
+     photo=readProductPhoto(image,page.url);
+     if(photo)break;
+    }
+    const bestseller=!!title&&scope.find('span,small,strong,[data-badge]').toArray().some(badge=>/^best[ -]?seller$/i.test($(badge).text().trim()));
+    const identified=!!photo||(!!title&&scope.is(catalogCard));
+    if(identified||bestseller){
+     const key=productKey+'\n'+nameKey;
+     const previous=listings.get(key);
+     listings.set(key,{
+      ...previous,name,category:'',
+      description:discoverCatalog?scope.find('[itemprop="description"],[data-product-description],.product-description,p')
+       .filter((_i,node)=>!$(node).closest(hidden).length).first().text().replace(/\s+/g,' ').trim().slice(0,240):'',
+      url:productUrl.href,
+      ...(identified?{listing:source}:{}),
+      ...(photo&&!previous?.photo?{photo:{...photo,source}}:{}),
+      ...(bestseller?{bestseller:source}:{}),
+     });
+    }
    }
    u.search='';u.hash='';
    const priority=websiteLinkPriority(labelText,u.pathname);
@@ -130,6 +170,7 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
  for(const product of products)if(product.url)recordLink(product.name,product.url);
  const meta=$('meta[name="description"]').attr('content')||'';
  const title=$('title').first().text();
+ const navigation=discoverCatalog?$('a[href],link[rel~="next"][href]').slice(0,1200).map((_i,link)=>$(link).attr('href')??'').get():[];
  const galleryPhotos=includeKnowledge?readWebsiteGallery($,page.url,title):[];
  $('script,style,noscript,template,svg,iframe,form,button,[hidden],[inert],[aria-hidden="true"]').remove();
  const tables:string[]=[];
@@ -147,26 +188,47 @@ function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge
  if(includeKnowledge){
   const readable=($('main').length?$('main').first():$('body')).clone();
   readable.find('nav,header,footer,[hidden],[aria-hidden="true"]').remove();
+  if(discoverCatalog)readable.find(catalogCard).remove();
   readable.find('td,th').append(' | ');
   readable.find('h1,h2,h3,h4,h5,p,div,li,section,article,tr').append('\n');
   const header=$('header').first().text().replace(/\s+/g,' ').trim().slice(0,2000);
   businessPage.knowledgeText=[meta,header,pageFooter,readable.text().trim()].filter(Boolean).join('\n').slice(0,18_000);
  }
  const text=`PAGE: ${page.url.toString()}\nTITLE: ${title}\nDESCRIPTION: ${meta}\nVISIBLE TEXT:\n${bodyText}\nFOOTER (may include hours and contact details):\n${pageFooter}\nTABLES:\n${tables.join('\n')}\nSTRUCTURED DATA:\n${ldJson.join('\n')}`;
- return {text:text.slice(0,18000),links,productLinks,products:includeCatalog?[...products,...badges]:[],businessPage};
+ return {text:text.slice(0,18000),links,productLinks,products:includeCatalog?[...products,...listings.values()]:[],businessPage,navigation};
 }
-export async function extractWebsite(urlInput:string,{includeCatalog=false,includeKnowledge=includeCatalog}:{includeCatalog?:boolean;includeKnowledge?:boolean}={}):Promise<{text:string;truncated:boolean;source:string;pages:string[];productLinks:WebsiteLink[];products:PreviewProduct[];businessPages:WebsiteBusinessPage[];coverage:WebsiteCoverage}>{
+export function websiteRobots(signal:AbortSignal){
+ const cache=new Map<string,Promise<{rules:ReturnType<typeof robotsParser>;sitemaps:string[]}>>();
+ function rulesFor(url:URL){
+  const origin=url.origin;
+  let cached=cache.get(origin);
+  if(!cached){
+   const address=new URL('/robots.txt',origin);
+   cached=requestPage(address,0,'robots',signal,target=>{
+    if(target.origin!==origin)throw new Error('Website robots rules redirect to another domain. Upload a file instead.');
+   }).then(response=>({rules:robotsParser(address.href,response.html),
+    sitemaps:[...response.html.matchAll(/^\s*sitemap:\s*(\S+)/gim)].slice(0,16).map(match=>match[1]),
+   })).catch(error=>{cache.delete(origin);throw error;});
+   cache.set(origin,cached);
+  }
+  return cached;
+ }
+ return {
+  async permitted(url:URL){
+   const {rules}=await rulesFor(url);
+   if(rules.isAllowed(url.href,'HaloDesk-Business-Importer')===false)
+    throw new RobotsRestrictedError('Website does not permit automated reading of this page. Upload your own business file instead.');
+  },
+  async sitemaps(url:URL){return (await rulesFor(url)).sitemaps;},
+ };
+}
+export async function extractWebsite(urlInput:string,{includeCatalog=false,includeKnowledge=includeCatalog}:{includeCatalog?:boolean;includeKnowledge?:boolean}={}):Promise<{text:string;truncated:boolean;source:string;pages:string[];productLinks:WebsiteLink[];products:WebsiteProductObservation[];businessPages:WebsiteBusinessPage[];coverage:WebsiteCoverage}>{
  const signal=AbortSignal.timeout(20_000);
  const coverage:WebsiteCoverage={checkedAt:new Date().toISOString(),pages:[],unreadProductLinks:0};
  const root=validatePublicWebsiteUrl(urlInput);
- const robotsCache=new Map<string,ReturnType<typeof robotsParser>>();
- async function permitted(url:URL){
-  let rules=robotsCache.get(url.origin);
-  if(!rules){const response=await requestPage(new URL('/robots.txt',url),0,true,signal,target=>{if(target.origin!==url.origin)throw new Error('Website robots rules redirect to another domain. Upload a file instead.');});rules=robotsParser(new URL('/robots.txt',url).toString(),response.html);robotsCache.set(url.origin,rules);}
-  if(rules.isAllowed(url.toString(),'HaloDesk-Business-Importer')===false)throw new RobotsRestrictedError('Website does not permit automated reading of this page. Upload your own business file instead.');
- }
+ const {permitted}=websiteRobots(signal);
  await permitted(root);
- const first=await requestPage(root,0,false,signal,permitted);
+ const first=await requestPage(root,0,'html',signal,permitted);
  coverage.pages.push({url:first.url.href,kind:isProductUrl(first.url)?'product':'business',status:'read'});
  const pages=[first.url.toString()];
  const result=summarizeHtml(first,includeCatalog,includeKnowledge);
@@ -179,7 +241,7 @@ export async function extractWebsite(urlInput:string,{includeCatalog=false,inclu
   coverage.pages.push(attempt);
   try{
    const next=validatePublicWebsiteUrl(href);await permitted(next);
-   const page=await requestPage(next,0,false,deadline,async target=>{
+   const page=await requestPage(next,0,'html',deadline,async target=>{
     if(target.origin!==first.url.origin)throw new Error('Secondary website pages must stay on the original site.');
     if(productOnly){
      const destination=catalogUrl(target.href,first.url);
@@ -218,7 +280,7 @@ export async function extractWebsite(urlInput:string,{includeCatalog=false,inclu
  // block all other pages or consume the entire serverless function time budget.
  const productReads=readProductPages(result.productLinks,MAX_PRODUCT_PAGES);
  const [pageResults,productResults]=await Promise.all([Promise.allSettled(candidates.map(href=>fetchSecondary(href))),Promise.allSettled(productReads)]);
- const secondaryProducts:PreviewProduct[]=[];
+ const secondaryProducts:WebsiteProductObservation[]=[];
  const discovered:typeof result.links=[];
  function collect(page:Awaited<ReturnType<typeof fetchSecondary>>){
   if(pages.includes(page.url))return;

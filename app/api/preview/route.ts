@@ -10,7 +10,7 @@ import {getPreview,publicPreview,PREVIEW_COOKIE} from '@/lib/preview-session';
 import {apiError,noStore} from '@/lib/api-errors';
 import {previewOwner,reserveGuestWebsiteImport,reserveOwnerPreview} from '@/lib/owner-preview';
 import {ownerPreviewTestEnabled,previewConfiguration} from '@/lib/preview-config';
-import {matchWebsiteProducts,type PreviewDraft,type PreviewProduct,type WebsiteLink} from '@/lib/preview-catalog';
+import {matchWebsiteProducts,type PreviewDraft,type WebsiteLink,type WebsiteProductObservation} from '@/lib/preview-catalog';
 import {readWebsiteBusinessFacts,type WebsiteBusinessPage} from '@/lib/website-business';
 import {buildWebsiteKnowledge} from '@/lib/website-knowledge';
 import {reviewedWebsiteFields} from '@/lib/website-review';
@@ -54,7 +54,7 @@ export async function POST(req:Request){
   await rateLimit('preview-global',Number(process.env.HALODESK_PREVIEW_HOURLY_LIMIT)||30,3600,{
    message:'The site has reached its hourly preview scan allowance.',
   });
-  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],products:PreviewProduct[]=[],businessPages:WebsiteBusinessPage[]=[],truncated=false;
+  let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],products:WebsiteProductObservation[]=[],businessPages:WebsiteBusinessPage[]=[],truncated=false;
   let websiteCoverage:WebsiteCoverage|undefined;
   if(isJson){
    try{const result=await extractWebsite(websiteUrl,{includeCatalog:true});text=result.text;sources=result.pages;productLinks=result.productLinks??[];products=result.products??[];businessPages=result.businessPages??[];truncated=result.truncated;websiteCoverage=result.coverage;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}

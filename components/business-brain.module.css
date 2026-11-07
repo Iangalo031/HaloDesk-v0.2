@@ -12,7 +12,7 @@
 .modes button[aria-pressed=true]{background:#eee9fe;border-color:#d8ccf9;color:#5738b5}
 .form{display:grid;gap:10px}
 .form label,.copilot label{font-size:13px;font-weight:650;line-height:1.4}
-.form input:not([type=file]),.copilot textarea,.copilot select{width:100%;min-width:0;box-sizing:border-box;padding:9px 11px;border:1px solid #d9d3e8;border-radius:9px;color:inherit;background:#fff;font:inherit}
+.form input:not([type=file]),.form select,.copilot textarea,.copilot select{width:100%;min-width:0;box-sizing:border-box;padding:9px 11px;border:1px solid #d9d3e8;border-radius:9px;color:inherit;background:#fff;font:inherit}
 .form > button,.copilot form > button{justify-self:start}
 .drop{min-height:117px;display:grid;place-content:center;gap:4px;padding:16px 12px;text-align:center;border:1px dashed #c6b8e9;border-radius:12px;background:#faf8ff;color:#543ba5;cursor:pointer}
 .drop[data-dragging=true],.file:focus-visible+.drop{border-color:#7954d5;background:#f0eaff;outline:2px solid #7954d5;outline-offset:2px}
@@ -32,6 +32,10 @@
 .reviewContent{margin-top:12px;min-width:0}
 .reviewContent fieldset{margin-top:0}
 .history ul{font-size:12px;line-height:1.55;padding-left:18px;overflow-wrap:anywhere}
+.syncActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:5px}
+.syncStatus{margin-top:12px;color:#63667d;font-size:13px}
+.syncStatus p{margin:0 0 5px}
+.syncApproval{display:flex;align-items:flex-start;gap:7px;margin:12px 0 8px;font-size:13px}
 .status{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 17px}
 .status h2{font-size:14px;margin:0 0 3px}
 .status p{margin:0}

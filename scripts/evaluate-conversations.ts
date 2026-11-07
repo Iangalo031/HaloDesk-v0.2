@@ -47,7 +47,7 @@ async function main() {
       try {
         const baseline = variant === 'v0.8.6';
         const clinic = !baseline && profile === 'clinic';
-        const productCards = !baseline && catalog.some(product => !!product.url);
+        const productCards = !baseline && catalog.length > 0;
         const instructions = baseline
           ? conversationInstructions + '\n' + previewModeInstructions
           : buildReceptionistInstructions({profile, mode: 'preview', productCards}) + (clinic ? '\n\n' + clinicRoutingInstructions : '');

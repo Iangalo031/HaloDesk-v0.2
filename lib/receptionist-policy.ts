@@ -3,7 +3,7 @@ import {receptionistProfiles, type ReceptionistProfile} from './receptionist-sty
 import {RequestError} from './request-security';
 
 export const previewModeInstructions = 'Mode: preview. No tools, staff messages, or bookings are available.';
-export const receptionistPolicyVersion = '2026-11-07.4';
+export const receptionistPolicyVersion = '2026-11-07.6';
 
 const replyPresentation = 'For a service overview, introduce up to six relevant verified offerings with a short sentence and put each on its own "- " line. Include rates, durations or travel fees when asked or when they materially help the answer. Keep simple follow-ups conversational and skip another greeting in an ongoing conversation. An occasional relevant emoji can suit a friendly brand. Use ✅ for an actual checklist. For sensitive or urgent requests, use plain language without emojis. Put independent answers, such as a service overview and work samples, in separate parts with their own supporting evidence. When asked to see work samples and a relevant G evidence ID is available, cite it and give a short natural introduction. HaloDesk shows those photos in the chat. Describe them only as specifically as their captions and sources support. If only a reviewed gallery page is available, cite that page so HaloDesk can link to it. Leave URLs, Markdown links and image tags out of the reply.';
 

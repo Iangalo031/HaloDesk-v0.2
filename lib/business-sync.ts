@@ -1,0 +1,189 @@
+import {db} from './db';
+import {catalogKey, productUrlKey, websiteSource} from './preview-catalog';
+import type {WebsiteBusinessFact} from './website-business';
+import type {WebsiteKnowledgePage} from './website-knowledge';
+import type {SyncObservation} from './business-sync-crawl';
+import {syncReviewPageSize,type SyncFrequency,type SyncProduct,type SyncState} from './business-sync-model';
+
+export const businessSyncEnabled = () => process.env.HALODESK_BUSINESS_SYNC_ENABLED === 'true';
+const busyStatuses = ['queued', 'running', 'review'];
+
+type StoredProduct = {product_key: string; name_key: string; confidence: number; product: SyncProduct};
+
+export function syncProductRows(observations: SyncObservation[]) {
+  const rows = new Map<string, StoredProduct>();
+  for (const {product, confidence} of observations) {
+    const url = websiteSource(product.url);
+    const nameKey = catalogKey(product.name);
+    if (!url || !nameKey) continue;
+    const key = url.hostname.replace(/^www\./i, '') + productUrlKey(url.href, url);
+    const data = {...product};
+    // Empty optional values in a detail page should not hide a verified listing value.
+    const sparse = Object.fromEntries(Object.entries(data).filter(([field,value]) =>
+      !['category','description','variants'].includes(field) || (typeof value === 'string' ? !!value : Array.isArray(value) && value.length > 0)
+    )) as SyncProduct;
+    const previous = rows.get(key);
+    if (previous?.name_key === nameKey) {
+      const merged = confidence >= previous.confidence ? {...previous.product,...sparse} : {...sparse,...previous.product};
+      rows.set(key,{product_key:key,name_key:nameKey,confidence:Math.max(confidence,previous.confidence),product:merged});
+    } else if (!previous || confidence > previous.confidence) {
+      rows.set(key,{product_key:key,name_key:nameKey,confidence,product:sparse});
+    }
+  }
+  return [...rows.values()];
+}
+
+export async function configureSync(businessId: string, url: string, frequency: SyncFrequency) {
+  const [row] = await db()`SELECT halodesk_sync_configure(${businessId}::uuid,${url},${frequency}) AS saved`;
+  return row.saved === true;
+}
+
+export async function queueWebsiteSync(businessId: string, scheduled = false): Promise<string | null> {
+  const [row] = await db()`SELECT halodesk_sync_queue(${businessId}::uuid,${scheduled}) AS id`;
+  return row.id ?? null;
+}
+
+export async function stageSyncCsv(businessId: string, products: SyncProduct[]): Promise<string | null> {
+  const payload = syncProductRows(products.map(product=>({product,confidence:3})));
+  if (!payload.length) return null;
+  const [row] = await db()`WITH job AS (
+      INSERT INTO business_sync_runs(business_id,source,status,product_count,finished_at)
+      VALUES(${businessId},'csv','review',${payload.length},now())
+      ON CONFLICT DO NOTHING RETURNING business_id,id
+    ), saved AS (
+      INSERT INTO business_sync_products(business_id,run_id,product_key,name_key,confidence,product)
+      SELECT job.business_id,job.id,item.product_key,item.name_key,item.confidence,item.product
+      FROM job CROSS JOIN jsonb_to_recordset(${JSON.stringify(payload)}::jsonb)
+        AS item(product_key text,name_key text,confidence int,product jsonb)
+    )
+    SELECT id FROM job`;
+  return row?.id ?? null;
+}
+
+export async function reviewSync(businessId: string, runId: string, publish: boolean, worker?: string) {
+  const [row] = await db()`SELECT halodesk_sync_review(${businessId}::uuid,${runId}::uuid,${publish},${worker??null}::uuid) AS saved`;
+  return row.saved === true;
+}
+
+function normalizeProducts(value: unknown): SyncProduct[] {
+  return Array.isArray(value) ? value.map(product=>({category:'',description:'',...product})) : [];
+}
+
+export async function syncState(businessId: string, reviewPage = 1): Promise<SyncState> {
+  const [row] = await db()`WITH newest AS (
+    SELECT * FROM business_sync_runs WHERE business_id=${businessId}
+    ORDER BY (status IN ('queued','running','review')) DESC,created_at DESC,id DESC LIMIT 1
+  ), site AS (
+    SELECT published_at FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
+    ORDER BY published_at DESC,id DESC LIMIT 1
+  ), catalog AS (
+    SELECT published_at,product_count,limited,(unavailable>0) AS incomplete FROM business_sync_runs
+    WHERE business_id=${businessId} AND catalog_live
+  )
+  SELECT
+    (SELECT jsonb_build_object('website_url',website_url,'frequency',frequency,'next_run_at',next_run_at,
+        'approved',approved_url IS NOT DISTINCT FROM website_url)
+       FROM business_sync_settings WHERE business_id=${businessId}) AS settings,
+    (SELECT to_jsonb(newest)-ARRAY['business_id','website_url','knowledge','facts','worker_token','catalog_live']::text[] FROM newest) AS run,
+    (SELECT published_at FROM site) AS website_at,
+    (SELECT published_at FROM catalog) AS catalog_at,
+    coalesce((SELECT product_count FROM catalog),0) AS product_count,
+    coalesce((SELECT limited OR incomplete FROM catalog),false) AS limited,
+    (SELECT coalesce(jsonb_agg(entries.product ORDER BY entries.name_key,entries.product_key),'[]'::jsonb) FROM (
+      SELECT p.product,p.name_key,p.product_key FROM newest j JOIN business_sync_products p
+        ON p.run_id=j.id AND p.business_id=j.business_id
+      WHERE j.status='review' ORDER BY p.name_key,p.product_key LIMIT ${syncReviewPageSize} OFFSET ${(reviewPage-1)*syncReviewPageSize}
+    ) entries) AS review_products,
+    (SELECT coalesce(jsonb_agg(jsonb_build_object('url',page->>'url','title',page->>'title','excerpt',left(page->>'text',500))),'[]'::jsonb)
+      FROM newest j CROSS JOIN LATERAL jsonb_array_elements(j.knowledge) page WHERE j.status='review') AS review_pages`;
+  const {settings,run,website_at,catalog_at,product_count,limited} = row;
+  return {
+    settings,run,
+    published:{website_at,catalog_at,product_count:Number(product_count),limited},
+    review: run?.status === 'review' ? {products:normalizeProducts(row.review_products),pages:row.review_pages} : null,
+    local_worker: process.env.NODE_ENV !== 'production' && !syncDispatchConfigured(),
+  };
+}
+
+export async function syncBusy(businessId: string) {
+  const [row] = await db()`SELECT EXISTS(SELECT 1 FROM business_sync_runs WHERE business_id=${businessId} AND status=ANY(${busyStatuses}::text[])) AS busy`;
+  return row.busy === true;
+}
+
+const searchStopwords = new Set(
+  'may meron ano anong mga ang yung ito iyan yan alin naman ako ko mo ka kayo nyo ninyo akin sakin sa ng na ba po at o din rin please do you your what which where is are have can could for with of the and or see show patingin pakita ipakita asan gusto makita picture pictures photo photos image images item items product products size color kulay'.split(' ')
+);
+function catalogTerms(value: string) {
+  const normalized = catalogKey(value).replace(/\bone piece\b/g,'one piece bodysuit');
+  const terms = [...new Set(normalized.split(' ').filter(term => term && !searchStopwords.has(term) && term.length <= 65))].slice(0,18);
+  return terms.map(term=>term.length>=3?term+':*':term).join(' | ');
+}
+
+export async function readSyncedBusinessData(businessId: string, question: string, history: {role:string;content:string}[]) {
+  if (!businessSyncEnabled()) return null;
+  const asked = catalogKey(question);
+  const recent = history.filter(turn=>turn.role==='assistant').slice(-2).reverse().map(turn=>turn.content.slice(0,1_500)).join(' ');
+  const query = catalogTerms(question), recentQuery = catalogTerms(recent);
+  const [row] = await db()`WITH site AS (
+      SELECT knowledge,facts FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
+      ORDER BY published_at DESC,id DESC LIMIT 1
+    ), catalog AS (
+      SELECT id,product_count,published_at,(limited OR unavailable>0) AS limited FROM business_sync_runs
+      WHERE business_id=${businessId} AND catalog_live
+    ), words AS (
+      SELECT to_tsquery('simple',nullif(${query},'')) AS asked,to_tsquery('simple',nullif(${recentQuery},'')) AS recent
+    ), matches AS (
+      SELECT p.product,p.name_key,p.product_key,
+        CASE WHEN strpos(' ' || ${asked} || ' ',' ' || p.name_key || ' ')>0 THEN 20 ELSE 0 END +
+        coalesce(ts_rank(p.search_document,words.asked)*8,0) + coalesce(ts_rank(p.search_document,words.recent),0) AS score
+      FROM catalog c JOIN business_sync_products p ON p.run_id=c.id AND p.business_id=${businessId}
+      CROSS JOIN words
+      WHERE p.search_document @@ words.asked OR p.search_document @@ words.recent
+      ORDER BY score DESC,p.name_key,p.product_key LIMIT 16
+    ), samples AS (
+      SELECT p.product,p.name_key,p.product_key
+      FROM catalog c JOIN business_sync_products p ON p.run_id=c.id AND p.business_id=${businessId}
+      WHERE NOT EXISTS(SELECT 1 FROM matches)
+      ORDER BY p.name_key,p.product_key LIMIT 8
+    )
+    SELECT (SELECT knowledge FROM site) AS knowledge,(SELECT facts FROM site) AS facts,
+      (SELECT to_jsonb(catalog)-'id' FROM catalog) AS catalog,
+      coalesce((SELECT jsonb_agg(product ORDER BY score DESC,name_key,product_key) FROM matches),
+        (SELECT jsonb_agg(product ORDER BY name_key,product_key) FROM samples),'[]'::jsonb) AS products`.catch((error:unknown)=>{
+    if (error && typeof error==='object' && 'code' in error && error.code==='42P01') return [];
+    throw error;
+  });
+  if (!row) return null;
+  return {
+    knowledge:row.knowledge as WebsiteKnowledgePage[] | null,
+    facts:row.facts as WebsiteBusinessFact[] | null,
+    catalog:row.catalog as {product_count:number;published_at:string;limited:boolean} | null,
+    products:normalizeProducts(row.products),
+  };
+}
+
+function dispatchUrl() {
+  try {
+    const url = new URL(process.env.HALODESK_BASE_URL || process.env.URL || '');
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') return null;
+    return new URL('/.netlify/functions/business-sync',url);
+  } catch {
+    return null;
+  }
+}
+
+export function syncDispatchConfigured() {
+  return !['development','test'].includes(process.env.NODE_ENV) &&
+    !!dispatchUrl() && (process.env.REMINDER_CRON_SECRET?.length ?? 0) >= 32;
+}
+
+export async function dispatchBusinessSync() {
+  if (!businessSyncEnabled() || !syncDispatchConfigured()) return false;
+  try {
+    const response = await fetch(dispatchUrl()!,{method:'POST',headers:{Authorization:`Bearer ${process.env.REMINDER_CRON_SECRET}`},
+      redirect:'error',signal:AbortSignal.timeout(4_000)});
+    return response.status === 202;
+  } catch {
+    return false;
+  }
+}

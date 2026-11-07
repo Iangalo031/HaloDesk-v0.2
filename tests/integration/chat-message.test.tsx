@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import AssistantMessage from '@/components/AssistantMessage';
 import Chat from '@/components/Chat';
 import {messageLink,messagePlainText,messagePresentation,renderAssistantMessage} from '@/lib/chat-message';
-import {renderConversation,type Evidence} from '@/lib/conversation-answer';
+import {conversationEvidence,renderConversation,type Evidence} from '@/lib/conversation-answer';
 import type {GalleryCard,ProductCard} from '@/lib/product-media';
 
 const url='https://example.org/products/studio-short';
@@ -84,6 +84,29 @@ describe('product names become evidence-bound links without rewriting the answer
   expect(renderConversation(selection,products,catalog).product_cards).toEqual([card]);
   expect(renderConversation(selection,products,[{...catalog[0],url:'https://example.org/wrong-item'}]).product_cards).toBeUndefined();
   expect(renderConversation({...selection,parts:[part('Other clothes for training.', ['P0'])]},products,catalog).product_cards).toBeUndefined();
+ });
+ it('renders the approved item photo and exact link on a short follow-up without a card selection',()=>{
+  const catalog=[{...card,category:'Apparel',description:'',
+   photo:{...photo,source:{url,checkedAt:'2026-11-06T00:00:00Z'}}}];
+  const evidence=conversationEvidence([],[],[],catalog);
+  const result=renderConversation({parts:[part('Heto ang Court Shorts.', ['P0'])],product_ids:[]},
+   evidence,catalog,{question:'Asan? Patingin.'});
+  const dom=document.createElement('div');
+  renderAssistantMessage(dom,result.reply,result.links,result.product_cards);
+  expect(dom.querySelector('img')?.src).toBe(photo.url);
+  expect(dom.querySelector('img')?.closest('a')?.href).toBe(url);
+  expect(dom.textContent).toContain('Heto ang Court Shorts.');
+ });
+ it.each([url,null])('does not refer to a nonexistent photo card with product URL %s',productUrl=>{
+  const catalog=[{name:'Court Shorts',category:'Apparel',description:'Mid-thigh shorts.',url:productUrl}];
+  const evidence=conversationEvidence([],[],[],catalog);
+  const result=renderConversation({
+   parts:[part('Heto ang Court Shorts. Tap ang product card para makita kung available ang larawan.', ['P0'])],
+   product_ids:['P0'],
+  },evidence,catalog,{question:'Gusto kong makita ang picture.'});
+  expect(result.product_cards).toBeUndefined();
+  expect(result.reply).toBe(`Heto ang ${productUrl?`[Court Shorts](${productUrl})`:'Court Shorts'}.\n\nWala akong larawang maipapakita rito.`);
+  expect(result.links).toEqual([]);
  });
 });
 

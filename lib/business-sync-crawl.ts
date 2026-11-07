@@ -1,0 +1,155 @@
+import {load} from 'cheerio';
+import {catalogUrl, isProductUrl, matchWebsiteProducts, productUrlKey} from './preview-catalog';
+import {requestPage, RobotsRestrictedError, summarizeHtml, WebsiteHttpError, websiteRobots} from './website-extract';
+import {validatePublicWebsiteUrl} from './website-safety';
+import {websiteLinkPriority, type WebsiteBusinessPage} from './website-business';
+import type {SyncProduct} from './business-sync-model';
+
+export type SyncPageKind = 'home' | 'sitemap' | 'collection' | 'business' | 'product';
+export type SyncPage = {url: string; kind: SyncPageKind; priority: number};
+export type PendingSyncPage = SyncPage & {attempts: number};
+export type SyncObservation = {product: SyncProduct; confidence: number};
+export type SyncPageResult = {
+  url: string;
+  status: 'read' | 'ignored' | 'unavailable' | 'pending';
+  links: SyncPage[];
+  products: SyncObservation[];
+  business_page?: WebsiteBusinessPage;
+  limited?: boolean;
+  error?: string;
+};
+
+const catalogPath = /\/(?:collections?|shop|store|catalog(?:ue)?|product-category|categor(?:y|ies)|products|items)(?:\/|$)/i;
+const excludedPath = /\/(?:account|cart|checkout|login|logout|register|search|wp-admin|admin|api)(?:\/|$)/i;
+const nonBusinessSitemap = /(?:^|[\/_-])(?:posts?|blogs?|authors?|tags?|news)(?:[._/-]|$)/i;
+const limits = {linksPerPage: 1_200, sitemapEntries: 2_201};
+const priority = {home: 100, sitemap: 90, business: 84, collection: 80, product: 60};
+const siteHost = (url: URL) => url.hostname.replace(/^www\./i, '');
+
+export function syncWebsiteUrl(value: string) {
+  const url = validatePublicWebsiteUrl(value);
+  if (url.pathname !== '/' || url.search) throw new Error('Enter your public website homepage without a page path or query.');
+  return url.href;
+}
+
+export function syncStartPages(website: string): SyncPage[] {
+  return [{url: website, kind: 'home', priority: priority.home}];
+}
+
+export function createSyncCrawler(website: string, signal: AbortSignal) {
+  const root = new URL(website);
+  const robots = websiteRobots(signal);
+  function inScope(url: URL) {
+    return siteHost(url) === siteHost(root) && (root.protocol !== 'https:' || url.protocol === 'https:') &&
+      !excludedPath.test(url.pathname);
+  }
+  async function check(url: URL) {
+    if (!inScope(url)) throw new Error('A page redirected outside the approved business website.');
+    await robots.permitted(url);
+  }
+  function discover(raw: string, from: URL, kind?: SyncPageKind): SyncPage | null {
+    try {
+      const url = validatePublicWebsiteUrl(new URL(raw, from).href);
+      if (!inScope(url) || /\.(?:pdf|docx?|jpe?g|png|webp|gif|svg|zip)$/i.test(url.pathname)) return null;
+      if (kind === 'sitemap') {
+        if (nonBusinessSitemap.test(url.pathname)) return null;
+        return {url: url.href, kind, priority: priority.sitemap};
+      }
+      const product = catalogUrl(url.href, url);
+      if (product && isProductUrl(product)) {
+        for (const key of ['variant', 'size', 'color']) product.searchParams.delete(key);
+        return {url: product.href, kind: 'product', priority: priority.product};
+      }
+      const pagination = new URLSearchParams();
+      for (const key of ['page', 'paged']) {
+        const value = url.searchParams.get(key);
+        if (value && /^[1-9]\d{0,3}$/.test(value)) pagination.set(key, value);
+      }
+      url.search = pagination.toString();
+      if (catalogPath.test(url.pathname) || (url.pathname === '/' && pagination.size)) {
+        return {url: url.href, kind: 'collection', priority: priority.collection};
+      }
+      if (url.pathname === '/' || (!kind && websiteLinkPriority('', url.pathname).score < 6)) return null;
+      if (kind === 'business' || websiteLinkPriority('', url.pathname).score >= 6) {
+        url.search = '';
+        return {url: url.href, kind: 'business', priority: priority.business};
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  function foundLinks(links: (SyncPage | null)[]) {
+    return [...new Map(links.flatMap(link => link ? [[link.url, link] as const] : [])).values()];
+  }
+  async function read(page: PendingSyncPage): Promise<SyncPageResult> {
+    const empty = {url: page.url, links: [], products: []};
+    try {
+      const url = validatePublicWebsiteUrl(page.url);
+      await check(url);
+      const response = await requestPage(url, 0, page.kind === 'sitemap' ? 'sitemap' : 'html', signal, check);
+      if (page.kind === 'sitemap') {
+        const $ = load(response.html, {xml: true});
+        const index = $('sitemapindex').length > 0;
+        if (!index && !$('urlset').length) {
+          if (url.pathname==='/sitemap.xml'&&!url.search) return {...empty,status:'ignored'};
+          throw new Error('The sitemap was not valid XML.');
+        }
+        const locations = $(index ? 'sitemapindex > sitemap > loc' : 'urlset > url > loc');
+        const links = locations.slice(0, limits.sitemapEntries).map((_i, item) => $(item).text().trim()).get();
+        return {...empty, status: 'read',
+          links: foundLinks(links.filter(Boolean).map(location => discover(location, response.url, index ? 'sitemap' : undefined))),
+          limited: locations.length > limits.sitemapEntries};
+      }
+      const summary = summarizeHtml(response, true, true, true);
+      const products = matchWebsiteProducts([], summary.productLinks, response.url.href, summary.text, summary.products, 600)
+        .flatMap(product => {
+          if (!product.url) return [];
+          const ownPage = productUrlKey(product.url, response.url) === productUrlKey(response.url.href, response.url);
+          if (page.kind === 'product' && !ownPage) return [];
+          const fromDetail = product.details && ownPage;
+          const withOffer = product.variants?.length;
+          return [{product, confidence: fromDetail ? 3 : withOffer ? 2 : 1}];
+        });
+      // Product pages provide item evidence. Following their related-product navigation
+      // can multiply the crawl without improving discovery from sitemaps and collections.
+      const listing = page.kind !== 'product';
+      const links = listing ? foundLinks([
+        ...summary.productLinks.map(link => {
+          const found = discover(link.url, response.url);
+          return found?.kind === 'product' ? found : null;
+        }),
+        ...summary.navigation.filter(href => href && !href.startsWith('#')).map(href => {
+          const found = discover(href, response.url);
+          return found?.kind === 'collection' || found?.kind === 'product' ? found : null;
+        }),
+        ...summary.links.filter(link => link.score >= 6).map(link => discover(link.href, response.url, 'business')),
+        ...(page.kind === 'home' ? [
+          discover('/sitemap.xml', response.url, 'sitemap'),
+          ...(await robots.sitemaps(response.url)).map(sitemap => discover(sitemap, response.url, 'sitemap')),
+        ] : []),
+      ]) : [];
+      const business_page = (page.kind === 'home' || page.kind === 'business') ? summary.businessPage : undefined;
+      if (page.kind === 'product' && !products.some(({product}) =>
+        productUrlKey(product.url, response.url) === productUrlKey(response.url.href, response.url))) {
+        return {...empty, status: 'unavailable', error: 'A product page did not expose readable product details.'};
+      }
+      return {...empty, status: 'read', links, products, business_page,
+        limited: listing && (summary.navigation.length >= limits.linksPerPage || summary.productLinks.length >= 600)};
+    } catch (error) {
+      if (signal.aborted) return {...empty, status: 'pending'};
+      if (page.kind === 'sitemap' && error instanceof WebsiteHttpError && [404, 410].includes(error.status)) {
+        return {...empty, status: 'ignored'};
+      }
+      if (error instanceof RobotsRestrictedError) {
+        return {...empty, status: 'unavailable', error: 'The website blocks automated access to this page.'};
+      }
+      if (error instanceof WebsiteHttpError && error.status < 500) {
+        return {...empty, status: 'unavailable', error: `The website returned HTTP ${error.status}.`};
+      }
+      return {...empty, status: page.attempts ? 'unavailable' : 'pending',
+        error: 'The website could not be read. Check that the public page opens or use a catalog CSV.'};
+    }
+  }
+  return {read};
+}

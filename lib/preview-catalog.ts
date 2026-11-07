@@ -6,6 +6,7 @@ import {validatePublicWebsiteUrl} from './website-safety';
 export type WebsiteLink = {label: string; url: string};
 export type WebsiteObservation = {url: string; checkedAt: string};
 export type PreviewVariant = {
+  sku?: string;
   size: string | null;
   color: string | null;
   price: {amount: number; currency: string} | null;
@@ -14,6 +15,7 @@ export type PreviewVariant = {
   source: WebsiteObservation;
 };
 export type PreviewProduct = {
+  sku?: string;
   name: string;
   category: string;
   description: string;
@@ -28,6 +30,7 @@ export type PreviewProduct = {
     sizeChart?: {measurements: string | null};
   };
 };
+export type WebsiteProductObservation = PreviewProduct & {listing?: WebsiteObservation};
 export type PreviewDraft = ImportDraft & {receptionistProfile?: ReceptionistProfile};
 
 export const catalogKey = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -89,7 +92,7 @@ export function normalizePreviewProducts(value: unknown): PreviewProduct[] {
   return products;
 }
 
-export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteLink[], source: string, excerpt: string, observations: PreviewProduct[] = []) {
+export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteLink[], source: string, excerpt: string, observations: WebsiteProductObservation[] = [], limit = 24) {
   const site = websiteSource(source);
   if (!site) return [];
   const visibleNames = ' ' + catalogKey(excerpt) + ' ';
@@ -101,7 +104,7 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
   });
   const result = new Map<string, PreviewProduct>();
   for (const product of [...products, ...observations]) {
-    if (result.size >= 24) break;
+    if (result.size >= limit) break;
     const name = catalogKey(product.name);
     if (!name || result.has(name)) continue;
     const labeled = candidates.filter(link => link.label === name);
@@ -113,27 +116,33 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
     const observed = observedUrls.size === 1 ? sameName : sameName.filter(item => destination && productUrlKey(item.url, site) === destination);
     const detailPage = observed.find(item => item.details);
     const offer = observed.find(item => item.variants?.length);
-    const observedUrl = detailPage?.url ?? offer?.url ?? observed.find(item => item.url && !item.bestseller)?.url;
+    const observedUrl = detailPage?.url ?? offer?.url ??
+      observed.find(item => item.url && !item.bestseller && !item.listing)?.url ??
+      observed.find(item => item.listing)?.url;
     const linkedUrl = observedUrl ?? match?.url ?? null;
     const linkedKey = productUrlKey(linkedUrl, site);
     const atDestination = observations.filter(item => linkedKey && productUrlKey(item.url, site) === linkedKey);
-    const identities = atDestination.some(item => item.details)
-      ? atDestination.filter(item => item.details)
-      : atDestination.filter(item => item.variants?.length || item.photo);
+    const verifiedProducts = atDestination.filter(item => !item.listing && !item.bestseller);
+    const detailIdentities = verifiedProducts.filter(item => item.details);
+    const identities = detailIdentities.length ? detailIdentities
+      : verifiedProducts.length ? verifiedProducts : atDestination.filter(item => item.listing);
     const conflictingName = identities.some(item => catalogKey(item.name) !== name);
     if (!sameName.length && !labeled.length && !visibleNames.includes(' ' + name + ' ')) continue;
-    // An unread alias can point at a different item. Require an observed name or a matching label and slug.
+    // A bare alias needs a matching slug. A paired catalog card can establish
+    // a name and URL, subject to stronger evidence from the destination.
     const url = conflictingName || (observedUrls.size > 1 && !observed.length)
       ? null : observedUrl ?? (match?.slug === name ? match.url : null);
     const badge = observed.find(item => item.bestseller && productUrlKey(item.url, site) === productUrlKey(url, site));
     const photoRecord = [detailPage, ...observed].find(item =>
       item?.photo && url && productUrlKey(item.url, site) === productUrlKey(url, site));
     const photo = normalizeProductPhoto(photoRecord?.photo);
+    const sku = detailPage?.sku ?? offer?.sku ?? observed.find(item=>item.sku)?.sku;
     result.set(name, {
       name: detailPage?.name ?? product.name,
-      description: detailPage?.description || product.description || offer?.description || '',
+      description: detailPage?.description || product.description || offer?.description || observed.find(item=>item.description)?.description || '',
       category: product.category || offer?.category || '',
       url,
+      ...(url && sku ? {sku} : {}),
       ...(url && offer?.variants?.length ? {variants: offer.variants} : {}),
       ...(url && detailPage?.details ? {details: detailPage.details} : {}),
       ...(photo && photoRecord?.photo ? {photo: {...photo, source: photoRecord.photo.source}} : {}),

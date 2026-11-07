@@ -11,7 +11,7 @@ import {messageLink,withoutListOrdinals} from './chat-message';
 export type Evidence={id:string;text:string;url?:string;label?:string;serviceName?:string};
 export const conversationSchema={type:'object',additionalProperties:false,required:['parts'],properties:{parts:{type:'array',items:{type:'object',additionalProperties:false,required:['text','kind','evidence_ids'],properties:{text:{type:'string'},kind:{type:'string',enum:['supported','uncertain','conversation']},evidence_ids:{type:'array',items:{type:'string'}}}}}}} as const;
 export const conversationFormat={type:'json_schema',name:'grounded_conversation',strict:true,schema:conversationSchema} as const;
-export const productCardInstructions = `When a customer wants to see, explore, or compare specific products, select relevant product evidence IDs in product_ids. Use the exact product name in the reply and cite its ID. Select up to eight products, in the order discussed. Product cards are optional and useful for browsing, picture requests and comparisons. Use an empty array for greetings, policy questions, or a clarification without a known item. A recent "Product cards shown" list records the order in which the customer saw items. Use that order for references such as "the second one" or "yung pangalawa", then confirm the item against current evidence. The app attaches the reviewed product photo or a direct product link. Never write an image URL or say a photo was sent. If only a general catalog photo is available for a requested variant, describe it as a product photo without promising the exact color, size or stock.`;
+export const productCardInstructions = `When a customer wants to see, explore, or compare specific products, select relevant product evidence IDs in product_ids. Name and cite the exact item, even if its photo or page is unavailable. Select up to eight items in the order discussed. Use an empty array for greetings, policy questions, or a clarification without a known item. Use recent conversation and any "Product cards shown" list to resolve follow-ups like "patingin" or "yung pangalawa". When the customer already asked to see it, help them directly. If catalog_photo_available is true, give a brief introduction and let the app attach the photo. If a photo was requested and unavailable, say that briefly. When catalog_page_available is true, the app links the exact name. Otherwise explain that the product page was not captured; only offer a separate reviewed shop page if helpful. Never say an image was sent or tell the customer to tap a product card. If only a general product photo is available, avoid promising the requested color, size or stock.`;
 
 export function withProductSelection<T extends {name: string; schema: {required: readonly string[]; properties: object}}>(format: T, enabled: boolean) {
  if (!enabled) return format;
@@ -53,19 +53,20 @@ function productEvidence(products: PreviewProduct[], focus?: ConversationFocus):
  }).sort((a,b) => b.score-a.score);
  let detailBudget = 16_000;
  return ranked.map(({product,index}) => {
-  const {name,category,description,details,variants,bestseller,photo} = product;
-  const basic = {name,category,description,...(normalizeProductPhoto(photo) ? {catalog_photo_available:true} : {})};
+  const {name,category,description,details,variants,bestseller,photo,sku} = product;
+  const scannedAt = details?.source.checkedAt ?? variants?.[0]?.source.checkedAt ?? photo?.source.checkedAt;
+  const basic = {name,category,description,...(sku?{sku}:{}),...(scannedAt?{scanned_at:scannedAt}:{}),catalog_page_available:!!product.url,
+   catalog_photo_available:!!product.url&&!!normalizeProductPhoto(photo)};
   const expanded = JSON.stringify({
    ...basic,
    ...(details && {
     listed_size_options: details.sizes,
     listed_color_options: details.colors,
     size_chart: details.sizeChart,
-    scanned_at: details.source.checkedAt,
    }),
    ...(bestseller && {website_bestseller_badge: true}),
-   ...(variants?.length && {snapshot_offers: variants.map(({size,color,price,stock}) => ({
-    size,color,price,stock,scope: size || color ? 'listed option' : 'product listing only',
+   ...(variants?.length && {snapshot_offers: variants.map(({size,color,price,stock,sku}) => ({
+    size,color,price,stock,...(sku?{sku}:{}),scope: size || color || sku ? 'listed option' : 'product listing only',
    }))}),
   });
   const basicText = JSON.stringify(basic);
@@ -129,6 +130,17 @@ function supportedNumbers(text:string,support:string){
 }
 type ConversationReply = {reply: string; links: {label: string; url: string}[]} & MessageMedia;
 
+const photoWords=/\b(?:photos?|pictures?|pics?|images?|larawan|litrato)\b/iu;
+const filipinoWords=/\b(?:ano|anong|gusto|magkano|ilang|mayroon|kayo|nyo|ninyo|mga|pwede|puwede|po|patingin|kong|walang|larawan|litrato)\b/iu;
+const productCardAction=/\s*(?:[—–,:;-]\s*)?\b(?:(?:you can|please|puwede mong|pwede mong)\s+)?(?:i[- ]?)?(?:tap|click|pindutin|buksan)\s+(?:on\s+)?(?:(?:the|this|ang|yung|itong)\s+)?product\s+cards?\b[^.!?\n]*[.!?]?/giu;
+
+function citedCatalogProduct(source:Evidence,catalog:PreviewProduct[]) {
+ const index=/^P(\d{1,2})$/.exec(source.id)?.[1];
+ if(index===undefined)return;
+ const product=catalog[Number(index)];
+ if(product&&product.name===source.label&&(product.url??undefined)===source.url)return product;
+}
+
 export function renderConversation(raw:unknown,evidence:Evidence[],catalog:PreviewProduct[]=[],{galleries=[],question=''}:{galleries?:GalleryCard[];question?:string}={}): ConversationReply {
  const parts=(raw as any)?.parts;
  if(!Array.isArray(parts)||!parts.length||parts.length>8)throw new RequestError('The AI reply was incomplete. Please try again.',502,'INVALID_AI_REPLY');
@@ -146,6 +158,9 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
  const selectedIds=(raw as {product_ids?:unknown})?.product_ids;
  const requested=new Set(Array.isArray(selectedIds)?selectedIds.slice(0,maxProductCards):[]);
  const selectedCards:ProductCard[]=[];
+ const photoRequested=photoWords.test(question);
+ const viewingRequested=photoRequested||/\b(?:patingin|pakita|ipakita|show me|let me see|can i see|could i see)\b/iu.test(question);
+ const photoCandidates=new Map<string,PreviewProduct>();
  const galleryRefs=new Set<string>();
  const serviceNames=new Set<string>();
  let omittedNumbers=false;
@@ -155,7 +170,10 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
   if(p.kind==='supported'&&!sources.length)throw new RequestError('The AI reply did not include its evidence. Please try again.',502,'MISSING_AI_EVIDENCE');
   // Mechanical checks do not pretend to verify whether a citation entails a sentence.
   const support=sources.filter((s:Evidence)=>!s.id.startsWith('G')).map((s:Evidence)=>s.text).join('\n');
-  const text=cleanReplyText(p.text);
+  // The UI owns card controls. An AI-generated instruction can point to a
+  // card even when its item has no reviewed photo or URL.
+  const cleaned=cleanReplyText(p.text);
+  const text=catalog.length?cleaned.replace(productCardAction,'').trim():cleaned;
   if(/<[^>]+>/.test(text))throw new RequestError('The AI reply could not be read. Please try again.',502,'INVALID_AI_REPLY');
   const emails=text.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi)??[];
   if(emails.some((email:string)=>!support.includes(email)))throw new RequestError('The AI reply contained an unsupported contact.',502,'INVALID_AI_EVIDENCE');
@@ -175,6 +193,13 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
    }
    continue;
   }
+  if(viewingRequested){
+   const mentioned=` ${catalogKey(text)} `;
+   for(const source of sources as Evidence[]){
+    const product=citedCatalogProduct(source,catalog);
+    if(product&&mentioned.includes(` ${catalogKey(product.name)} `))photoCandidates.set(source.id,product);
+   }
+  }
   const mentions:{start:number;end:number;url:string;id:string}[]=[];
   // Match longer product names first so "Court Shorts" is not linked as "Court".
   const candidates=(sources as Evidence[]).filter(s=>s.id.startsWith('P')&&s.label&&s.url).sort((a,b)=>b.label!.length-a.label!.length);
@@ -191,9 +216,9 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
   }catch{}}
   mentions.sort((a,b)=>a.start-b.start);
   for(const mention of mentions){
-   if(!requested.has(mention.id)||!/^P\d{1,2}$/.test(mention.id))continue;
-   const product=catalog[Number(mention.id.slice(1))];
-   if(!product||product.url!==mention.url||product.name!==byId.get(mention.id)?.label)continue;
+   if(!requested.has(mention.id))continue;
+   const product=citedCatalogProduct(byId.get(mention.id)!,catalog);
+   if(!product||product.url!==mention.url)continue;
    selectedCards.push({name:product.name,url:mention.url,photo:normalizeProductPhoto(product.photo)});
   }
   let linked=text;
@@ -211,8 +236,24 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
   ? selectedGalleries.map(gallery=>({...gallery,photos:gallery.photos.slice(0,1)}))
   : selectedGalleries);
  for(const gallery of galleryCards)inlined.add(gallery.url);
+ // A single named and cited item is enough to fulfill an explicit photo
+ // request if the model omitted its optional card selection.
+ if(photoCandidates.size===1&&!selectedCards.length&&!galleryCards.length){
+  const [id,product]=[...photoCandidates][0];
+  const photo=normalizeProductPhoto(product.photo);
+  const url=product.url;
+  if(photo&&url&&productTargets.get(product.name.trim().toLocaleLowerCase())?.size===1&&(!requested.size||requested.has(id))){
+   selectedCards.push({name:product.name,url,photo});
+  }
+ }
+ if(photoRequested&&photoCandidates.size===1&&!selectedCards.some(card=>card.photo)&&!galleryCards.length&&!texts.some(text=>photoWords.test(text))){
+  const filipino=filipinoWords.test(question);
+  if(filipino||/\b(?:can|could|show|want|see|please|the|of|you|where)\b/i.test(question)){
+   texts.push(filipino?'Wala akong larawang maipapakita rito.':'I don’t have a catalog photo to show here.');
+  }
+ }
  if(omittedNumbers){
-  const fil=/\b(?:ano|anong|magkano|ilang|mayroon|kayo|nyo|ninyo|mga|pwede|puwede|po)\b/i.test(question);
+  const fil=filipinoWords.test(question);
   const written=` ${catalogKey(texts.join(' '))} `;
   const names=[...serviceNames].filter(name=>!written.includes(` ${catalogKey(name)} `)).slice(0,6);
   if(names.length)texts.unshift((fil?'Heto ang mga serbisyong nakalista.':'Here are the listed services.')+'\n\n'+names.map(name=>'- '+name).join('\n'));

@@ -1,0 +1,258 @@
+import {afterAll,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
+import {PGlite} from '@electric-sql/pglite';
+import {btree_gist} from '@electric-sql/pglite/contrib/btree_gist';
+import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
+import {readFileSync} from 'node:fs';
+import {EventEmitter} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import type {SyncState} from '@/lib/business-sync-model';
+
+const fixture=vi.hoisted(()=>({
+  sql:null as any, cookie:'', input:null as any,
+  pages:new Map<string,{status?:number;body?:string;location?:string}>(), calls:[] as string[],
+  request:null as any,
+}));
+vi.mock('@/lib/db',()=>({
+  db:()=>fixture.sql,
+  findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]??null,
+  getServices:async()=>[],
+}));
+vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>
+  name==='halodesk_owner_session'&&fixture.cookie?{value:fixture.cookie}:undefined})}));
+vi.mock('node:dns/promises',()=>({lookup:async()=>[{family:4,address:'8.8.8.8'}]}));
+vi.mock('node:http',()=>({default:{request:(...args:any[])=>fixture.request(...args)}}));
+vi.mock('node:https',()=>({default:{request:(...args:any[])=>fixture.request(...args)}}));
+vi.mock('openai',()=>({default:class {
+  responses={create:async(input:any)=>{
+    fixture.input=JSON.parse(input.input[1].content);
+    const product=fixture.input.evidence.find((entry:any)=>entry.label==='Moonlight Bodysuit');
+    return {status:'completed',output:[],output_text:JSON.stringify({
+      parts:[{text:'Heto ang Moonlight Bodysuit.',kind:'supported',evidence_ids:[product.id]}],product_ids:[product.id],
+    })};
+  }};
+}}));
+
+import * as ownerSync from '@/app/api/owner/business-sync/route';
+import {POST as chat} from '@/app/api/chat/route';
+import {makeOwnerToken} from '@/lib/owner-auth';
+import {readSyncedBusinessData} from '@/lib/business-sync';
+import {runBusinessSync} from '@/lib/business-sync-worker';
+import syncFunction from '../../netlify/functions/business-sync';
+
+const host='https://studio-one.com', productUrl=host+'/products/legacy-code';
+const productPhoto=host+'/media/moonlight.jpg';
+const app='https://halodesk.test';
+let pg:PGlite, businessId:string, otherId:string, token:string;
+
+function request(method='GET', body?:unknown, {slug='sync-store',origin=app}:{slug?:string;origin?:string}={}) {
+  const multipart=body instanceof FormData;
+  return new Request(`${app}/api/owner/business-sync?slug=${slug}`,{
+    method,headers:{origin,...(body&&!multipart?{'Content-Type':'application/json'}:{})},
+    ...(body?{body:multipart?body:JSON.stringify(body)}:{}),
+  });
+}
+async function state() {
+  const result=await ownerSync.GET(request());
+  const data=await result.json();
+  expect(result.status,JSON.stringify(data)).toBe(200);
+  return data as SyncState;
+}
+async function action(action:string, fields:Record<string,unknown>={}, status=200) {
+  const result=await ownerSync.POST(request('POST',{action,...fields}));
+  const data=await result.json();
+  expect(result.status,JSON.stringify(data)).toBe(status);
+  return data as SyncState;
+}
+function item(name:string,price=900) {
+  return `<main><h1>${name}</h1><p>Studio activewear for everyday training.</p></main>
+    <script type="application/ld+json">${JSON.stringify({
+      '@type':'ProductGroup',name,description:'Sculpting one-piece studio wear.',
+      hasVariant:[{'@type':'Product',size:'M',color:'Black',offers:{'@type':'Offer',price,priceCurrency:'PHP',availability:'https://schema.org/InStock'}}],
+    })}</script>`;
+}
+function seedCatalog() {
+  fixture.pages.set('/robots.txt',{body:`User-agent: *\nAllow: /\nSitemap: ${host}/catalog-index.xml`});
+  fixture.pages.set('/',{body:'<main><h1>Studio One Activewear</h1><p>We sell training clothes for studio sessions and everyday wear.</p><a href="/collections/training">Shop training wear</a><a href="/contact">Contact</a></main>'});
+  fixture.pages.set('/contact',{body:'<title>Contact Studio One</title><main>Email sales@studio-one.com for product help and store details.</main>'});
+  fixture.pages.set('/catalog-index.xml',{body:`<sitemapindex><sitemap><loc>${host}/product-sitemap.xml</loc></sitemap></sitemapindex>`});
+  fixture.pages.set('/product-sitemap.xml',{body:`<urlset><url><loc>${host}/products/catalog-sitemap-item</loc></url>
+    <url><loc>https://other-shop.com/products/foreign-item</loc></url></urlset>`});
+  fixture.pages.set('/products/catalog-sitemap-item',{body:item('Sitemap Top')});
+  const listings=Array.from({length:7},(_,index)=> {
+    fixture.pages.set('/products/training-'+index,{body:item('Training Set '+index)});
+    return `<a href="/products/training-${index}"><h3>Training Set ${index}</h3></a>`;
+  }).join('');
+  fixture.pages.set('/collections/training',{body:`<head><link rel="next" href="?page=2"></head><main>${listings}</main>`});
+  fixture.pages.set('/collections/training?page=2',{body:`<main><article class="product-card">
+    <a href="/products/legacy-code"><img src="/media/moonlight.jpg" alt="Moonlight Bodysuit in Black"></a>
+    <h3><a href="/products/legacy-code">Moonlight Bodysuit</a></h3><p>One-piece studio wear.</p></article></main>`});
+  fixture.pages.set('/products/legacy-code',{body:item('Moonlight Bodysuit')});
+}
+async function firstPublished() {
+  await action('configure',{url:host,frequency:'weekly'});
+  await action('start',{},202);
+  await runBusinessSync();
+  const pending=await state();
+  expect(pending.run?.status,JSON.stringify(pending.run)).toBe('review');
+  return action('publish',{run_id:pending.run?.id,confirmed:true});
+}
+
+beforeAll(async()=>{
+  process.env.HALODESK_BUSINESS_SYNC_ENABLED='true';
+  process.env.DATABASE_URL='local-test-only';
+  process.env.ADMIN_SESSION_SECRET='business-sync-test-secret-for-local-database';
+  process.env.OPENAI_API_KEY='test-only';
+  process.env.REMINDER_CRON_SECRET='test-background-worker-secret-for-sync-only';
+  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
+  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql']) {
+    await pg.exec(readFileSync('db/'+name,'utf8'));
+  }
+  const query=(strings:TemplateStringsArray,...values:any[])=>{
+    const text=strings.reduce((all,part,index)=>all+part+(index<values.length?'$'+(index+1):''),'');
+    return {text,values,
+      catch:(reject:any)=>pg.query(text,values).then(result=>result.rows).catch(reject),
+      then:(resolve:any,reject:any)=>pg.query(text,values).then(result=>result.rows).then(resolve,reject)};
+  };
+  fixture.sql=Object.assign(query,{transaction:(queries:any[])=>pg.transaction(async tx=>{
+    const results=[];
+    for(const entry of queries)results.push((await tx.query(entry.text,entry.values)).rows);
+    return results;
+  })});
+  const sql=fixture.sql;
+  businessId=(await sql`INSERT INTO businesses(slug,name,category,timezone) VALUES('sync-store','Studio One','Retail','Asia/Manila') RETURNING id`)[0].id;
+  otherId=(await sql`INSERT INTO businesses(slug,name,category) VALUES('other-store','Other Store','Retail') RETURNING id`)[0].id;
+  const [owner]=await sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change)
+    VALUES('sync-owner@example.org','Sync Owner','test-only',false) RETURNING id,token_version`;
+  await sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${businessId})`;
+  token=await makeOwnerToken(owner);
+});
+afterAll(async()=>{await pg?.close();});
+beforeEach(async()=>{
+  await pg.exec('DELETE FROM business_sync_worker; DELETE FROM business_sync_runs; DELETE FROM business_sync_settings; DELETE FROM rate_limits;');
+  fixture.cookie=token;fixture.calls=[];fixture.pages.clear();fixture.input=null;
+  fixture.request=(url:URL,options:any,callback:any)=>{
+    fixture.calls.push(url.href);
+    const req:any=new EventEmitter();
+    req.destroy=(error:any)=>{req.emit('error',error);req.emit('close');};
+    req.end=()=>setImmediate(()=>{
+      const page=fixture.pages.get(url.pathname+url.search)??{status:404};
+      const response:any=new EventEmitter();
+      response.statusCode=page.status??200;
+      response.headers={'content-type':'text/html',...(page.location?{location:page.location}:{})};
+      callback(response);response.emit('data',Buffer.from(page.body??''));response.emit('end');req.emit('close');
+    });
+    return req;
+  };
+  seedCatalog();
+});
+
+describe('owner business data sync',()=>{
+  it('crawls nested sitemaps and collection pagination, reviews once, then serves exact product evidence in live chat',async()=>{
+    const config=await action('configure',{url:host,frequency:'weekly'});
+    expect(config.settings).toMatchObject({approved:false,next_run_at:null,frequency:'weekly'});
+    await action('start',{},202);
+    expect((await ownerSync.POST(request('POST',{action:'start'}))).status).toBe(409);
+    await action('advance');
+    const staged=await state();
+    expect(staged.run).toMatchObject({status:'review',product_count:9,unavailable:0,limited:false});
+    expect(staged.review?.products.find(product=>product.name==='Moonlight Bodysuit')).toMatchObject({
+      url:productUrl,photo:{url:productPhoto},variants:[{size:'M',color:'Black',stock:'in_stock',price:{amount:900,currency:'PHP'}}],
+    });
+    expect(fixture.calls).toContain(host+'/collections/training?page=2');
+    expect(fixture.calls).toContain(host+'/products/catalog-sitemap-item');
+    expect(fixture.calls.every(url=>url.startsWith(host+'/')&&!url.includes('/media/'))).toBe(true);
+    expect((await readSyncedBusinessData(businessId,'Moonlight',[]))?.catalog).toBeNull();
+    expect((await ownerSync.POST(request('POST',{action:'publish',run_id:staged.run?.id}))).status).toBe(400);
+    const published=await action('publish',{run_id:staged.run?.id,confirmed:true});
+    expect(published.settings).toMatchObject({approved:true,next_run_at:expect.any(String)});
+    expect(published.published.product_count).toBe(9);
+    expect((await readSyncedBusinessData(otherId,'Moonlight',[]))?.products).toEqual([]);
+    const result=await chat(new Request(app+'/api/chat',{
+      method:'POST',headers:{origin:app,'Content-Type':'application/json'},
+      body:JSON.stringify({slug:'sync-store',session_id:randomUUID(),message:'Patingin ng Moonlight Bodysuit in black size M'}),
+    }));
+    expect(result.status).toBe(200);
+    expect((await result.json()).product_cards).toEqual([{name:'Moonlight Bodysuit',url:productUrl,photo:{url:productPhoto}}]);
+    expect(fixture.input.catalog_snapshot.product_count).toBe(9);
+    expect(fixture.input.evidence.some((entry:any)=>entry.text.includes('sales@studio-one.com'))).toBe(true);
+  });
+
+  it('keeps the published catalog after a partial scheduled run and publishes the next complete refresh',async()=>{
+    const first=await firstPublished();
+    const sql=fixture.sql;
+    const due=()=>sql`UPDATE business_sync_settings SET next_run_at=now()-interval '1 minute' WHERE business_id=${businessId}`;
+    await due();
+    fixture.pages.set('/products/legacy-code',{status:503});
+    await syncFunction(new Request(app+'/.netlify/functions/business-sync',{method:'POST',
+      headers:{Authorization:`Bearer ${process.env.REMINDER_CRON_SECRET}`}}));
+    const partial=await state();
+    expect(partial.run).toMatchObject({status:'review',unavailable:1});
+    expect(partial.published.catalog_at).toBe(first.published.catalog_at);
+    expect((await readSyncedBusinessData(businessId,'Moonlight',[]))?.products[0].variants?.[0]?.price?.amount).toBe(900);
+    await action('discard',{run_id:partial.run?.id});
+    await due();
+    fixture.pages.set('/products/legacy-code',{body:item('Moonlight Bodysuit',1100)});
+    await runBusinessSync();
+    expect((await state()).run?.status).toBe('published');
+    expect((await readSyncedBusinessData(businessId,'Moonlight',[]))?.products[0].variants?.[0]?.price?.amount).toBe(1100);
+    const old=(await sql`SELECT count(*)::int AS total FROM business_sync_products WHERE business_id=${businessId}`)[0].total;
+    expect(old).toBe(9);
+  });
+
+  it('stages CSV variants for review without replacing the published site pages',async()=>{
+    await firstPublished();
+    const form=new FormData();
+    form.set('file',new File([
+      'name,product_url,description,sku,size,color,price,currency,stock,image_url\n'+
+      'Archive Tee,https://studio-one.com/products/archive?variant=1,"Soft, cool fabric",TEE-M,M,Black,550,PHP,in_stock,https://studio-one.com/media/tee.jpg\n'+
+      'Archive Tee,https://studio-one.com/products/archive?variant=2,,TEE-L,L,White,570,PHP,out_of_stock,',
+    ],'catalog.csv',{type:'text/csv'}));
+    const result=await ownerSync.POST(request('POST',form));
+    const staged=await result.json() as SyncState;
+    expect(result.status,JSON.stringify(staged)).toBe(201);
+    expect(staged.review?.products[0].variants).toHaveLength(2);
+    expect(staged.published.product_count).toBe(9);
+    await action('publish',{run_id:staged.run?.id,confirmed:true});
+    const catalog=await readSyncedBusinessData(businessId,'TEE-L',[]);
+    expect(catalog?.products[0]).toMatchObject({name:'Archive Tee',variants:[{sku:'TEE-M',size:'M',color:'Black',stock:'in_stock'},{sku:'TEE-L',size:'L',color:'White',stock:'out_of_stock'}]});
+    expect(catalog?.knowledge?.some(page=>page.url===host+'/contact')).toBe(true);
+    expect(catalog?.catalog?.product_count).toBe(1);
+  });
+
+  it('rejects cross-tenant requests and a background invocation without its server secret',async()=>{
+    expect((await ownerSync.GET(request('GET',undefined,{slug:'other-store'}))).status).toBe(403);
+    expect((await ownerSync.POST(request('POST',{action:'start'},{origin:'https://outside.com'}))).status).toBe(403);
+    await action('configure',{url:host,frequency:'manual'});
+    await action('start',{},202);
+    await syncFunction(new Request(app+'/.netlify/functions/business-sync',{method:'POST'}));
+    expect((await state()).run?.status).toBe('queued');
+    expect(fixture.calls).toHaveLength(0);
+  });
+
+  it('resumes an interrupted scan from the saved page and respects the worker lease',async()=>{
+    await action('configure',{url:host,frequency:'manual'});
+    const start=await action('start',{},202);
+    const runId=start.run!.id,sql=fixture.sql,worker=randomUUID();
+    await sql`INSERT INTO business_sync_worker(singleton,token,expires_at) VALUES(true,${worker},now()+interval '2 minutes')`;
+    expect((await runBusinessSync()).worked).toBe(false);
+    await sql`UPDATE business_sync_worker SET expires_at=now()-interval '1 second'`;
+    await sql`UPDATE business_sync_runs SET status='running',worker_token=${worker} WHERE id=${runId}`;
+    await sql`INSERT INTO business_sync_pages(business_id,run_id,url,kind,priority,status,business_page)
+      VALUES(${businessId},${runId},${host+'/'},'home',100,'read',${JSON.stringify({
+        url:host+'/',title:'Studio One',text:'Published studio training clothes and activewear.',
+      })}::jsonb)`;
+    await sql`INSERT INTO business_sync_pages(business_id,run_id,url,kind,priority) VALUES(${businessId},${runId},${productUrl},'product',60)`;
+    expect((await runBusinessSync()).worked).toBe(true);
+    expect(fixture.calls).not.toContain(host+'/');
+    expect((await state()).run).toMatchObject({status:'review',checked:2,product_count:1});
+  });
+
+  it('uses calendar intervals for all schedule choices in the business timezone',async()=>{
+    const sql=fixture.sql;
+    const rows=await sql`SELECT frequency,halodesk_sync_next(frequency,'Asia/Manila','2026-01-31 04:00:00+00') AS next_run
+      FROM unnest(ARRAY['manual','daily','every_other_day','weekly','monthly']) AS cadence(frequency)`;
+    expect(rows.map((row:any)=>row.next_run?.toISOString()??null)).toEqual([
+      null,'2026-02-01T04:00:00.000Z','2026-02-02T04:00:00.000Z','2026-02-07T04:00:00.000Z','2026-02-28T04:00:00.000Z',
+    ]);
+  });
+});

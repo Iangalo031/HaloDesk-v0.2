@@ -1,0 +1,35 @@
+import type {PreviewProduct} from './preview-catalog';
+
+export const syncFrequencies = {
+  manual: 'Manual',
+  daily: 'Daily',
+  every_other_day: 'Every other day',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+} as const;
+export type SyncFrequency = keyof typeof syncFrequencies;
+export const syncCatalogLimit = 2_000;
+export const syncPageLimit = 2_200;
+export const syncCsvLimitBytes = 2_000_000;
+export const syncReviewPageSize = 20;
+export const syncCsvHeaders = 'name,product_url,description,category,sku,size,color,price,currency,stock,image_url';
+
+export type SyncProduct = PreviewProduct;
+
+export type SyncState = {
+  settings: {website_url: string; frequency: SyncFrequency; next_run_at: string | null; approved: boolean} | null;
+  run: {
+    id: string;
+    source: 'website' | 'csv';
+    status: 'queued' | 'running' | 'review' | 'published' | 'failed' | 'discarded';
+    discovered: number;
+    checked: number;
+    unavailable: number;
+    limited: boolean;
+    product_count: number;
+    error: string | null;
+  } | null;
+  published: {website_at: string | null; catalog_at: string | null; product_count: number; limited: boolean};
+  review: {products: SyncProduct[]; pages: {url: string; title: string; excerpt: string}[]} | null;
+  local_worker: boolean;
+};

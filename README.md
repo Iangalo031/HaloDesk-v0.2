@@ -1,4 +1,8 @@
-> **Current v0.9.2.** See [UPGRADE-v0.9.2.md](UPGRADE-v0.9.2.md) to open Test mode from the website preview.
+> **Current v0.9.4.** See [UPGRADE-v0.9.4.md](UPGRADE-v0.9.4.md) to enable and test Sync Business Data.
+
+> **v0.9.3.** See [UPGRADE-v0.9.3.md](UPGRADE-v0.9.3.md) to test catalog links and product photos.
+
+> **v0.9.2.** See [UPGRADE-v0.9.2.md](UPGRADE-v0.9.2.md) to open Test mode from the website preview.
 
 > **v0.9.1.** See [UPGRADE-v0.9.1.md](UPGRADE-v0.9.1.md) for owner testing and preview limits.
 

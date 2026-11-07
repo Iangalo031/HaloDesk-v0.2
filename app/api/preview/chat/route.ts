@@ -39,7 +39,7 @@ export async function POST(req:Request){
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
   const catalog=session.draft.products??[];
-  const productCards=catalog.some(product=>!!product.url);
+  const productCards=catalog.length>0;
   const websiteFacts=session.draft.websiteFacts;
   const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messageForConversation(content):content}));
   const passages=websitePassages(session.draft.websiteKnowledge??[],message,history.map(turn=>turn.content));

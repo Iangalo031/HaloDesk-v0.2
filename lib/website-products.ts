@@ -44,6 +44,24 @@ export function responsivePhotos(srcset: string | undefined, page: URL) {
     .sort((a, b) => a.width - b.width);
 }
 
+export function readProductPhoto(
+  image: {attr(name: string): string | undefined},
+  page: URL,
+  known?: ProductPhotoAsset,
+): ProductPhotoAsset | undefined {
+  if (['width', 'height'].some(attr => {
+    const size = Number(image.attr(attr));
+    return size > 0 && size < 16;
+  })) return;
+  const responsive = responsivePhotos(image.attr('data-srcset') || image.attr('srcset'), page);
+  const primary = resolvePhoto(image.attr('data-src'), page) ?? resolvePhoto(image.attr('src'), page);
+  if (known && primary !== known.url && !responsive.some(candidate => candidate.url === known.url)) return;
+  const url = known?.url ?? primary ?? responsive.at(-1)?.url;
+  if (!url) return;
+  const thumbnailUrl = known?.thumbnailUrl ?? responsive.find(candidate => candidate.width >= 160 && candidate.width <= 360)?.url;
+  return {url, ...(thumbnailUrl && thumbnailUrl !== url ? {thumbnailUrl} : {})};
+}
+
 function isCurrent(end: unknown, checkedAt: string) {
   if (end == null) return true;
   if (typeof end !== 'string' || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(end)) return false;
@@ -67,6 +85,7 @@ function listedPrice(offer: Record<string, unknown>, checkedAt: string) {
 
 function readVariant(item: Record<string, unknown>, page: URL, source: WebsiteObservation): PreviewVariant | null {
   if (!hasType(item, 'Product')) return null;
+  const sku = text(item.sku, 64);
   const size = text(item.size, 40) || text(asRecord(item.size).name, 40) || null;
   const color = text(item.color, 50) || null;
   const offers = asList(item.offers).slice(0, 20).map(asRecord).filter(offer => hasType(offer, 'Offer'));
@@ -75,8 +94,9 @@ function readVariant(item: Record<string, unknown>, page: URL, source: WebsiteOb
   const price = firstPrice && prices.every(value => value?.amount === firstPrice.amount && value.currency === firstPrice.currency) ? firstPrice : null;
   const stock = offers.map(offer => isCurrent(offer.availabilityEnds, source.checkedAt) && hasStarted(offer.availabilityStarts, source.checkedAt) ? stockValues.get(typeName(offer.availability)) ?? null : null);
   const availability = stock.length && stock.every(value => value === stock[0]) ? stock[0] : null;
-  if (!size && !color && !price && !availability) return null;
-  return {size, color, price, stock: availability, url: catalogUrl(item.url, page)?.href ?? (offers.length === 1 ? catalogUrl(offers[0].url, page)?.href ?? null : null), source};
+  if (!size && !color && !price && !availability && !sku) return null;
+  return {size, color, price, stock: availability, url: catalogUrl(item.url, page)?.href ?? (offers.length === 1 ? catalogUrl(offers[0].url, page)?.href ?? null : null), source,
+    ...(sku?{sku}:{})};
 }
 
 // Read product and offer fields together. Flat page text does not prove a size, price or stock combination.
@@ -100,8 +120,10 @@ export function websiteProductData(nodes: unknown[], page: URL, checkedAt: strin
         const variants = (group ? asList(item.hasVariant).slice(0, 24).map(asRecord) : [item])
           .flatMap(value => readVariant(value, page, source) ?? []);
         const photo = itemUrl || catalogKey(heading) === catalogKey(name) ? structuredPhoto(item.image, page) : undefined;
+        const sku = text(item.sku,64);
         products.push({
           name, url: url.href, category: text(item.category, 70), description: text(item.description, 240), variants,
+          ...(sku?{sku}:{}),
           ...(photo ? {photo: {...photo, source}} : {}),
         });
       }
@@ -203,41 +225,32 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
   // page banners and recommendation cards are poor evidence for an item photo.
   const gallerySelector = '[data-product-gallery],[data-product-media],.product-gallery,.product__media-wrapper';
   const relatedSelector = '[data-product-card],.product-card,.related-products,[data-related-products],[data-recommendations],aside';
+  const nameKey = catalogKey(name);
   const gallery = scope.find('img').slice(0, 80).toArray().filter(node => {
     const image = $(node);
-    if (image.closest(relatedSelector).length || ['width', 'height'].some(attr => {
-      const size = Number(image.attr(attr));
-      return size > 0 && size < 16;
-    })) return false;
+    if (image.closest(relatedSelector).length) return false;
     const link = catalogUrl(image.closest('a[href]').attr('href'), page);
     if (link && isProductUrl(link) && productUrlKey(link.href, page) !== pageKey) return false;
-    return catalogKey(image.attr('alt') ?? '') === catalogKey(name) || image.closest(gallerySelector).length > 0;
+    const alt = catalogKey(image.attr('alt') ?? '');
+    return alt === nameKey || alt.startsWith(nameKey+' in ') || image.closest(gallerySelector).length > 0;
   });
   let photo = structuredProduct?.photo;
   for (const node of gallery) {
-    const image = $(node);
-    const responsive = responsivePhotos(image.attr('data-srcset') || image.attr('srcset'), page);
-    const primary = resolvePhoto(image.attr('data-src'), page) ?? resolvePhoto(image.attr('src'), page);
-    const structuredUrl = photo?.url;
-    if (structuredUrl && primary !== structuredUrl && !responsive.some(candidate => candidate.url === structuredUrl)) continue;
-    const full = structuredUrl ?? primary ?? responsive.at(-1)?.url;
-    if (!full) continue;
-    const smaller = responsive.find(candidate => candidate.width >= 160 && candidate.width <= 360);
-    const thumbnailUrl = photo?.thumbnailUrl ?? smaller?.url;
-    photo = {
-      url: full,
-      ...(thumbnailUrl && thumbnailUrl !== full ? {thumbnailUrl} : {}),
-      source: {url: url.href, checkedAt},
-    };
+    const asset = readProductPhoto($(node), page, photo);
+    if (!asset) continue;
+    photo = {...asset, source: {url: url.href, checkedAt}};
     break;
   }
   if (!structuredProduct && !sizes.length && !colors.length && !chartVisible && !hasPurchaseControl && !photo) return null;
+  const description = structuredProduct?.description ||
+    text(scope.find('[itemprop="description"],[data-product-description],.product-description').first().text(),240);
 
   return {
     name,
     url: url.href,
     category: structuredProduct?.category ?? '',
-    description: structuredProduct?.description ?? '',
+    description,
+    ...(structuredProduct?.sku ? {sku:structuredProduct.sku} : {}),
     ...(structuredProduct?.variants?.length ? {variants: structuredProduct.variants} : {}),
     ...(photo ? {photo} : {}),
     details: {

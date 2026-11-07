@@ -196,13 +196,47 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   expect(products.find(p=>p.name==='Steel Bottle')?.photo).toBeUndefined();
   expect(source.calls.every(call=>!/(?:\/media\/|\.jpg$|\.webp$|media\.studio-one)/.test(call.url))).toBe(true);
  });
+ it('keeps the exact page and variant-labelled image from a listing beyond the detail crawl budget',async()=>{
+  const root='https://studio-one.com',path='/products/legacy-slug';
+  const media='/api/storefront-media/product/legacy-slug/main?v=abc';
+  const earlier=Array.from({length:7},(_,index)=>`<a href="/products/gear-${index}">Training gear ${index}</a>`).join('');
+  source.pages.set('/',{body:`<main><p>Our training collection includes sets and one-piece activewear for studio and gym sessions.</p>
+   ${earlier}
+   <article class="product-card">
+    <a href="${path}" aria-label="View Studio Bodysuit">
+     <img src="/other.jpg" alt="Trail Bodysuit in Black">
+     <img src="/pixel.png" width="1" alt="Studio Bodysuit in Black">
+     <img src="${media.replace('main','hidden')}" hidden alt="Studio Bodysuit in Black">
+     <img src="/placeholder.svg" data-src="${media}" alt="Studio Bodysuit in Black"
+      srcset="/media/bodysuit-small.webp 240w, ${media} 1000w">
+    </a>
+    <h3><a href="${path}">Studio Bodysuit</a></h3><p>One-piece activewear with mid-thigh shorts.</p>
+   </article>
+   <a href="/products/unread-link">Unverified Alias</a>
+   <article class="product-card">
+    <a href="/products/legacy-top"><img src="/other.jpg" alt="Different Top"><h3>Studio Top</h3></a>
+   </article>
+  </main>`});
+  const scan=await extractWebsite(root,{includeCatalog:true});
+  const alias={name:'Unverified Alias',category:'',description:'',url:null};
+  const products=matchWebsiteProducts([alias],scan.productLinks,scan.source,scan.text,scan.products);
+  expect(products.find(product=>product.name==='Studio Bodysuit')).toMatchObject({
+   url:root+path,
+   photo:{url:root+media,thumbnailUrl:root+'/media/bodysuit-small.webp',source:{url:root+'/',checkedAt:expect.any(String)}},
+  });
+  expect(products.find(product=>product.name==='Studio Top')).toMatchObject({url:root+'/products/legacy-top'});
+  expect(products.find(product=>product.name==='Studio Top')?.photo).toBeUndefined();
+  expect(products.find(product=>product.name===alias.name)?.url).toBeNull();
+  expect(scan.coverage.pages.filter(page=>page.kind==='product')).toHaveLength(6);
+  expect(source.calls.some(call=>call.url===root+path||call.url.startsWith(root+'/api/'))).toBe(false);
+ });
  it('keeps public size controls, guide measurements and product-level offers separate',async()=>{
   const root='https://studio-one.com';
   source.pages.set('/robots.txt',{body:'User-agent: *\nDisallow: /products/private'});
   source.pages.set('/',{body:`<main><p>Our shop offers everyday apparel for training and travel. Compare the sizes and colors on each of our product pages.</p>
    <a href="/products/old-item-slug"><h3>Summit Shorts</h3></a>
    <a href="/products/guide-top"><h3>Guide Top</h3></a>
-   <a href="/products/water-bottle"><h3>Old Jacket</h3></a>
+   <article class="product-card"><a href="/products/water-bottle"><h3>Old Jacket</h3><img src="/old-jacket.jpg" alt="Old Jacket"></a></article>
    <a href="/products/missing"><h3>Missing</h3></a><a href="/products/private"><h3>Private</h3></a></main>`});
   source.pages.set('/products/old-item-slug',{body:`<main><h1>Summit Shorts</h1>
    <fieldset><legend>Size: S</legend><button type="button" aria-pressed="true">S</button><button type="button">M</button><button type="button" disabled>L</button><button type="button" hidden>XXL</button></fieldset>
@@ -226,6 +260,7 @@ describe('public crawler with controlled HTTP/DNS',()=>{
   expect(products.find(product=>product.name==='Guide Top')?.details?.sizeChart?.measurements)
    .toBe('Size guide (cm)\nBody measurements in centimeters.\nSize | Chest\nM | 88–94');
   expect(products.find(product=>product.name==='Old Jacket')?.url).toBeNull();
+  expect(products.find(product=>product.name==='Old Jacket')?.photo).toBeUndefined();
   expect(products.find(product=>product.name==='Water Bottle')).toMatchObject({url:root+'/products/water-bottle',details:{sizes:[]}});
   expect(scan.coverage.pages).toEqual(expect.arrayContaining([
    {url:root+'/products/old-item-slug',kind:'product',status:'read'},
