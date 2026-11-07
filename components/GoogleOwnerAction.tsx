@@ -1,3 +1,4 @@
+import ProviderIcon from './ProviderIcon';
 const messages: Record<string, string> = {
   setup: 'Google sign-in needs server setup. Use an existing owner login for now.',
   denied: 'Google sign-in was canceled. You can try again.',
@@ -17,6 +18,6 @@ export function GoogleOwnerMessage({status}: {status?: string}) {
 export function GoogleOwnerAction({link = false}: {link?: boolean}) {
   return <form action="/api/auth/google/start" method="post" className="facebook-login-form">
     <input type="hidden" name="intent" value={link ? 'link' : 'login'}/>
-    <button type="submit" className="btn btn-secondary">{link ? 'Link Google account' : 'Continue with Google'}</button>
+    <button type="submit" className="btn btn-secondary"><ProviderIcon provider="google"/>{link ? 'Link Google account' : 'Continue with Google'}</button>
   </form>;
 }

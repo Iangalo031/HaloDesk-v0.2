@@ -1,0 +1,11 @@
+export type SocialSignInSettings={googleEnabled:boolean;facebookEnabled:boolean;signupEnabled:boolean};
+// Local vector marks keep provider buttons recognizable without loading an SDK or tracking image.
+export const providerIcons={
+ google:'<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.9-1.75 2.98-4.33 2.98-7.36Z"/><path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.41l-3.24-2.51c-.9.6-2.04.96-3.38.96-2.6 0-4.8-1.76-5.59-4.12H3.07v2.59A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.41 13.92A6 6 0 0 1 6.1 12c0-.67.11-1.32.31-1.92V7.49H3.07A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.51l3.34-2.59Z"/><path fill="#EA4335" d="M12 5.96c1.47 0 2.79.51 3.82 1.51l2.87-2.87A9.6 9.6 0 0 0 12 2a10 10 0 0 0-8.93 5.49l3.34 2.59A6 6 0 0 1 12 5.96Z"/></svg>',
+ facebook:'<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#0866FF"/><path fill="#fff" d="M13.5 23v-8.2h2.8l.43-3.2H13.5V9.55c0-.93.26-1.56 1.6-1.56h1.71V5.12A23 23 0 0 0 14.32 5c-2.46 0-4.14 1.5-4.14 4.26v2.34H7.4v3.2h2.78V23Z"/></svg>',
+} as const;
+
+export function landingSocialSignIn({googleEnabled,facebookEnabled,signupEnabled}:SocialSignInSettings){
+ const button=(provider:'google'|'facebook',enabled:boolean)=>`<form action="/api/auth/${provider}/start" method="post" class="landing-social-form"><input type="hidden" name="intent" value="login"/><button type="submit" class="landing-social-button"${enabled?'':` disabled title="${provider==='google'?'Google':'Facebook'} sign-in is not available yet"`}>${providerIcons[provider]}<span>Continue with ${provider==='google'?'Google':'Facebook'}</span></button></form>`;
+ return `<section class="landing-account" aria-labelledby="landingAccountTitle"><p id="landingAccountTitle">Save your AI. Connect your business.</p><div class="landing-social-buttons">${button('google',googleEnabled)}${button('facebook',facebookEnabled)}</div><p class="landing-account-caption">${signupEnabled?'Your account is created on your first sign-in. No separate registration.':'Sign in to your HaloDesk owner account.'} <a href="/owner/login">Use email instead ↗</a></p></section>`;
+}

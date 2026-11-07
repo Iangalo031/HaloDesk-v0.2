@@ -2,6 +2,7 @@
 import {useState} from 'react';
 import {useRouter} from 'next/navigation';
 import Link from 'next/link';
+import ProviderIcon from './ProviderIcon';
 import {GoogleOwnerAction, GoogleOwnerMessage} from './GoogleOwnerAction';
 export default function OwnerLogin({googleEnabled = false, facebookEnabled=false, signupEnabled=false, googleStatus}: {googleEnabled?: boolean; facebookEnabled?:boolean; signupEnabled?:boolean; googleStatus?: string}){
  const router=useRouter(),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -13,7 +14,7 @@ export default function OwnerLogin({googleEnabled = false, facebookEnabled=false
  return <section className="login-card"><Link href="/" className="brand center-brand"><span className="brand-mark">✳</span> HaloDesk <span className="brand-mini">AI</span></Link><div className="eyebrow">BUSINESS OWNER PORTAL</div><h1>{signupEnabled?'Your business, connected.':'Welcome back.'}</h1><p>{signupEnabled?'Sign in or create your account. Try your AI receptionist in one business workspace.':'Sign in to manage your own business, receptionist and bookings.'}</p>
   <GoogleOwnerMessage status={googleStatus}/>
   {googleEnabled && <GoogleOwnerAction/>}
-  {facebookEnabled&&<form action="/api/auth/facebook/start" method="post" className="facebook-login-form"><input type="hidden" name="intent" value="login"/><button type="submit" className="btn btn-secondary">Continue with Facebook</button><small>Choose the business accounts to connect after signing in.</small></form>}
+  {facebookEnabled&&<form action="/api/auth/facebook/start" method="post" className="facebook-login-form"><input type="hidden" name="intent" value="login"/><button type="submit" className="btn btn-secondary"><ProviderIcon provider="facebook"/>Continue with Facebook</button><small>Choose the business accounts to connect after signing in.</small></form>}
   {googleEnabled&&<p className="login-back">Use your Gmail or Google Workspace account with Google sign-in.</p>}
   <div className="facebook-login-divider">Or use your existing owner login</div>
   <form onSubmit={login}><label htmlFor="owner-email">Email address</label><input id="owner-email" type="email" autoComplete="username" value={email} maxLength={254} required onChange={e=>setEmail(e.target.value)} placeholder="you@business.com"/>

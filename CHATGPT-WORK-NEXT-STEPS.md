@@ -1,3 +1,5 @@
+> **Current handoff: HaloDesk v0.9.6.** Landing-page Sign in and direct Google/Facebook buttons are implemented, with provider icons also on the owner login page. Start free goes to the account flow. Configuration is documented in UPGRADE-v0.9.6.md; v0.9.5 remains the required database/OAuth/channel foundation. No new migration. Keep the approved purple hero and existing website/file previews. Live OAuth still needs the operator's configured provider apps and real-account acceptance test.
+
 > **Current handoff: HaloDesk v0.9.5.** OAuth onboarding and channel messaging are implemented in source; follow UPGRADE-v0.9.5.md for the migration, environment variables, provider app setup and real-account acceptance test. Do not describe live Google/Meta approval or delivery as verified until that test passes. The model and approved v12.6 landing remain preserved. Sync Business Data from v0.9.4 is included. The user's requested admin usage/storage monitoring is still a follow-up; it was not added in this OAuth update.
 
 > Historical handoff/merge notes. For the current v0.5 implementation and setup, read README.md and DEVELOPMENT-REPORT.md.

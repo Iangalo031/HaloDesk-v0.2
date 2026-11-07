@@ -20,6 +20,33 @@ it('queues an early website submission until both interaction scripts load, then
  expect(submitted).toHaveBeenCalledTimes(1);expect((document.getElementById('businessUrl') as HTMLInputElement).value).toBe('https://facebook.com/Business');
 });
 
+it('shows direct social sign-in on the landing page and permits OAuth before preview scripts load',async()=>{
+ await act(async()=>root.render(<HaloDeskLanding googleEnabled facebookEnabled signupEnabled/>));
+ const nav=document.querySelector('#hd-marketing .nav')!;
+ expect(nav.querySelector<HTMLAnchorElement>('.nav-sign-in')?.getAttribute('href')).toBe('/owner/login');
+ expect(nav.querySelector<HTMLAnchorElement>('.nav-start-free')?.getAttribute('href')).toBe('/owner/login');
+ expect(document.querySelector<HTMLAnchorElement>('#pricing a.plan-button')?.getAttribute('href')).toBe('/owner/login');
+ expect(document.querySelector('#hd-marketing .landing-account')?.textContent).toContain('No separate registration.');
+ for(const provider of ['google','facebook']){
+  const form=document.querySelector<HTMLFormElement>(`.landing-account form[action="/api/auth/${provider}/start"]`)!;
+  expect(form.method).toBe('post');expect(form.querySelector<HTMLInputElement>('input[name=intent]')?.value).toBe('login');
+  expect(form.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');expect(form.querySelector('button')?.disabled).toBe(false);
+  const submit=vi.fn((event:Event)=>event.preventDefault());form.addEventListener('submit',submit);
+  await act(async()=>form.requestSubmit());expect(submit).toHaveBeenCalledOnce();
+ }
+ expect(document.getElementById('formError')?.textContent).not.toBe('Preparing HaloDesk…');
+});
+
+it('disables unavailable providers while preserving visible icons, labels, and email sign-in',async()=>{
+ await act(async()=>root.render(<HaloDeskLanding/>));
+ const area=document.querySelector('.landing-account')!;
+ expect([...area.querySelectorAll('button')].every(button=>button.disabled)).toBe(true);
+ expect(area.querySelectorAll('svg')).toHaveLength(2);
+ expect(area.textContent).toContain('Continue with Google');expect(area.textContent).toContain('Continue with Facebook');
+ expect(area.querySelector('a')?.getAttribute('href')).toBe('/owner/login');
+ expect(document.querySelector('.nav-sign-in')?.textContent).toBe('Sign in');
+});
+
 it('also prevents a native reload before React has hydrated, while ignoring owner login forms',async()=>{
  const {createRequire}=await import('node:module'),{JSDOM}=createRequire(import.meta.url)('jsdom');
  const {marketingBootstrap}=await import('@/lib/marketing-boot');

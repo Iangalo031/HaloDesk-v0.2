@@ -1,4 +1,6 @@
-> **Current v0.9.5.** See [UPGRADE-v0.9.5.md](UPGRADE-v0.9.5.md) for Google/Facebook signup, trial workspaces, and Messenger/Instagram/WhatsApp connections. This upgrade requires the new database migration before deployment.
+> **Current v0.9.6.** Landing-page Sign in and Google/Facebook buttons now use the existing OAuth flow. Start with [UPGRADE-v0.9.6.md](UPGRADE-v0.9.6.md).
+
+> **v0.9.5.** See [UPGRADE-v0.9.5.md](UPGRADE-v0.9.5.md) for Google/Facebook signup, trial workspaces, and Messenger/Instagram/WhatsApp connections. This upgrade requires the new database migration before deployment.
 
 > **v0.9.4.** See [UPGRADE-v0.9.4.md](UPGRADE-v0.9.4.md) to enable and test Sync Business Data.
 

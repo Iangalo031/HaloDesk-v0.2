@@ -596,3 +596,20 @@ body:has(#hd-marketing){background:radial-gradient(ellipse at 75% 4%,#e2d9ff 0%,
 /* v0.5.2: registered to the original contain-sized artwork, inside its floating host. */
 #hd-marketing .hd-brain-circuit{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 @media(prefers-reduced-motion:reduce){#hd-marketing .hd-brain-circuit{display:none}}
+
+/* v0.9.6: visible account entry and native social sign-in. */
+#hd-marketing .nav-sign-in{font-size:13px;font-weight:700;white-space:nowrap;padding:9px 0}
+#hd-marketing .nav-sign-in:hover{color:var(--purple)}
+#hd-marketing .landing-account{max-width:510px;margin:22px 0 0;padding-top:19px;border-top:1px solid #ddd4f1}
+#hd-marketing .landing-account>p:first-child{margin:0 0 10px;font-size:12px;font-weight:650;color:#51446f}
+#hd-marketing .landing-social-buttons{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+#hd-marketing .landing-social-form{margin:0;min-width:0}
+#hd-marketing .landing-social-button{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:43px;padding:9px 10px;background:rgba(255,255,255,.94);border:1px solid #dcd3ef;border-radius:11px;color:#3d3355;font-size:11px;font-weight:650;box-shadow:0 3px 8px #432d7106;transition:border-color .2s,box-shadow .2s}
+#hd-marketing .landing-social-button svg{flex:none}
+#hd-marketing .landing-social-button:hover:not(:disabled){border-color:#a88cdc;box-shadow:0 4px 12px #7153bb18}
+#hd-marketing .landing-social-button:disabled{opacity:.5;cursor:default}
+#hd-marketing .landing-account-caption{margin:9px 0 0;color:#81748f;font-size:10px;line-height:1.65}
+#hd-marketing .landing-account-caption a{color:#6440bb;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+#hd-marketing a.plan-button{display:flex;align-items:center;justify-content:space-between}
+@media(max-width:570px){#hd-marketing .nav-actions{gap:12px}#hd-marketing .nav{gap:12px}#hd-marketing .nav-sign-in{font-size:12px}}
+@media(max-width:420px){#hd-marketing .nav-start-free{display:none}#hd-marketing .landing-social-buttons{grid-template-columns:1fr}#hd-marketing .landing-social-button{font-size:12px}#hd-marketing .landing-account{margin-top:19px}}

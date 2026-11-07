@@ -21,9 +21,9 @@ export async function POST(request: Request) {
     const form = await (await boundedRequest(request, 8000)).formData();
     const intent = form.get('intent');
     const owner = await getOwner();
+    if(intent==='login'&&owner)return NextResponse.redirect(new URL(owner.force_password_change?'/owner/change-password':'/owner',config.origin),{status:303,headers:noStore});
     if ((intent !== 'link' && intent !== 'login') ||
-        (intent === 'link' && (!owner || owner.force_password_change)) ||
-        (intent === 'login' && owner)) {
+        (intent === 'link' && (!owner || owner.force_password_change))) {
       throw new RequestError('Start from the appropriate owner screen.', 400);
     }
     await rateLimit('google-start:' + sourceKey(request), 20);

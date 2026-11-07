@@ -283,6 +283,12 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   const response=await complete(auth);expect(response.headers.get('location')).toBe('https://halodesk.test/owner');expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
   const [owner]=await fixture.sql`SELECT * FROM owner_users WHERE email='public-new@example.com'`;expect(owner.password_hash).toBeNull();expect(await fixture.sql`SELECT 1 FROM business_memberships WHERE owner_user_id=${owner.id}`).toHaveLength(0);
  });
+ it('opens the current workspace for an already signed-in owner without starting another Google flow',async()=>{
+  fixture.cookies.set(OWNER_COOKIE,await makeOwnerToken(localOwner));
+  const response=await startGoogle(new Request('https://halodesk.test/api/auth/google/start',{method:'POST',headers:{origin:'https://halodesk.test'},body:new URLSearchParams({intent:'login'})}));
+  expect(response.headers.get('location')).toBe('https://halodesk.test/owner');
+  expect(response.cookies.get(GOOGLE_FLOW_COOKIE)).toBeUndefined();
+ });
  it('requires the same current owner session before linking a Google identity',async()=>{
   fixture.cookies.set(OWNER_COOKIE,await makeOwnerToken(localOwner));
   const abandoned=await googleFlow('link');
