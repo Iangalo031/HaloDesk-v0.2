@@ -10,7 +10,7 @@ export async function GET(req:Request){
  if(!access)return NextResponse.json({error:'Not authorized.'},{status:403});
  try{
   const sql=db();const rows=await sql`SELECT latest.session_id,latest.id AS last_id,latest.role AS last_role,latest.content AS preview,
-    latest.created_at AS latest_at,COALESCE(ctrl.mode,'ai') AS mode,COALESCE(seen.last_seen_id,0) AS last_seen_id,
+    latest.created_at AS latest_at,(SELECT c.provider FROM channel_conversations v JOIN business_channels c ON c.id=v.channel_id WHERE v.business_id=${access.business.id} AND v.session_id=latest.session_id) AS channel,COALESCE(ctrl.mode,'ai') AS mode,COALESCE(seen.last_seen_id,0) AS last_seen_id,
     COALESCE((SELECT count(*)::int FROM messages unread WHERE unread.business_id=${access.business.id}
       AND unread.session_id=latest.session_id AND unread.role='user' AND unread.id>COALESCE(seen.last_seen_id,0)),0)::int AS unread_count,
     (SELECT max(m2.created_at) FROM messages m2 WHERE m2.business_id=${access.business.id} AND m2.session_id=latest.session_id AND m2.role='user') AS last_customer_at

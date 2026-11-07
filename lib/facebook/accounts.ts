@@ -49,10 +49,10 @@ export async function storeFacebookPageAccess(owner:OwnerUser,identityId:string,
  const result=await managedFacebookPages(token),sql=db();
  const userCiphertext=sealFacebookToken(token,owner.id+':user');
  const queries=[
-  sql`INSERT INTO owner_facebook_connections(owner_user_id,identity_id,user_token_encrypted,expires_at)
-   SELECT u.id,i.id,${userCiphertext},${profile.expiresAt.toISOString()} FROM owner_users u JOIN owner_oauth_identities i ON i.owner_user_id=u.id
+  sql`INSERT INTO owner_facebook_connections(owner_user_id,identity_id,user_token_encrypted,expires_at,scopes)
+   SELECT u.id,i.id,${userCiphertext},${profile.expiresAt.toISOString()},${profile.scopes}::text[] FROM owner_users u JOIN owner_oauth_identities i ON i.owner_user_id=u.id
    WHERE u.id=${owner.id} AND u.active=true AND u.token_version=${owner.token_version} AND i.id=${identityId} AND i.revoked_at IS NULL
-   ON CONFLICT(owner_user_id) DO UPDATE SET identity_id=EXCLUDED.identity_id,user_token_encrypted=EXCLUDED.user_token_encrypted,expires_at=EXCLUDED.expires_at,connected_at=now() RETURNING owner_user_id`,
+   ON CONFLICT(owner_user_id) DO UPDATE SET identity_id=EXCLUDED.identity_id,user_token_encrypted=EXCLUDED.user_token_encrypted,expires_at=EXCLUDED.expires_at,scopes=EXCLUDED.scopes,connected_at=now() RETURNING owner_user_id`,
   sql`DELETE FROM owner_facebook_pages WHERE owner_user_id=${owner.id} AND EXISTS(SELECT 1 FROM owner_facebook_connections c WHERE c.owner_user_id=${owner.id} AND c.user_token_encrypted=${userCiphertext})`
  ];
  for(const page of result.pages)queries.push(sql`INSERT INTO owner_facebook_pages(owner_user_id,page_id,name,category,page_token_encrypted,expires_at)
@@ -71,6 +71,7 @@ export async function revokeFacebookSubject(subject:string,eventHash:string){
   affected AS(SELECT owner_user_id FROM owner_oauth_identities WHERE provider='facebook' AND provider_subject=${subject} AND EXISTS(SELECT 1 FROM receipt)),
   sessions AS(UPDATE owner_users SET token_version=token_version+1,updated_at=now() WHERE id IN(SELECT owner_user_id FROM affected) AND id IN(SELECT owner_user_id FROM owner_oauth_identities WHERE provider='facebook' AND provider_subject=${subject} AND revoked_at IS NULL) RETURNING id),
   connections AS(DELETE FROM owner_facebook_connections WHERE owner_user_id IN(SELECT owner_user_id FROM affected) RETURNING owner_user_id),
+  channels AS(DELETE FROM business_channels WHERE connected_owner_id IN(SELECT owner_user_id FROM affected) OR meta_subject=${subject} RETURNING id),
   previews AS(DELETE FROM preview_sessions WHERE facebook_page_id IS NOT NULL AND owner_user_id IN(SELECT owner_user_id FROM affected) RETURNING id),
   flows AS(DELETE FROM facebook_oauth_transactions WHERE owner_user_id IN(SELECT owner_user_id FROM affected) RETURNING state_hash)
   UPDATE owner_oauth_identities SET revoked_at=now() WHERE provider='facebook' AND provider_subject=${subject} AND EXISTS(SELECT 1 FROM receipt)`;

@@ -17,7 +17,7 @@ test('staff booking uses database exclusion constraint and checks blocks',()=>{
  const booking=read('lib/booking.ts');assert.match(booking,/eligibleStaff/);assert.match(booking,/staff_blocks/);assert.match(booking,/23P01/);assert.match(booking,/notifyBooking/);
 });
 test('human takeover bypasses AI calls and routes direct staff replies',()=>{
- const chat=read('app/api/chat/route.ts');assert.match(chat,/mode==='human'/);assert.ok(chat.indexOf("if(controls[0]?.mode==='human')")<chat.indexOf('client.responses.create'));
+ const chat=read('lib/chat-response.ts');assert.match(chat,/mode==='human'/);assert.ok(chat.indexOf("if(controls[0]?.mode==='human')")<chat.indexOf('client.responses.create'));
  const actions=read('app/api/owner/conversations/route.ts');assert.match(actions,/['"]takeover['"]/);assert.match(actions,/['"]release['"]/);assert.match(actions,/['"]staff['"]/);
 });
 test('AI tier editing is platform-admin only; no API credentials exposed',()=>{

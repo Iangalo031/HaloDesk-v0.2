@@ -4,6 +4,7 @@ import {normalizeEmail} from './credentials';
 import {db} from './db';
 import type {OwnerUser} from './owner-auth';
 import {ownerBetaEligible} from './owner-beta';
+import {publicSignupEnabled} from './owner-onboarding';
 import {hashToken, RequestError} from './request-security';
 
 export const GOOGLE_FLOW_COOKIE = 'halodesk_google_flow';
@@ -116,7 +117,7 @@ export async function resolveGoogleOwner(profile: GoogleProfile, flow: GoogleFlo
   }
 
   // The verified email permits beta enrollment. A matching existing email never links an account.
-  if (!ownerBetaEligible(profile.email)) throw new RequestError('Google signup is invite-only.', 403, 'GOOGLE_INVITE');
+  if (!ownerBetaEligible(profile.email) && !(publicSignupEnabled() && profile.email)) throw new RequestError('Google signup is invite-only.', 403, 'GOOGLE_INVITE');
   const id = randomUUID();
   try {
     const [owners] = await sql.transaction([

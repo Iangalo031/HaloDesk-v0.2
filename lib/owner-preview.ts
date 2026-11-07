@@ -3,6 +3,7 @@ import {ownerBetaEligible} from './owner-beta';
 import {ownerPreviewTestEnabled,previewConfiguration} from './preview-config';
 import {rateLimit, RequestError, sourceKey} from './request-security';
 import type {PreviewSession} from './preview-session';
+import {publicSignupEnabled} from './owner-onboarding';
 
 const DAY = 24 * 60 * 60;
 const dailyLimits = {
@@ -20,7 +21,7 @@ export async function previewOwner(allowGuest = false) {
     if (allowGuest) return null;
     throw new RequestError('Sign in to your HaloDesk owner account to analyze this source.', 401, 'PREVIEW_OWNER_REQUIRED');
   }
-  if (!ownerBetaEligible(owner.email)) {
+  if (!ownerBetaEligible(owner.email) && !publicSignupEnabled()) {
     if (allowGuest) return null;
     throw new RequestError('Live analysis is available to invited beta owners. You can still try the example.', 403, 'PREVIEW_BETA_REQUIRED');
   }

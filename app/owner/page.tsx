@@ -7,6 +7,7 @@ import {ownerBetaEligible} from '@/lib/owner-beta';
 import {previewConfiguration} from '@/lib/preview-config';
 import {GoogleOwnerAction, GoogleOwnerMessage} from '@/components/GoogleOwnerAction';
 import OwnerControls from '@/components/OwnerControls';
+import {publicSignupEnabled} from '@/lib/owner-onboarding';
 export const dynamic='force-dynamic';
 export default async function OwnerDashboard({searchParams}: {searchParams: Promise<{google?: string}>}){
   const owner=await getOwner();
@@ -14,16 +15,18 @@ export default async function OwnerDashboard({searchParams}: {searchParams: Prom
   if(owner.force_password_change)redirect('/owner/change-password');
   const sql=db();
   const googleStatus=(await searchParams).google;
-  const showPreview=previewConfiguration().ownerEnabled&&ownerBetaEligible(owner.email);
+  const showPreview=previewConfiguration().ownerEnabled&&(ownerBetaEligible(owner.email)||publicSignupEnabled());
   const linkedGoogle=googleOwnerConfiguration() ? (await sql`SELECT 1 FROM owner_oauth_identities WHERE owner_user_id=${owner.id} AND provider='google' AND revoked_at IS NULL`).length>0 : null;
   const rows=await sql`SELECT b.id,b.slug,b.name,b.category,b.active,
     (SELECT COUNT(*)::int FROM appointments a WHERE a.business_id=b.id AND a.status='confirmed') AS appointments,
     (SELECT COUNT(*)::int FROM messages m WHERE m.business_id=b.id) AS messages
     FROM businesses b JOIN business_memberships x ON x.business_id=b.id
     WHERE x.owner_user_id=${owner.id} AND x.role='owner' AND x.active=true ORDER BY b.name LIMIT 100`;
+  if(!rows.length&&publicSignupEnabled())redirect('/owner/setup');
   return <main className="dashboard-page"><div className="dashboard-wrap"><nav className="navbar"><Link className="brand" href="/"><span className="brand-mark">✳</span> HaloDesk <span className="brand-mini">AI</span></Link><span className="dashboard-role">Business owner portal</span></nav>
     <div className="dash-title"><div><div className="eyebrow">MY BUSINESSES</div><h1>Welcome, {owner.display_name}<span className="gradient-text">.</span></h1><p>Your services, AI receptionist, and appointments — only for your assigned businesses.</p></div><div className="owner-head-actions"><Link className="table-link" href="/owner/facebook">Facebook sign-in &amp; Pages</Link>{owner.password_hash&&<Link className="table-link" href="/owner/change-password">Change password</Link>}<OwnerControls/></div></div>
     <GoogleOwnerMessage status={googleStatus}/>
+    <p><Link className="btn btn-secondary" href="/owner/setup">Set up a trial business →</Link> <small>One workspace · 14 days · 30 AI conversations</small></p>
     {linkedGoogle===false&&<GoogleOwnerAction link/>}
     {showPreview&&<p><Link className="table-link" href="/#businessUrl">Try a website with AI ↗</Link>{' · '}<Link className="table-link" href="/?upload=1">Analyze business files ↗</Link></p>}
     <section className="dash-metrics"><div><span>My businesses</span><strong>{rows.length}</strong><small>Assigned to your account</small></div><div><span>Chat messages</span><strong>{rows.reduce((n,b)=>n+Number(b.messages),0)}</strong><small>All my businesses</small></div><div><span>Confirmed bookings</span><strong>{rows.reduce((n,b)=>n+Number(b.appointments),0)}</strong><small>All my businesses</small></div></section>

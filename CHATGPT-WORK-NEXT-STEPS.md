@@ -1,3 +1,5 @@
+> **Current handoff: HaloDesk v0.9.5.** OAuth onboarding and channel messaging are implemented in source; follow UPGRADE-v0.9.5.md for the migration, environment variables, provider app setup and real-account acceptance test. Do not describe live Google/Meta approval or delivery as verified until that test passes. The model and approved v12.6 landing remain preserved. Sync Business Data from v0.9.4 is included. The user's requested admin usage/storage monitoring is still a follow-up; it was not added in this OAuth update.
+
 > Historical handoff/merge notes. For the current v0.5 implementation and setup, read README.md and DEVELOPMENT-REPORT.md.
 
 # ChatGPT Work — next implementation phase for HaloDesk

@@ -6,7 +6,7 @@ export type FacebookProfile={id:string;name:string;email:string|null;expiresAt:D
 export type FacebookPage={id:string;name:string;category:string;access_token:string};
 const numeric=/^\d{1,40}$/;
 function tokenValue(value:unknown):value is string{return typeof value==='string'&&value.length>=8&&value.length<=8192&&!/[\r\n]/.test(value);}
-async function graph(path:string,token:string|undefined,params:Record<string,string>={},body?:URLSearchParams){
+export async function graph(path:string,token:string|undefined,params:Record<string,string>={},body?:URLSearchParams){
  const config=facebookConfig(),url=new URL(`https://graph.facebook.com/${config.version}/${path}`);
  for(const [key,value] of Object.entries(params))url.searchParams.set(key,value);
  if(token&&!path.endsWith('debug_token'))url.searchParams.set('appsecret_proof',createHmac('sha256',config.appSecret).update(token).digest('hex'));

@@ -23,18 +23,20 @@ export async function POST(req:Request){try{
  const result=await sql`WITH target AS (
    SELECT p.id FROM preview_sessions p JOIN owner_users u ON u.id=p.owner_user_id
    WHERE p.id=${preview.id} AND p.owner_user_id=${owner.id} AND p.reviewed=true AND p.revision=${preview.revision} AND p.expires_at>now() AND p.workspace_business_id IS NULL AND (p.busy_until IS NULL OR p.busy_until<now()) AND u.active=true AND u.token_version=${owner.token_version} FOR UPDATE OF p
+  ), trial AS (
+   INSERT INTO owner_trial_workspaces(owner_user_id,business_id) SELECT ${owner.id},${id} FROM target ON CONFLICT DO NOTHING RETURNING owner_user_id
   ), created AS (
-   INSERT INTO businesses(id,slug,name,category,timezone,open_days,hours_verified) SELECT ${id},${slug},${name},'General services',${timezone},'{}'::smallint[],false FROM target RETURNING id,slug
+   INSERT INTO businesses(id,slug,name,category,timezone,open_days,hours_verified) SELECT ${id},${slug},${name},'General services',${timezone},'{}'::smallint[],false FROM trial RETURNING id,slug
   ), membership AS (
    INSERT INTO business_memberships(owner_user_id,business_id,role) SELECT ${owner.id},id,'owner' FROM created RETURNING business_id
   ), allowance AS (
-   INSERT INTO business_entitlements(business_id,plan,status) SELECT id,'free','active' FROM created RETURNING business_id
+   INSERT INTO business_entitlements(business_id,plan,status,trial_ends_at) SELECT id,'free','trial',now()+interval '14 days' FROM created RETURNING business_id
   ), staged AS (
    INSERT INTO import_jobs(business_id,owner_user_id,filename,draft,questions)
    SELECT id,${owner.id},'Reviewed Facebook Page',${JSON.stringify(draft)}::jsonb,${JSON.stringify(questions)}::jsonb FROM created RETURNING id
   ), marked AS (
    UPDATE preview_sessions p SET workspace_business_id=created.id FROM created,target WHERE p.id=target.id RETURNING p.id
   ) SELECT slug FROM created`;
- if(!result.length)throw new RequestError('This preview changed or already created a workspace. Refresh and try again.',409);
+ if(!result.length)throw new RequestError('Your trial was already created or this preview changed. Open My businesses or refresh your latest review.',409);
  return NextResponse.json({slug:result[0].slug,existing:false},{headers:noStore});
 }catch(e){return apiError(e);}}

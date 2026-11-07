@@ -8,6 +8,7 @@ export function facebookReadiness(env:Record<string,string|undefined>=process.en
  if(!/^[a-f0-9]{64}$/i.test(env.META_TOKEN_ENCRYPTION_KEY||''))issues.push('META_TOKEN_ENCRYPTION_KEY');
  if(env.META_FACEBOOK_CONFIG_ID&&!/^\d{1,40}$/.test(env.META_FACEBOOK_CONFIG_ID))issues.push('META_FACEBOOK_CONFIG_ID');
  if(env.META_FACEBOOK_LOGIN_CONFIG_ID&&!/^\d{1,40}$/.test(env.META_FACEBOOK_LOGIN_CONFIG_ID))issues.push('META_FACEBOOK_LOGIN_CONFIG_ID');
+ if(env.META_FACEBOOK_CHANNEL_CONFIG_ID&&!/^\d{1,40}$/.test(env.META_FACEBOOK_CHANNEL_CONFIG_ID))issues.push('META_FACEBOOK_CHANNEL_CONFIG_ID');
  if(!env.DATABASE_URL?.trim())issues.push('DATABASE_URL');
  if((env.ADMIN_SESSION_SECRET||'').length<32)issues.push('ADMIN_SESSION_SECRET');
  let origin='';

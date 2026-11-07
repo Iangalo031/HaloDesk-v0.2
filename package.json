@@ -1,6 +1,6 @@
 {
   "name": "halodesk-ai",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -12,6 +12,7 @@
     "test:integration": "vitest run",
     "test": "npm run test:security && npm run test:integration",
     "diagnose:preview": "node --experimental-strip-types scripts/diagnose-preview.mjs",
+    "diagnose:channels": "node --import tsx scripts/diagnose-channels.mjs",
     "diagnose:facebook": "node --import tsx scripts/diagnose-facebook.mjs",
     "eval:conversations": "node --import tsx scripts/evaluate-conversations.ts"
   },

@@ -1,3 +1,9 @@
+> **Current v0.9.5: OAuth and business channels.** Start with [UPGRADE-v0.9.5.md](UPGRADE-v0.9.5.md). This release adds public Google enrollment, a single trial workspace per owner, and owner-authorized Messenger/Instagram/WhatsApp connections. It shares the existing grounded AI engine, knowledge, quotas and inbox; it does not change the configured model.
+>
+> Validation on the release source: TypeScript, 40 security tests, 221 integration/UI tests, Next.js production build and standalone channel-worker bundling. Provider responses and AI are mocked in automated tests, with real ephemeral PostgreSQL queries/migrations. No live Google/Meta credentials, production database migration, deployment or native-channel delivery has been verified in this environment. The setup guide contains the required live acceptance test.
+>
+> The reports below are historical.
+
 > Current changes and validation: [RELIABILITY-v0.8.3.md](RELIABILITY-v0.8.3.md). The report below is historical.
 
 # HaloDesk development report — 5 November 2026

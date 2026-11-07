@@ -19,6 +19,7 @@ export async function GET(req:Request){try{
 export async function DELETE(req:Request){try{
  requireSameOrigin(req);const owner=await facebookOwner(),sql=db();
  await sql.transaction([
+  sql`DELETE FROM business_channels WHERE connected_owner_id=${owner.id} AND provider IN ('messenger','instagram')`,
   sql`DELETE FROM owner_facebook_connections WHERE owner_user_id=${owner.id}`,
   sql`DELETE FROM preview_sessions WHERE owner_user_id=${owner.id} AND facebook_page_id IS NOT NULL`,
   sql`DELETE FROM facebook_oauth_transactions WHERE owner_user_id=${owner.id}`

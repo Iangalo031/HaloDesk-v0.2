@@ -104,7 +104,7 @@ beforeAll(async()=>{
   process.env.OPENAI_API_KEY='test-only';
   process.env.REMINDER_CRON_SECRET='test-background-worker-secret-for-sync-only';
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql']) {
+  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql']) {
     await pg.exec(readFileSync('db/'+name,'utf8'));
   }
   const query=(strings:TemplateStringsArray,...values:any[])=>{

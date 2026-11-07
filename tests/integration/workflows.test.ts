@@ -63,7 +63,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.8.4.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -663,19 +663,19 @@ describe('booking, human takeover and summaries',()=>{
  it('uses actual staff hours and prevents overlapping concurrent appointments',async()=>{
   const date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;
   await fixture.sql`UPDATE businesses SET open_days=ARRAY[1,2,3,4,5,6,7]::smallint[] WHERE id=${business.id}`;business.open_days=[1,2,3,4,5,6,7];
-  const staff=(await fixture.sql`SELECT id FROM staff_members WHERE business_id=${business.id} LIMIT 1`)[0];const weekday=DateTime.fromISO(date).weekday;
+  const staff=(await fixture.sql`SELECT id,name FROM staff_members WHERE business_id=${business.id} AND name='General' LIMIT 1`)[0];const weekday=DateTime.fromISO(date).weekday;
   await fixture.sql`INSERT INTO staff_hours(business_id,staff_id,weekday,start_time,end_time) VALUES(${business.id},${staff.id},${weekday},'09:00','17:00') ON CONFLICT(staff_id,weekday) DO UPDATE SET start_time='09:00',end_time='17:00'`;
-  const values={service_name:'Consultation',date,start_time:'10:00',customer_name:'Test Customer',customer_phone:'09123456789',customer_email:null};
+  const values={service_name:'Consultation',staff_name:staff.name,date,start_time:'10:00',customer_name:'Test Customer',customer_phone:'09123456789',customer_email:null};
   const attempts=await Promise.all([createBooking(business,values),createBooking(business,values)]);expect(attempts.filter(r=>r.success)).toHaveLength(1);
-  const slots=await availableSlots(business,date,'Consultation');expect(slots.available_times).not.toContain('10:00');
+  const slots=await availableSlots(business,date,'Consultation',staff.name);expect(slots.available_times).not.toContain('10:00');
  });
  it('reschedules and cancels appointments while restoring actual availability',async()=>{
-  const row=(await fixture.sql`SELECT id FROM appointments WHERE business_id=${business.id} AND status='confirmed' LIMIT 1`)[0];
+  const row=(await fixture.sql`SELECT a.id,s.name AS staff_name FROM appointments a JOIN staff_members s ON s.id=a.staff_id WHERE a.business_id=${business.id} AND a.status='confirmed' AND a.customer_name='Test Customer' ORDER BY a.id LIMIT 1`)[0];
   const date=DateTime.now().setZone(business.timezone).plus({days:1}).toISODate()!;
-  expect((await rescheduleBooking(business,row.id,date,'12:00')).success).toBe(true);
-  expect((await availableSlots(business,date,'Consultation')).available_times).not.toContain('12:00');
+  expect((await rescheduleBooking(business,row.id,date,'12:00',row.staff_name)).success).toBe(true);
+  expect((await availableSlots(business,date,'Consultation',row.staff_name)).available_times).not.toContain('12:00');
   expect((await cancelBooking(business,row.id)).success).toBe(true);
-  expect((await availableSlots(business,date,'Consultation')).available_times).toContain('12:00');
+  expect((await availableSlots(business,date,'Consultation',row.staff_name)).available_times).toContain('12:00');
  });
  it('uses the same natural answer contract in live chat and withholds unsupported numbers',async()=>{
   await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%'`;

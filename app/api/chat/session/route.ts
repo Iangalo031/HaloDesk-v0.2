@@ -9,6 +9,7 @@ export async function GET(req:Request){
   try{
     const b=await findBusiness(slug);if(!b)return NextResponse.json({error:'Business unavailable.'},{status:404});
     const sql=db();
+    if((await sql`SELECT 1 FROM channel_conversations WHERE business_id=${b.id} AND session_id=${session} UNION ALL SELECT 1 FROM messages WHERE business_id=${b.id} AND session_id=${session} AND channel_event_id IS NOT NULL LIMIT 1`).length)return NextResponse.json({error:'Use the connected customer channel for this conversation.'},{status:403});
     const [rows,ctrl]=await Promise.all([
       sql`SELECT role,content,id FROM (SELECT role,content,id FROM messages WHERE business_id=${b.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m ORDER BY id ASC`,
       sql`SELECT mode FROM chat_controls WHERE business_id=${b.id} AND session_id=${session}`

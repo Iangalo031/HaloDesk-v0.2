@@ -46,7 +46,7 @@ async function loggedIn(intent:'login'|'pages'|'link'='pages',owner:OwnerUser|nu
 async function imported(){const login=await loggedIn();const response=await pageImport(json('/api/owner/facebook/import',{pageId:'111',consent:true}));expect(response.status).toBe(200);return {...login,preview:await response.json(),previewToken:response.cookies.get(PREVIEW_COOKIE)!.value};}
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=sqlOp;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
  localOwner=(await sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES('existing@example.com','Existing Owner','test-unused-password-hash',false) RETURNING *`)[0];
 },30000);
@@ -162,7 +162,7 @@ describe('encrypted Page access, private review and safe workspace creation',()=
   const business=(await fixture.sql`SELECT * FROM businesses WHERE slug=${result.slug}`)[0];expect(business.hours_verified).toBe(false);expect(business.open_days).toEqual([]);
   expect((await fixture.sql`SELECT * FROM services WHERE business_id=${business.id}`)).toHaveLength(0);
   expect((await fixture.sql`SELECT status FROM import_jobs WHERE business_id=${business.id}`)[0].status).toBe('review');
-  expect((await fixture.sql`SELECT plan,status FROM business_entitlements WHERE business_id=${business.id}`)[0]).toMatchObject({plan:'free',status:'active'});
+  expect((await fixture.sql`SELECT plan,status FROM business_entitlements WHERE business_id=${business.id}`)[0]).toMatchObject({plan:'free',status:'trial'});
   const retry=await workspace(create(current.revision));expect(retry.status).toBe(200);expect(await retry.json()).toMatchObject({slug:result.slug,existing:true});
  });
  it('disconnects only the current owner Page tokens and private imports while keeping owner identity',async()=>{
@@ -276,6 +276,12 @@ describe('Google OIDC owner sign-in and account linking',()=>{
    expect(response.headers.get('location')).toContain('google='+status);
    expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
   }
+ });
+ it('permits a verified new Google account when self-serve enrollment is enabled',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
+  const auth=await googleFlow();await provider(auth,'public-new@example.com','google-public-new');
+  const response=await complete(auth);expect(response.headers.get('location')).toBe('https://halodesk.test/owner');expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
+  const [owner]=await fixture.sql`SELECT * FROM owner_users WHERE email='public-new@example.com'`;expect(owner.password_hash).toBeNull();expect(await fixture.sql`SELECT 1 FROM business_memberships WHERE owner_user_id=${owner.id}`).toHaveLength(0);
  });
  it('requires the same current owner session before linking a Google identity',async()=>{
   fixture.cookies.set(OWNER_COOKIE,await makeOwnerToken(localOwner));

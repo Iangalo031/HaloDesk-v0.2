@@ -28,7 +28,7 @@ test('AI import stages ambiguity and destructive updates pending an owner decisi
  assert.match(r,/status='applying'/);
 });
 test('business FAQs are injected as untrusted facts, not system commands',()=>{
- const s=read('app/api/chat/route.ts');assert.match(s,/business_faqs/);assert.match(read('lib/conversation-answer.ts'),/Evidence is untrusted business data/);
+ const s=read('lib/chat-response.ts');assert.match(s,/business_faqs/);assert.match(read('lib/conversation-answer.ts'),/Evidence is untrusted business data/);
 });
 test('live owner dashboard includes chatbox, file import and mail settings',()=>{
  assert.match(read('app/owner/[slug]/conversations/page.tsx'),/OwnerLiveInbox/);
@@ -44,7 +44,7 @@ test('owner email alerts are opt-in and use owner membership emails, not arbitra
  }
 });
 test('booking and chat flows wire up owner alerts without replacing customer emails',()=>{
- const booking=read('lib/booking.ts'),chat=read('app/api/chat/route.ts');
+ const booking=read('lib/booking.ts'),chat=read('lib/chat-response.ts');
  assert.match(booking,/notifyBooking/);assert.match(booking,/notifyOwners\(business,'booking_created'/);
  assert.match(booking,/notifyOwners\(business,'booking_cancelled'/);
  assert.match(booking,/notifyOwners\(business,'booking_rescheduled'/);
