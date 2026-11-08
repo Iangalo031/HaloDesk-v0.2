@@ -8,7 +8,7 @@ import {exportJWK,generateKeyPair,SignJWT} from 'jose';
 import {GOOGLE_FLOW_COOKIE} from '@/lib/google-owner';
 import {POST as startGoogle} from '@/app/api/auth/google/start/route';
 import {GET as bridgeGoogle,POST as finishGoogle} from '@/app/api/auth/google/callback/route';
-const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),subject:'',email:null as string|null,scopes:['pages_show_list','pages_read_engagement'],pages:[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}],debugApp:'123456',debugType:'USER',expires:0,wrongMe:false,apiCalls:[] as {url:URL;init:RequestInit}[],aiCalls:0}));
+const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),subject:'',email:null as string|null,scopes:['pages_show_list','pages_read_engagement'],pages:[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}],debugApp:'123456',debugType:'USER',valid:true as unknown,expires:0 as unknown,dataExpires:0 as unknown,wrongMe:false,apiCalls:[] as {url:URL;init:RequestInit}[],aiCalls:0}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>fixture.cookies.has(name)?{value:fixture.cookies.get(name)}:undefined})}));
 vi.mock('openai',()=>({default:class{responses={create:async()=>{fixture.aiCalls++;return {status:'completed',output_text:JSON.stringify({business:{name:'Test Page One',description:'Consultation studio',open_time:null,close_time:null,open_days:[],timezone:null},services:[{name:'Consultation',description:'General consultation',duration_minutes:30,price:500,currency:'PHP',price_mode:'exact',duration_mode:'exact',price_text:'PHP 500',duration_text:'30 minutes'}],staff:[],faqs:[],questions:[],warnings:[]}),output:[]};}}}}));
@@ -54,12 +54,12 @@ beforeAll(async()=>{
 afterAll(async()=>{await pg?.close();});
 beforeEach(()=>{
  for(const [key,value] of Object.entries(env))vi.stubEnv(key,value);vi.stubEnv('META_FACEBOOK_CONFIG_ID','');vi.stubEnv('META_FACEBOOK_LOGIN_CONFIG_ID','');
- fixture.subject=String(++sequence);fixture.cookies.clear();fixture.email=null;fixture.scopes=['pages_show_list','pages_read_engagement'];fixture.debugApp='123456';fixture.debugType='USER';fixture.wrongMe=false;fixture.expires=Math.floor(Date.now()/1000)+7200;fixture.apiCalls=[];fixture.aiCalls=0;fixture.pages=[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}];
+ fixture.subject=String(++sequence);fixture.cookies.clear();fixture.email=null;fixture.scopes=['pages_show_list','pages_read_engagement'];fixture.debugApp='123456';fixture.debugType='USER';fixture.valid=true;fixture.wrongMe=false;fixture.expires=Math.floor(Date.now()/1000)+7200;fixture.dataExpires=fixture.expires;fixture.apiCalls=[];fixture.aiCalls=0;fixture.pages=[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}];
  vi.stubGlobal('fetch',vi.fn(async(input:URL|string,init:RequestInit={})=>{
   const url=new URL(input);fixture.apiCalls.push({url,init});expect(url.origin).toBe('https://graph.facebook.com');
   const path=url.pathname.replace('/v99.0/','');
   if(path==='oauth/access_token')return meta({access_token:(init.body as URLSearchParams).has('grant_type')?'TEST_LONG_USER_TOKEN_PRIVATE':'TEST_SHORT_USER_TOKEN_PRIVATE',expires_in:7200});
-  if(path==='debug_token')return meta({data:{is_valid:true,app_id:fixture.debugApp,type:fixture.debugType,user_id:fixture.subject,expires_at:fixture.expires,data_access_expires_at:fixture.expires,scopes:fixture.scopes}});
+  if(path==='debug_token')return meta({data:{is_valid:fixture.valid,app_id:fixture.debugApp,type:fixture.debugType,user_id:fixture.subject,expires_at:fixture.expires,data_access_expires_at:fixture.dataExpires,scopes:fixture.scopes}});
   if(path==='me')return meta({id:fixture.wrongMe?'999999999':fixture.subject,name:'Facebook Test Owner',email:fixture.email});
   if(path==='me/accounts')return meta({data:fixture.pages});
   if(path==='111/posts')return meta({data:[{message:'Consultation PHP 500. Each consultation takes 30 minutes.',created_time:'2026-11-01T10:00:00Z'}]});
@@ -179,6 +179,32 @@ describe('OAuth state, provider verification and owner identity',()=>{
   fixture.debugApp='123456';fixture.debugType='SYSTEM_USER';await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
   fixture.debugType='USER';fixture.expires=1;await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
   fixture.expires=Math.floor(Date.now()/1000)+7200;fixture.wrongMe=true;await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
+ });
+ it('completes login for a live-verified USER token with zero expiry metadata',async()=>{
+  fixture.expires=0;fixture.dataExpires=0;
+  const {owner,response}=await loggedIn('login');
+  expect(owner.active).toBe(true);expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
+  expect((await response.text())).toContain('location.replace("/owner")');
+ });
+ it('stores a bounded encrypted Page authorization when Meta has no expiry date',async()=>{
+  fixture.expires=0;fixture.dataExpires=0;
+  const {owner}=await loggedIn('pages');
+  const [row]=await fixture.sql`SELECT expires_at,user_token_encrypted FROM owner_facebook_connections WHERE owner_user_id=${owner.id}`;
+  const deadline=new Date(row.expires_at).getTime();
+  expect(deadline).toBeGreaterThan(Date.now()+59*24*60*60*1000);
+  expect(deadline).toBeLessThanOrEqual(Date.now()+60*24*60*60*1000);
+  expect(row.user_token_encrypted).not.toContain('TEST_LONG_USER_TOKEN_PRIVATE');
+ });
+ it('accepts numeric-string expiry metadata and respects the earlier data-access limit',async()=>{
+  const now=Math.floor(Date.now()/1000);fixture.expires=String(now+7200);fixture.dataExpires=String(now+3600);
+  const profile=await verifiedFacebookProfile('TEST_TOKEN_PRIVATE');
+  expect(profile.expiresAt.getTime()).toBe((now+3600)*1000);
+ });
+ it('rejects invalid or non-USER identities even with a zero expiry sentinel',async()=>{
+  fixture.expires=0;fixture.dataExpires=0;
+  for(const valid of [false,'false',1]){fixture.valid=valid;await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');}
+  fixture.valid=true;fixture.debugType='SYSTEM_USER';await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
+  fixture.debugType='PAGE';await expect(verifiedFacebookProfile('TEST_TOKEN_PRIVATE')).rejects.toThrow('verification');
  });
  it('creates a passwordless owner without fabricating an email, grants no existing tenant membership, and bridges Strict cookies',async()=>{
   const {owner,response}=await loggedIn('login');expect(owner.email).toBeNull();expect(owner.password_hash).toBeNull();expect(owner.force_password_change).toBe(false);

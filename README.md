@@ -1,4 +1,6 @@
-> **Current v0.9.8.** Unexpected OAuth callback failures now provide a support reference and a sanitized server diagnostic. The read-only Facebook schema check covers the v0.9.5 foundation. See [UPGRADE-v0.9.8.md](UPGRADE-v0.9.8.md). No new migration; the live callback failure still needs its matching production diagnostic.
+> **Current v0.9.9.** Facebook USER-token expiry metadata is normalized before validation: zero/unreported dates and canonical numeric strings are supported, finite expiry and data-access limits remain enforced, and stored authorizations have a bounded local deadline. See [UPGRADE-v0.9.9.md](UPGRADE-v0.9.9.md). No new migration. A complete live sign-in still needs verification after deployment.
+
+> **v0.9.8.** Unexpected OAuth callback failures provide a support reference and a sanitized server diagnostic. The read-only Facebook schema check covers the v0.9.5 foundation. See [UPGRADE-v0.9.8.md](UPGRADE-v0.9.8.md).
 
 > **v0.9.7.** Google/Facebook OAuth handles Netlify's internal request URL while enforcing the configured public browser origin and retaining state/cookie/token validation. See [UPGRADE-v0.9.7.md](UPGRADE-v0.9.7.md).
 

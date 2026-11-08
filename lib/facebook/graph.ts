@@ -3,6 +3,7 @@ import {facebookConfig} from './config';
 import {RequestError} from '../request-security';
 import {normalizeEmail} from '../credentials';
 import {OAuthDiagnosticError} from '../oauth-diagnostics';
+import {facebookAuthorizationDeadline} from './token-expiry';
 export type FacebookProfile={id:string;name:string;email:string|null;expiresAt:Date;scopes:string[]};
 export type FacebookPage={id:string;name:string;category:string;access_token:string};
 const numeric=/^\d{1,40}$/;
@@ -33,13 +34,13 @@ export async function verifiedFacebookProfile(token:string):Promise<FacebookProf
  const config=facebookConfig();
  // Meta requires input_token on this server-to-server endpoint. Never log URLs or raw errors.
  const result=await graph('debug_token',config.appId+'|'+config.appSecret,{input_token:token}),data=result.data;
- const now=Date.now()/1000;
- const identityCheck=!data?.is_valid?'validity':String(data.app_id)!==config.appId?'application':data.type!=='USER'?'token_type':!numeric.test(String(data.user_id))?'subject':!Number.isFinite(data.expires_at)||data.expires_at<=now+30||data.data_access_expires_at&&data.data_access_expires_at<=now?'expiry':null;
+ const identityCheck=data?.is_valid!==true?'validity':String(data.app_id)!==config.appId?'application':data.type!=='USER'?'token_type':!numeric.test(String(data.user_id))?'subject':null;
  if(identityCheck)throw new OAuthDiagnosticError('Facebook identity verification failed. Start a new sign-in.',401,'FACEBOOK_IDENTITY_INVALID',{identityCheck,tokenType:data?.type});
+ const expiresAt=facebookAuthorizationDeadline(data);
  const profile=await graph('me',token,{fields:'id,name,email'});
  if(String(profile.id)!==String(data.user_id))throw new OAuthDiagnosticError('Facebook identity verification failed.',401,'FACEBOOK_IDENTITY_INVALID',{identityCheck:'profile_subject'});
  const name=typeof profile.name==='string'?profile.name.trim().slice(0,100):'';
- return {id:String(profile.id),name:name.length>=2?name:'Facebook owner',email:normalizeEmail(profile.email),expiresAt:new Date(Math.min(data.expires_at,data.data_access_expires_at||data.expires_at)*1000),scopes:Array.isArray(data.scopes)?data.scopes.filter((s:unknown)=>typeof s==='string'):[]};
+ return {id:String(profile.id),name:name.length>=2?name:'Facebook owner',email:normalizeEmail(profile.email),expiresAt,scopes:Array.isArray(data.scopes)?data.scopes.filter((s:unknown)=>typeof s==='string'):[]};
 }
 export async function managedFacebookPages(token:string):Promise<{pages:FacebookPage[];partial:boolean}>{
  const pages:FacebookPage[]=[];let after='';
