@@ -29,6 +29,7 @@ import {PATCH as review} from '@/app/api/preview/route';
 import {POST as ownerPasswordLogin} from '@/app/api/owner/login/route';
 import * as adminOwners from '@/app/api/admin/owners/route';
 import {makeToken,ADMIN_COOKIE} from '@/lib/auth';
+import {inspectFacebookSchema} from '@/lib/facebook/schema';
 let pg:PGlite,sequence=10000,localOwner:OwnerUser;
 const env={HALODESK_FACEBOOK_ENABLED:'true',META_FACEBOOK_APP_ID:'123456',META_FACEBOOK_APP_SECRET:'test-only-app-secret-never-return-12345',META_FACEBOOK_GRAPH_VERSION:'v99.0',META_TOKEN_ENCRYPTION_KEY:'ab'.repeat(32),HALODESK_BASE_URL:'https://halodesk.test',DATABASE_URL:'test-only',ADMIN_SESSION_SECRET:'test-only-owner-session-secret-at-least-32-characters',OPENAI_API_KEY:'test-only-ai-key',HALODESK_PUBLIC_PREVIEW_ENABLED:'false'};
 function sqlOp(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);},catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);}};}
@@ -71,6 +72,42 @@ beforeEach(()=>{
 });
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
 describe('OAuth state, provider verification and owner identity',()=>{
+ it('inspects the required OAuth schema using metadata and identifies a missing column',async()=>{
+  expect((await inspectFacebookSchema(fixture.sql)).ready).toBe(true);
+  await pg.exec('ALTER TABLE owner_users RENAME COLUMN display_name TO display_name_pending');
+  try{
+   const report=await inspectFacebookSchema(fixture.sql);
+   expect(report.ready).toBe(false);expect(report.missingColumns).toContain('owner_users.display_name');
+  }finally{await pg.exec('ALTER TABLE owner_users RENAME COLUMN display_name_pending TO display_name');}
+ });
+ it('correlates a provider exchange failure without exposing the authorization code or error body',async()=>{
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+  try{
+   const flow=await createFacebookFlow('login',null,'');fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+   vi.stubGlobal('fetch',vi.fn(async()=>meta({error:{code:100,error_subcode:36007,message:'DO_NOT_LOG_CLIENT_SECRET'}},400)));
+   const response=await callback(new Request(facebookConfig().redirectUri+'?'+new URLSearchParams({state:new URL(flow.url).searchParams.get('state')!,code:'DO_NOT_LOG_AUTH_CODE'})));
+   const location=new URL(response.headers.get('location')!),ref=location.searchParams.get('ref');
+   expect(location.searchParams.get('error')).toBe('unavailable');expect(ref).toMatch(/^[a-f0-9]{16}$/);
+   expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();expect(response.cookies.get(FACEBOOK_FLOW_COOKIE)?.maxAge).toBe(0);
+   expect(JSON.parse(log.mock.calls[0][1])).toMatchObject({provider:'facebook',stage:'token_exchange',reference:ref,providerCode:100,providerSubcode:36007,httpStatus:400});
+   expect(JSON.stringify(log.mock.calls)).not.toContain('DO_NOT_LOG');
+  }finally{log.mockRestore();}
+ });
+ it('identifies an account database failure separately from a provider failure',async()=>{
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{}),normal=fixture.sql;
+  try{
+   const flow=await createFacebookFlow('login',null,'');fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+   const failing:any=(strings:TemplateStringsArray,...values:any[])=>{
+    if(strings.join('').includes('FROM owner_oauth_identities i JOIN owner_users u'))throw Object.assign(new Error('DO_NOT_LOG_DATABASE_URL'),{code:'42P01'});
+    return normal(strings,...values);
+   };
+   failing.transaction=normal.transaction;fixture.sql=failing;
+   const response=await callback(new Request(facebookConfig().redirectUri+'?'+new URLSearchParams({state:new URL(flow.url).searchParams.get('state')!,code:'provider-code'})));
+   expect(new URL(response.headers.get('location')!).searchParams.get('ref')).toMatch(/^[a-f0-9]{16}$/);
+   expect(JSON.parse(log.mock.calls[0][1])).toMatchObject({provider:'facebook',stage:'account',sqlState:'42P01'});
+   expect(JSON.stringify(log.mock.calls)).not.toContain('DO_NOT_LOG');expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
+  }finally{fixture.sql=normal;log.mockRestore();}
+ });
  it('validates explicit configuration and uses fixed code-flow redirects with minimal permissions',async()=>{
   expect(facebookReadiness().ready).toBe(true);expect(facebookReadiness({...env,HALODESK_BASE_URL:'https://halodesk.test/path'}).ready).toBe(false);
   const login=await createFacebookFlow('login',null,'https://facebook.com/Page?secret=not-retained'),url=new URL(login.url);

@@ -9,12 +9,12 @@ import {GoogleOwnerAction, GoogleOwnerMessage} from '@/components/GoogleOwnerAct
 import OwnerControls from '@/components/OwnerControls';
 import {publicSignupEnabled} from '@/lib/owner-onboarding';
 export const dynamic='force-dynamic';
-export default async function OwnerDashboard({searchParams}: {searchParams: Promise<{google?: string}>}){
+export default async function OwnerDashboard({searchParams}: {searchParams: Promise<{google?: string;ref?:string}>}){
   const owner=await getOwner();
   if(!owner)redirect('/owner/login');
   if(owner.force_password_change)redirect('/owner/change-password');
   const sql=db();
-  const googleStatus=(await searchParams).google;
+  const params=await searchParams,googleStatus=params.google;
   const showPreview=previewConfiguration().ownerEnabled&&(ownerBetaEligible(owner.email)||publicSignupEnabled());
   const linkedGoogle=googleOwnerConfiguration() ? (await sql`SELECT 1 FROM owner_oauth_identities WHERE owner_user_id=${owner.id} AND provider='google' AND revoked_at IS NULL`).length>0 : null;
   const rows=await sql`SELECT b.id,b.slug,b.name,b.category,b.active,
@@ -25,7 +25,7 @@ export default async function OwnerDashboard({searchParams}: {searchParams: Prom
   if(!rows.length&&publicSignupEnabled())redirect('/owner/setup');
   return <main className="dashboard-page"><div className="dashboard-wrap"><nav className="navbar"><Link className="brand" href="/"><span className="brand-mark">✳</span> HaloDesk <span className="brand-mini">AI</span></Link><span className="dashboard-role">Business owner portal</span></nav>
     <div className="dash-title"><div><div className="eyebrow">MY BUSINESSES</div><h1>Welcome, {owner.display_name}<span className="gradient-text">.</span></h1><p>Your services, AI receptionist, and appointments — only for your assigned businesses.</p></div><div className="owner-head-actions"><Link className="table-link" href="/owner/facebook">Facebook sign-in &amp; Pages</Link>{owner.password_hash&&<Link className="table-link" href="/owner/change-password">Change password</Link>}<OwnerControls/></div></div>
-    <GoogleOwnerMessage status={googleStatus}/>
+    <GoogleOwnerMessage status={googleStatus} reference={params.ref}/>
     <p><Link className="btn btn-secondary" href="/owner/setup">Set up a trial business →</Link> <small>One workspace · 14 days · 30 AI conversations</small></p>
     {linkedGoogle===false&&<GoogleOwnerAction link/>}
     {showPreview&&<p><Link className="table-link" href="/#businessUrl">Try a website with AI ↗</Link>{' · '}<Link className="table-link" href="/?upload=1">Analyze business files ↗</Link></p>}

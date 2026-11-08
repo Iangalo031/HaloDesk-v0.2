@@ -1,4 +1,5 @@
 import ProviderIcon from './ProviderIcon';
+import {oauthReference} from '@/lib/oauth-reference';
 const messages: Record<string, string> = {
   setup: 'Google sign-in needs server setup. Use an existing owner login for now.',
   denied: 'Google sign-in was canceled. You can try again.',
@@ -10,9 +11,9 @@ const messages: Record<string, string> = {
   linked: 'Your Google account is linked for future sign-ins.',
 };
 
-export function GoogleOwnerMessage({status}: {status?: string}) {
+export function GoogleOwnerMessage({status,reference}: {status?: string;reference?:string}) {
   if (!status || !Object.hasOwn(messages, status)) return null;
-  return <p role={status === 'linked' ? 'status' : 'alert'} className={status === 'linked' ? undefined : 'error-message'}>{messages[status]}</p>;
+  return <p role={status === 'linked' ? 'status' : 'alert'} className={status === 'linked' ? undefined : 'error-message'}>{messages[status]}{status!=='linked'&&oauthReference(reference)&&<><br/><span>Reference: {oauthReference(reference)}</span></>}</p>;
 }
 
 export function GoogleOwnerAction({link = false}: {link?: boolean}) {

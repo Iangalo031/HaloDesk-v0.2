@@ -6,6 +6,7 @@ import type {OwnerUser} from './owner-auth';
 import {ownerBetaEligible} from './owner-beta';
 import {publicSignupEnabled} from './owner-onboarding';
 import {hashToken, RequestError} from './request-security';
+import {OAuthDiagnosticError} from './oauth-diagnostics';
 
 export const GOOGLE_FLOW_COOKIE = 'halodesk_google_flow';
 export const googleFlowCookieOptions = {
@@ -72,9 +73,9 @@ export async function verifyGoogleOwner(config: GoogleConfig, code: string, flow
     }),
     redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new RequestError('Google sign-in was rejected.', 401);
+  if (!response.ok) throw new OAuthDiagnosticError('Google sign-in was rejected.',401,'GOOGLE_EXCHANGE_REJECTED',{httpStatus:response.status});
   const token = (await response.json()).id_token;
-  if (typeof token !== 'string' || token.length > 16_000) throw new RequestError('Missing Google identity.', 401);
+  if (typeof token !== 'string' || token.length > 16_000) throw new RequestError('Missing Google identity.',401,'GOOGLE_IDENTITY_INVALID');
   const {payload} = await jwtVerify(token, googleKeys, {
     algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
     audience: config.clientId, requiredClaims: ['sub', 'exp', 'iat', 'nonce'], maxTokenAge: '10m',
@@ -82,7 +83,7 @@ export async function verifyGoogleOwner(config: GoogleConfig, code: string, flow
   if (payload.nonce !== flow.nonce || typeof payload.sub !== 'string' || !/^[!-~]{1,255}$/.test(payload.sub) ||
       (payload.azp !== undefined && payload.azp !== config.clientId) ||
       (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId)) {
-    throw new RequestError('Google identity did not match this sign-in.', 401);
+    throw new RequestError('Google identity did not match this sign-in.',401,'GOOGLE_IDENTITY_INVALID');
   }
   const email = payload.email_verified === true ? normalizeEmail(payload.email) : null;
   const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : '';

@@ -4,7 +4,7 @@ import {useRouter} from 'next/navigation';
 import Link from 'next/link';
 import ProviderIcon from './ProviderIcon';
 import {GoogleOwnerAction, GoogleOwnerMessage} from './GoogleOwnerAction';
-export default function OwnerLogin({googleEnabled = false, facebookEnabled=false, signupEnabled=false, googleStatus}: {googleEnabled?: boolean; facebookEnabled?:boolean; signupEnabled?:boolean; googleStatus?: string}){
+export default function OwnerLogin({googleEnabled = false, facebookEnabled=false, signupEnabled=false, googleStatus,googleReference}: {googleEnabled?: boolean; facebookEnabled?:boolean; signupEnabled?:boolean; googleStatus?: string;googleReference?:string}){
  const router=useRouter(),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function login(e:React.FormEvent){
   e.preventDefault();setBusy(true);setError('');
@@ -12,7 +12,7 @@ export default function OwnerLogin({googleEnabled = false, facebookEnabled=false
   catch(e){setError(e instanceof Error?e.message:'Sign in failed.');}finally{setBusy(false);}
  }
  return <section className="login-card"><Link href="/" className="brand center-brand"><span className="brand-mark">✳</span> HaloDesk <span className="brand-mini">AI</span></Link><div className="eyebrow">BUSINESS OWNER PORTAL</div><h1>{signupEnabled?'Your business, connected.':'Welcome back.'}</h1><p>{signupEnabled?'Sign in or create your account. Try your AI receptionist in one business workspace.':'Sign in to manage your own business, receptionist and bookings.'}</p>
-  <GoogleOwnerMessage status={googleStatus}/>
+  <GoogleOwnerMessage status={googleStatus} reference={googleReference}/>
   {googleEnabled && <GoogleOwnerAction/>}
   {facebookEnabled&&<form action="/api/auth/facebook/start" method="post" className="facebook-login-form"><input type="hidden" name="intent" value="login"/><button type="submit" className="btn btn-secondary"><ProviderIcon provider="facebook"/>Continue with Facebook</button><small>Choose the business accounts to connect after signing in.</small></form>}
   {googleEnabled&&<p className="login-back">Use your Gmail or Google Workspace account with Google sign-in.</p>}

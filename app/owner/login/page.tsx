@@ -5,8 +5,9 @@ import OwnerLogin from '@/components/OwnerLogin';
 import {facebookReadiness} from '@/lib/facebook/config';
 import {publicSignupEnabled} from '@/lib/owner-onboarding';
 export const dynamic='force-dynamic';
-export default async function OwnerLoginPage({searchParams}: {searchParams: Promise<{google?: string}>}){
+export default async function OwnerLoginPage({searchParams}: {searchParams: Promise<{google?: string;ref?:string}>}){
   const user=await getOwner();
   if(user)redirect(user.force_password_change?'/owner/change-password':'/owner');
-  return <main className="login-page"><OwnerLogin googleEnabled={!!googleOwnerConfiguration()} facebookEnabled={facebookReadiness().ready} signupEnabled={publicSignupEnabled()} googleStatus={(await searchParams).google}/></main>;
+  const params=await searchParams;
+  return <main className="login-page"><OwnerLogin googleEnabled={!!googleOwnerConfiguration()} facebookEnabled={facebookReadiness().ready} signupEnabled={publicSignupEnabled()} googleStatus={params.google} googleReference={params.ref}/></main>;
 }

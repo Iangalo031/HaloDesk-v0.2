@@ -1,5 +1,7 @@
 import nextEnv from '@next/env';
 import {facebookReadiness} from '../lib/facebook/config.ts';
+import {inspectFacebookSchema} from '../lib/facebook/schema.ts';
+import {safeSqlState} from '../lib/oauth-diagnostics.ts';
 nextEnv.loadEnvConfig(process.cwd(),true,{info(){},error(){}});
 const status=facebookReadiness();
 console.log('HaloDesk Facebook OAuth diagnosis (read-only; values hidden)');
@@ -17,5 +19,12 @@ if(process.argv.includes('--check-db')){
   for(const [name,present] of Object.entries(row)){console.log(name+' table:',present?'FOUND':'MISSING');if(!present)process.exitCode=1;}
   const columns=await sql`SELECT table_name,column_name,is_nullable FROM information_schema.columns WHERE table_schema='public' AND ((table_name='owner_users' AND column_name IN('email','password_hash')) OR (table_name='preview_sessions' AND column_name IN('owner_user_id','facebook_page_id','workspace_business_id')))`;
   const migrated=columns.length===5&&columns.filter(c=>c.table_name==='owner_users').every(c=>c.is_nullable==='YES');console.log('v0.6 columns:',migrated?'FOUND':'MIGRATION REQUIRED');if(!migrated)process.exitCode=1;
- }catch{console.log('Schema lookup: FAILED (connection details hidden). No migration was run.');process.exitCode=1;}
+  const current=await inspectFacebookSchema(sql);
+  console.log('OAuth schema through v0.9.5:',current.ready?'FOUND':'MIGRATION REQUIRED');
+  if(current.missingTables.length)console.log('Missing tables:',current.missingTables.join(', '));
+  if(current.missingColumns.length)console.log('Missing columns:',current.missingColumns.join(', '));
+  if(current.nonNullable.length)console.log('Columns that must allow NULL:',current.nonNullable.join(', '));
+  if(!current.ready)process.exitCode=1;
+  console.log('Only schema metadata was read. No migration or Meta API request was made.');
+ }catch(error){console.log('Schema lookup: FAILED (connection details hidden). No migration was run.');const code=safeSqlState(error);if(code)console.log('Database SQLSTATE:',code);process.exitCode=1;}
 }else console.log('No database or Meta API request was made. Add -- --check-db for a read-only schema lookup.');

@@ -2,6 +2,7 @@ import {createHmac} from 'node:crypto';
 import {facebookConfig} from './config';
 import {RequestError} from '../request-security';
 import {normalizeEmail} from '../credentials';
+import {OAuthDiagnosticError} from '../oauth-diagnostics';
 export type FacebookProfile={id:string;name:string;email:string|null;expiresAt:Date;scopes:string[]};
 export type FacebookPage={id:string;name:string;category:string;access_token:string};
 const numeric=/^\d{1,40}$/;
@@ -16,7 +17,7 @@ export async function graph(path:string,token:string|undefined,params:Record<str
  try{if(!reader)throw Error();while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>1_500_000){await reader.cancel();throw Error();}chunks.push(value);}}
  catch{throw new RequestError('Facebook returned an unreadable response.',502,'FACEBOOK_UNAVAILABLE');}finally{reader?.releaseLock();}
  let data:any;try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new RequestError('Facebook returned an unreadable response.',502,'FACEBOOK_UNAVAILABLE');}
- if(!response.ok||data.error){const code=Number(data.error?.code);throw new RequestError(code===190?'Reconnect Facebook to renew Page access.':'Facebook did not permit this request. Reconnect with the required Page access, or upload your own files.',code===190?409:422,code===190?'FACEBOOK_RECONNECT_REQUIRED':'FACEBOOK_PERMISSION_REQUIRED');}
+ if(!response.ok||data.error){const code=Number(data.error?.code);throw new OAuthDiagnosticError(code===190?'Reconnect Facebook to renew Page access.':'Facebook did not permit this request. Reconnect with the required Page access, or upload your own files.',code===190?409:422,code===190?'FACEBOOK_RECONNECT_REQUIRED':'FACEBOOK_PERMISSION_REQUIRED',{providerCode:code,providerSubcode:Number(data.error?.error_subcode),httpStatus:response.status});}
  return data;
 }
 export async function exchangeFacebookCode(code:string,pages:boolean){
@@ -33,10 +34,10 @@ export async function verifiedFacebookProfile(token:string):Promise<FacebookProf
  // Meta requires input_token on this server-to-server endpoint. Never log URLs or raw errors.
  const result=await graph('debug_token',config.appId+'|'+config.appSecret,{input_token:token}),data=result.data;
  const now=Date.now()/1000;
- if(!data?.is_valid||String(data.app_id)!==config.appId||data.type!=='USER'||!numeric.test(String(data.user_id))||!Number.isFinite(data.expires_at)||data.expires_at<=now+30||data.data_access_expires_at&&data.data_access_expires_at<=now)
-  throw new RequestError('Facebook identity verification failed. Start a new sign-in.',401,'FACEBOOK_IDENTITY_INVALID');
+ const identityCheck=!data?.is_valid?'validity':String(data.app_id)!==config.appId?'application':data.type!=='USER'?'token_type':!numeric.test(String(data.user_id))?'subject':!Number.isFinite(data.expires_at)||data.expires_at<=now+30||data.data_access_expires_at&&data.data_access_expires_at<=now?'expiry':null;
+ if(identityCheck)throw new OAuthDiagnosticError('Facebook identity verification failed. Start a new sign-in.',401,'FACEBOOK_IDENTITY_INVALID',{identityCheck,tokenType:data?.type});
  const profile=await graph('me',token,{fields:'id,name,email'});
- if(String(profile.id)!==String(data.user_id))throw new RequestError('Facebook identity verification failed.',401,'FACEBOOK_IDENTITY_INVALID');
+ if(String(profile.id)!==String(data.user_id))throw new OAuthDiagnosticError('Facebook identity verification failed.',401,'FACEBOOK_IDENTITY_INVALID',{identityCheck:'profile_subject'});
  const name=typeof profile.name==='string'?profile.name.trim().slice(0,100):'';
  return {id:String(profile.id),name:name.length>=2?name:'Facebook owner',email:normalizeEmail(profile.email),expiresAt:new Date(Math.min(data.expires_at,data.data_access_expires_at||data.expires_at)*1000),scopes:Array.isArray(data.scopes)?data.scopes.filter((s:unknown)=>typeof s==='string'):[]};
 }

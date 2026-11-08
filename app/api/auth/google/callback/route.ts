@@ -5,6 +5,7 @@ import {noStore} from '@/lib/api-errors';
 import {consumeGoogleOwnerFlow, GOOGLE_FLOW_COOKIE, googleFlowCookieOptions, googleOwnerConfiguration, resolveGoogleOwner, verifyGoogleOwner} from '@/lib/google-owner';
 import {getOwner, makeOwnerToken, OWNER_COOKIE, ownerCookieOptions} from '@/lib/owner-auth';
 import {boundedRequest, requireSameOrigin, RequestError} from '@/lib/request-security';
+import {reportOAuthFailure,type OAuthStage} from '@/lib/oauth-diagnostics';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,13 +48,14 @@ export async function POST(request: Request) {
   }
 
   let link = false;
+  let stage:OAuthStage='state';
   function finish(path: string) {
     const response = NextResponse.redirect(new URL(path, config!.origin), {status: 303, headers: privateHeaders});
     response.cookies.set(GOOGLE_FLOW_COOKIE, '', {...googleFlowCookieOptions, maxAge: 0});
     return response;
   }
-  function failure(code: string) {
-    return finish((link ? '/owner' : '/owner/login') + '?google=' + code);
+  function failure(code: string,reference='') {
+    return finish((link ? '/owner' : '/owner/login') + '?google=' + code+(reference?'&ref='+reference:''));
   }
   try {
     const form = await (await boundedRequest(request, 8200)).formData();
@@ -72,13 +74,15 @@ export async function POST(request: Request) {
     const code = params.get('code');
     if (!code || code.length > 4096) return failure('expired');
 
-    const profile = await verifyGoogleOwner(config, code, flow);
+    stage='google_verification';const profile = await verifyGoogleOwner(config, code, flow);
+    stage='account';
     const owner = await resolveGoogleOwner(profile, flow);
     const response = finish(owner.force_password_change ? '/owner/change-password' : link ? '/owner?google=linked' : '/owner');
-    if (!link) response.cookies.set(OWNER_COOKIE, await makeOwnerToken(owner), ownerCookieOptions);
+    stage='session';if (!link) response.cookies.set(OWNER_COOKIE, await makeOwnerToken(owner), ownerCookieOptions);
     return response;
   } catch (error) {
     const code = error instanceof RequestError ? error.code : '';
-    return failure(code === 'GOOGLE_INVITE' ? 'invite' : code === 'GOOGLE_LINK_REQUIRED' ? 'link_required' : code === 'GOOGLE_CONFLICT' ? 'conflict' : 'unavailable');
+    const status=code === 'GOOGLE_INVITE' ? 'invite' : code === 'GOOGLE_LINK_REQUIRED' ? 'link_required' : code === 'GOOGLE_CONFLICT' ? 'conflict' : 'unavailable';
+    return failure(status,status==='unavailable'?reportOAuthFailure('google',stage,error):'');
   }
 }
