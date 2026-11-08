@@ -13,6 +13,7 @@ import type {GalleryCard,ProductCard} from '@/lib/product-media';
 const url='https://example.org/products/studio-short';
 const photo={url:'https://media.example.org/studio-short.jpg',thumbnailUrl:'https://media.example.org/studio-short-small.jpg'};
 const card:ProductCard={name:'Court Shorts',url,photo};
+const withGallery:ProductCard={...card,photoGallery:{href:'/api/preview/photos?product='+encodeURIComponent(url),count:8,limited:false}};
 const galleryCard:GalleryCard={name:'Beauty Gallery',url:'https://example.org/beauty',photos:[
  {url:'https://media.example.org/beauty.jpg',thumbnailUrl:'https://media.example.org/beauty-small.jpg',alt:'Daytime makeup'},
 ]};
@@ -24,6 +25,45 @@ const products:Evidence[]=[
 const part=(text:string,ids:string[]=[],kind='supported')=>({text,evidence_ids:ids,kind});
 const rendered=(parts:ReturnType<typeof part>[],evidence=products)=>renderConversation({parts},evidence);
 afterEach(()=>{document.body.replaceChildren();vi.unstubAllGlobals();});
+
+it('opens the landing gallery on demand and mounts just the current photo while paging metadata',async()=>{
+  const fetcher=vi.fn(async(input:string)=>{
+    const offset=Number(new URL(input,'https://halodesk.example.org').searchParams.get('offset'));
+    return {ok:true,json:async()=>({count:8,limited:false,next:offset?null:4,
+      photos:Array.from({length:4},(_,n)=>({url:`https://media.example.org/angle-${offset+n}.jpg`,colors:['Moon Mist']}))})};
+  });
+  vi.stubGlobal('fetch',fetcher);
+  const mount=document.createElement('div');document.body.append(mount);
+  renderAssistantMessage(mount,'Heto ang Court Shorts.',[],[withGallery]);
+  expect(fetcher).not.toHaveBeenCalled();expect(mount.querySelectorAll('img')).toHaveLength(1);
+  mount.querySelector<HTMLButtonElement>('.hd-photo-toggle')!.click();
+  await vi.waitFor(()=>expect(mount.querySelector('.hd-product-photos img')?.getAttribute('src')).toContain('angle-0'));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  for(let n=0;n<4;n++)mount.querySelector<HTMLButtonElement>('[aria-label="Next photo of Court Shorts"]')!.click();
+  await vi.waitFor(()=>expect(mount.querySelector('.hd-product-photos img')?.getAttribute('src')).toContain('angle-4'));
+  expect(fetcher).toHaveBeenCalledTimes(2);expect(mount.querySelectorAll('.hd-product-photos img')).toHaveLength(1);
+  expect(mount.textContent).toContain('Listed color: Moon Mist');
+  mount.querySelector<HTMLButtonElement>('[aria-label="Previous photo of Court Shorts"]')!.click();
+  await vi.waitFor(()=>expect(mount.querySelector('.hd-product-photos img')?.getAttribute('src')).toContain('angle-3'));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  mount.querySelector<HTMLButtonElement>('.hd-photo-toggle')!.click();
+  expect(mount.querySelector('.hd-product-photos')).toBeNull();
+});
+
+it('uses the same on-demand gallery in the live React assistant message',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const fetcher=vi.fn(async()=>({ok:true,json:async()=>({count:8,limited:false,
+    photos:[{url:'https://media.example.org/live-gallery.jpg'}]})}));
+  vi.stubGlobal('fetch',fetcher);
+  const mount=document.createElement('div');document.body.append(mount);const root=createRoot(mount);
+  try{
+    await act(async()=>root.render(<AssistantMessage content="Heto ang Court Shorts." products={[withGallery]}/>));
+    expect(fetcher).not.toHaveBeenCalled();
+    await act(async()=>mount.querySelector<HTMLButtonElement>('.hd-photo-toggle')!.click());
+    expect(fetcher).toHaveBeenCalledTimes(1);expect(mount.querySelectorAll('img')).toHaveLength(1);
+    expect(mount.querySelector('img')?.getAttribute('src')).toBe('https://media.example.org/live-gallery.jpg');
+  }finally{await act(async()=>root.unmount());}
+});
 
 describe('product names become evidence-bound links without rewriting the answer',()=>{
  it('keeps natural prose and puts the link on the named item only once',()=>{
@@ -93,7 +133,7 @@ describe('product names become evidence-bound links without rewriting the answer
    evidence,catalog,{question:'Asan? Patingin.'});
   const dom=document.createElement('div');
   renderAssistantMessage(dom,result.reply,result.links,result.product_cards);
-  expect(dom.querySelector('img')?.src).toBe(photo.url);
+  expect(dom.querySelector('img')?.src).toBe(photo.thumbnailUrl);
   expect(dom.querySelector('img')?.closest('a')?.href).toBe(url);
   expect(dom.textContent).toContain('Heto ang Court Shorts.');
  });
@@ -182,11 +222,12 @@ describe('shared message presentation',()=>{
   const cards=[card,...['Trail Tee','Steel Bottle','Studio Mat'].map((name,index)=>({name,url:`https://example.org/products/item-${index}`}))];
   renderAssistantMessage(dom,'Heto ang mga puwedeng pagpilian.',[],cards);
   expect(dom.querySelectorAll('.hd-product-cards > ol li')).toHaveLength(3);
-  const details=dom.querySelector('details')!;
-  expect(details.open).toBe(false);
-  expect(details.querySelector('summary')?.textContent).toBe('Show 1 more');
-  expect(details.querySelector('ol')?.start).toBe(4);
-  expect(details.querySelector('a')?.textContent).toContain('4. Studio Mat');
+  const more=dom.querySelector<HTMLButtonElement>('.hd-photo-toggle')!;
+  expect(more.textContent).toBe('Show 1 more');
+  expect(dom.textContent).not.toContain('Studio Mat');
+  more.click();
+  expect(dom.querySelectorAll('ol')[1].start).toBe(4);
+  expect(dom.querySelectorAll('ol')[1].textContent).toContain('4. Studio Mat');
   const thumbnail=dom.querySelector('img')!;
   expect(thumbnail.src).toBe(photo.thumbnailUrl);
   expect(thumbnail.referrerPolicy).toBe('no-referrer');
@@ -212,7 +253,7 @@ it('renders approved product and gallery photos in the actual preview flow while
   const answer=document.querySelector('#messages .ai:last-child')!;
   expect(answer.querySelectorAll('a')).toHaveLength(4);
   expect(answer.querySelector('li a')?.getAttribute('href')).toBe(url);
-  expect(answer.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.url);
+  expect(answer.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.thumbnailUrl);
   expect(answer.querySelector('.hd-product-card-single')?.getAttribute('href')).toBe(url);
   const sample=answer.querySelector<HTMLImageElement>('.hd-gallery-photo')!;
   expect(sample.getAttribute('src')).toBe(galleryCard.photos[0].thumbnailUrl);
@@ -246,7 +287,7 @@ it('renders a persisted assistant answer in the actual live chat after remountin
     await act(async()=>root.render(<Chat slug="presentation-test" name="Pace Studio" category="Apparel" description="Fitness clothing" services={[]} embedded/>));
     expect(mount.querySelectorAll('.from-ai li')).toHaveLength(3);
     expect(mount.querySelector('.from-ai li a')?.getAttribute('href')).toBe(url);
-    expect(mount.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.url);
+    expect(mount.querySelector('.hd-product-card-single img')?.getAttribute('src')).toBe(photo.thumbnailUrl);
     expect(mount.querySelector('.hd-answer-gallery img')?.getAttribute('src')).toBe(galleryCard.photos[0].thumbnailUrl);
     expect(mount.querySelector('.hd-answer-gallery')?.getAttribute('href')).toBe(galleryCard.url);
     expect(mount.querySelector('.from-user')?.textContent).toContain('[hello]');

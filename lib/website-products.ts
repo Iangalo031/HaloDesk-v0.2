@@ -1,6 +1,8 @@
 import type {CheerioAPI} from 'cheerio';
 import {catalogKey, catalogUrl, isProductUrl, productUrlKey, type PreviewProduct, type PreviewVariant, type WebsiteObservation} from './preview-catalog';
 import {productPhotoUrl, type ProductPhotoAsset} from './product-media';
+import {productGallery, type ProductGalleryPhoto} from './product-gallery';
+import {websiteProductStatePhotos} from './website-product-state';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const stockValues = new Map<string, PreviewVariant['stock']>([
@@ -23,14 +25,15 @@ export function resolvePhoto(value: unknown, page: URL): string | null {
   }
 }
 
-function structuredPhoto(value: unknown, page: URL): ProductPhotoAsset | undefined {
-  for (const entry of asList(value).slice(0, 12)) {
+function structuredPhotos(value: unknown, page: URL): ProductGalleryPhoto[] {
+  return asList(value).slice(0, 128).flatMap(entry => {
     const image = asRecord(entry);
     const url = resolvePhoto(entry, page) ?? resolvePhoto(image.contentUrl, page) ?? resolvePhoto(image.url, page);
-    if (!url) continue;
+    if (!url) return [];
     const thumbnailUrl = resolvePhoto(image.thumbnailUrl, page);
-    return thumbnailUrl && thumbnailUrl !== url ? {url, thumbnailUrl} : {url};
-  }
+    const alt = text(image.caption || image.name, 160);
+    return [{url, ...(thumbnailUrl && thumbnailUrl !== url ? {thumbnailUrl} : {}), ...(alt ? {alt} : {})}];
+  });
 }
 
 export function responsivePhotos(srcset: string | undefined, page: URL) {
@@ -94,7 +97,7 @@ function readVariant(item: Record<string, unknown>, page: URL, source: WebsiteOb
   const price = firstPrice && prices.every(value => value?.amount === firstPrice.amount && value.currency === firstPrice.currency) ? firstPrice : null;
   const stock = offers.map(offer => isCurrent(offer.availabilityEnds, source.checkedAt) && hasStarted(offer.availabilityStarts, source.checkedAt) ? stockValues.get(typeName(offer.availability)) ?? null : null);
   const availability = stock.length && stock.every(value => value === stock[0]) ? stock[0] : null;
-  const photo = structuredPhoto(item.image, page);
+  const photo = structuredPhotos(item.image, page)[0];
   if (!size && !color && !price && !availability && !sku) return null;
   return {size, color, price, stock: availability, url: catalogUrl(item.url, page)?.href ?? (offers.length === 1 ? catalogUrl(offers[0].url, page)?.href ?? null : null), source,
     ...(sku?{sku}:{}), ...(photo?{photo}:{})};
@@ -120,12 +123,23 @@ export function websiteProductData(nodes: unknown[], page: URL, checkedAt: strin
       if (name && url && (url.pathname !== '/' || url.search)) {
         const variants = (group ? asList(item.hasVariant).slice(0, 24).map(asRecord) : [item])
           .flatMap(value => readVariant(value, page, source) ?? []);
-        const photo = itemUrl || catalogKey(heading) === catalogKey(name) ? structuredPhoto(item.image, page) : undefined;
+        const entries = group ? asList(item.hasVariant).slice(0, 24).map(asRecord) : [];
+        const images = itemUrl || catalogKey(heading) === catalogKey(name) ? [
+          ...structuredPhotos(item.image, page).map(photo => ({...photo, ...(text(item.color, 50) ? {colors:[text(item.color, 50)]} : {})})),
+          ...entries.flatMap(variant => structuredPhotos(variant.image, page).map(photo => ({...photo,
+            ...(text(variant.color,50) ? {colors:[text(variant.color,50)]} : {}),
+            ...(text(variant.sku,64) ? {skus:[text(variant.sku,64)]} : {}),
+          }))),
+        ] : [];
+        const gallery = productGallery(images, source, asList(item.image).length > 128 ||
+          (group && asList(item.hasVariant).length > 24) || entries.some(variant => asList(variant.image).length > 128));
+        const photo = gallery?.photos[0];
         const sku = text(item.sku,64);
         products.push({
           name, url: url.href, category: text(item.category, 70), description: text(item.description, 240), variants,
           ...(sku?{sku}:{}),
           ...(photo ? {photo: {...photo, source}} : {}),
+          ...(gallery ? {gallery} : {}),
         });
       }
     }
@@ -148,6 +162,8 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
   const pageKey = productUrlKey(url.href, page);
   if (!isProductUrl(url) && !structured.some(product => productUrlKey(product.url, page) === pageKey)) return null;
   const scope = ($('main').length ? $('main').first() : $('body')).clone();
+  const mediaScope = scope.clone();
+  mediaScope.find('script,style,noscript,template,nav,header,footer').remove();
   scope.find('script,style,noscript,template,nav,header,footer,[hidden],[inert],[aria-hidden="true"]').remove();
   scope.find('[style]').filter((_i, node) => /(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test($(node).attr('style') ?? '')).remove();
   const name = text(scope.find('h1').first().text(), 90);
@@ -227,32 +243,66 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
   const gallerySelector = '[data-product-gallery],[data-product-media],.product-gallery,.product__media-wrapper';
   const relatedSelector = '[data-product-card],.product-card,.related-products,[data-related-products],[data-recommendations],aside';
   const nameKey = catalogKey(name);
-  const gallery = scope.find('img').slice(0, 80).toArray().filter(node => {
+  const images = mediaScope.find('img').slice(0, 256).toArray().filter(node => {
     const image = $(node);
     if (image.closest(relatedSelector).length) return false;
     const link = catalogUrl(image.closest('a[href]').attr('href'), page);
     if (link && isProductUrl(link) && productUrlKey(link.href, page) !== pageKey) return false;
     const alt = catalogKey(image.attr('alt') ?? '');
-    return alt === nameKey || alt.startsWith(nameKey+' in ') || image.closest(gallerySelector).length > 0;
+    if (/\b(?:size chart|sizing guide|logo|payment|badge|banner)\b/.test(alt)) return false;
+    const trustedRegion = image.closest(gallerySelector).length > 0;
+    if (!trustedRegion && image.closest('[hidden],[inert],[aria-hidden="true"]').length) return false;
+    return alt === nameKey || alt.startsWith(nameKey+' in ') ||
+      ['front','back','side','detail','view'].some(angle => alt.startsWith(nameKey+' '+angle)) || trustedRegion;
   });
   let photo = structuredProduct?.photo;
   const colorPhotos: NonNullable<PreviewProduct['colorPhotos']> = [];
+  const pairedColors=(node:typeof images[number])=>{
+    const image=$(node),explicit=catalogKey(image.attr('data-color')??image.attr('data-variant-color')??'');
+    const declared=colors.find(color=>catalogKey(color)===explicit);
+    if(declared)return [declared];
+    const alt=catalogKey(image.attr('alt')??''),prefix=nameKey+' in ';
+    if(!alt.startsWith(prefix))return [];
+    const rest=alt.slice(prefix.length);
+    // Prefer "Light Yellow" over the shorter option "Light" on the same page.
+    const matches=colors.filter(color=>rest===catalogKey(color)||rest.startsWith(catalogKey(color)+' '))
+      .sort((a,b)=>catalogKey(b).length-catalogKey(a).length);
+    return matches.length?[matches[0]]:[];
+  };
   for (const color of colors) {
-    const matched = gallery.filter(node => catalogKey($(node).attr('alt') ?? '') === nameKey+' in '+catalogKey(color));
+    const matched = images.filter(node => pairedColors(node).includes(color));
     const assets = matched.flatMap(node => readProductPhoto($(node),page) ?? []);
     if (assets.length) {
       colorPhotos.push({label:color,photo:assets[0],source:{url:url.href,checkedAt}});
     }
   }
-  for (const node of gallery) {
+  for (const node of images) {
     const asset = readProductPhoto($(node), page, photo);
     if (!asset) continue;
     photo = {...asset, source: {url: url.href, checkedAt}};
     break;
   }
+  const state = websiteProductStatePhotos($,page,name);
+  if (!photo && state.photos[0]) photo={...state.photos[0],source:{url:url.href,checkedAt}};
   if (!structuredProduct && !sizes.length && !colors.length && !chartVisible && !hasPurchaseControl && !photo) return null;
   const description = structuredProduct?.description ||
     text(scope.find('[itemprop="description"],[data-product-description],.product-description').first().text(),240);
+  const gallery = productGallery([
+    ...(structuredProduct?.gallery?.photos ?? []),
+    ...(photo ? [photo] : []),
+    ...state.photos,
+    ...images.flatMap(node => {
+      const image = $(node), asset = readProductPhoto(image,page);
+      if (!asset) return [];
+      const alt = text(image.attr('alt'),160), paired=pairedColors(node);
+      return [{...asset, ...(alt ? {alt} : {}), ...(paired.length ? {colors:paired} : {})}];
+    }),
+  ], {url:url.href,checkedAt}, structuredProduct?.gallery?.limited || state.limited || mediaScope.find('img').length > 256);
+  for(const color of colors) {
+    if(colorPhotos.some(item=>catalogKey(item.label)===catalogKey(color)))continue;
+    const asset=gallery?.photos.find(image=>image.colors?.some(label=>catalogKey(label)===catalogKey(color)));
+    if(asset)colorPhotos.push({label:color,photo:{url:asset.url,...(asset.thumbnailUrl?{thumbnailUrl:asset.thumbnailUrl}:{})},source:{url:url.href,checkedAt}});
+  }
 
   return {
     name,
@@ -263,6 +313,7 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
     ...(structuredProduct?.variants?.length ? {variants: structuredProduct.variants} : {}),
     ...(photo ? {photo} : {}),
     ...(colorPhotos.length ? {colorPhotos} : {}),
+    ...(gallery ? {gallery} : {}),
     details: {
       source: {url: url.href, checkedAt},
       sizes,

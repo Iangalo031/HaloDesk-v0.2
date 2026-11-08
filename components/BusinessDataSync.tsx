@@ -122,8 +122,14 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         {run.unavailable>0&&<> · {run.unavailable.toLocaleString()} unavailable URLs</>}
         {run.limited&&' · Scan limit reached'}</p>}
       {run?.error&&<p>{run.error}</p>}
+      {run?.media&&<p className={styles.fine}>
+        Captured photo links: {run.media.photos.toLocaleString()} · {run.media.with_photos.toLocaleString()} products with photos · {run.media.without_photos.toLocaleString()} without photos
+        {run.media.capped>0&&<> · {run.media.capped.toLocaleString()} galleries reached a scan limit</>}.
+        {' '}Gallery metadata: {(run.media.metadata_bytes/1024).toFixed(1)} KB. Image files stay on the source website/CDN.
+      </p>}
       {run&&Number(run.colors_checked)>0&&<p className={styles.fine}>
         Color details checked: {run.colors_checked?.toLocaleString()} products · {run.color_requests??0} photo analyses · {run.color_cache_hits??0} reused results.
+        {' '}{run.color_fetches??0} bounded image checks · {((run.color_image_bytes??0)/1_000_000).toFixed(2)} MB of image payload read this run.
       </p>}
     </div>
     {error&&<p className="v4-warning" role="alert">{error}</p>}
@@ -146,6 +152,7 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
           {item.url?<a href={item.url} target="_blank" rel="noopener noreferrer">{item.name}</a>:item.name}
           {item.variants?.length?<> · {item.variants.length} listed offers/options</>:null}
           {item.photo&&<> · <a href={item.photo.url} target="_blank" rel="noopener noreferrer">View photo</a></>}
+          {item.gallerySummary&&<> · {item.gallerySummary.count} captured photos{item.gallerySummary.limited?' (partial gallery)':''}</>}
           {!!item.catalogColors?.entries.length&&<details>
             <summary>Review color matching</summary>
             <ul>{item.catalogColors.entries.map((entry,index)=><li key={index}>
@@ -185,6 +192,7 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
     <details className={styles.optional}>
       <summary>Upload a catalog CSV</summary>
       <p className={styles.fine}>Use one row per option with a product name and public product URL. Stock values are in_stock, out_of_stock, preorder, or backorder.</p>
+      <p>Optional gallery_image_urls: separate public HTTPS photo links with |. Each row's photos belong to that row's color/SKU when supplied. Up to 24 unique photos per product.</p>
       <p><a href={'data:text/csv;charset=utf-8,'+encodeURIComponent(syncCsvHeaders+'\n')} download="halodesk-catalog.csv">Download CSV template</a></p>
       <form className={styles.form} onSubmit={upload}>
         <label htmlFor={id+'-csv'}>Catalog file</label>

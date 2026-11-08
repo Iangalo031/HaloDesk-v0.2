@@ -7,16 +7,30 @@ import {ownerPreviewTestEnabled} from './preview-config';
 export const PREVIEW_COOKIE='halodesk_preview';
 type PreviewMessage={role:'user'|'assistant';content:string;shopping?:unknown};
 export type PreviewSession={id:string;draft:PreviewDraft;sources:string[];excerpt:string;reviewed:boolean;revision:number;messages:PreviewMessage[];requests:number;expires_at:string;owner_user_id?:string|null;facebook_page_id?:string|null;workspace_business_id?:string|null};
-export async function getPreview(request:Request):Promise<PreviewSession>{
+function previewHash(request:Request) {
  const cookie=request.headers.get('cookie')||'';
  const token=cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith(PREVIEW_COOKIE+'='))?.slice(PREVIEW_COOKIE.length+1)||'';
  if(!/^[a-f0-9]{64}$/.test(token))throw new RequestError('Start a new website or file preview.',401,'PREVIEW_EXPIRED');
- const sql=db();const rows=await sql`SELECT id,draft,sources,excerpt,reviewed,revision,messages,requests,expires_at,
+ return hashToken(token);
+}
+async function verifyOwner(session:Pick<PreviewSession,'owner_user_id'>) {
+ if(session.owner_user_id){const owner=await getOwner();if(!owner||owner.force_password_change||owner.id!==session.owner_user_id)throw new RequestError('Sign in to the owner account that created this preview.',403,'PREVIEW_OWNER_REQUIRED');}
+}
+export async function getPreviewAccess(request:Request) {
+ const [session]=await db()`SELECT id,reviewed,revision,to_jsonb(p)->>'owner_user_id' AS owner_user_id
+  FROM preview_sessions p WHERE token_hash=${previewHash(request)} AND expires_at>now() LIMIT 1`;
+ if(!session)throw new RequestError('Your preview expired. Import the source again.',401,'PREVIEW_EXPIRED');
+ await verifyOwner(session);
+ return session as Pick<PreviewSession,'id'|'reviewed'|'revision'|'owner_user_id'>;
+}
+export async function getPreview(request:Request,compact=false):Promise<PreviewSession>{
+ const sql=db();const rows=await sql`SELECT id,CASE WHEN ${compact} THEN halodesk_catalog_draft(draft) ELSE draft END AS draft,
+  CASE WHEN ${compact} THEN '[]'::jsonb ELSE sources END AS sources,CASE WHEN ${compact} THEN '' ELSE excerpt END AS excerpt,reviewed,revision,messages,requests,expires_at,
   to_jsonb(p)->>'owner_user_id' AS owner_user_id,to_jsonb(p)->>'facebook_page_id' AS facebook_page_id,to_jsonb(p)->>'workspace_business_id' AS workspace_business_id
-  FROM preview_sessions p WHERE token_hash=${hashToken(token)} AND expires_at>now() LIMIT 1`;
+  FROM preview_sessions p WHERE token_hash=${previewHash(request)} AND expires_at>now() LIMIT 1`;
  if(!rows.length)throw new RequestError('Your preview expired. Import the source again.',401,'PREVIEW_EXPIRED');
  const session=rows[0] as PreviewSession;
- if(session.owner_user_id){const owner=await getOwner();if(!owner||owner.force_password_change||owner.id!==session.owner_user_id)throw new RequestError('Sign in to the owner account that created this preview.',403,'PREVIEW_OWNER_REQUIRED');}
+ await verifyOwner(session);
  return session;
 }
 function suggestedQuestions(draft:PreviewDraft){

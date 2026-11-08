@@ -12,17 +12,22 @@ export default function Chat({slug,name,category,description,services,embedded=f
   const [dismissedStock,setDismissedStock]=useState<string[]>([]);
   const [stockOffer,setStockOffer]=useState<{token:string;product:string;variant:string;language:'en'|'fil'}|null>(null);
   const bottom=useRef<HTMLDivElement|null>(null);
+  const transcriptRevision=useRef({key:'',revision:''});
   useEffect(()=>{const key=`halodesk-session-${slug}`;let id='';try{id=sessionStorage.getItem(key)||'';if(!id){id=crypto.randomUUID();sessionStorage.setItem(key,id);}}catch{id=crypto.randomUUID();}setSession(id);},[slug]);
   useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'end'});},[messages,busy]);
   useEffect(()=>{
-    if(!session)return;
-    let stopped=false;
+    if(!session||busy)return;
+    let stopped=false,polling=false;
     async function sync(){
-      try{const r=await fetch(`/api/chat/session?slug=${encodeURIComponent(slug)}&session_id=${encodeURIComponent(session)}`,{cache:'no-store'});
+      if(polling||document.visibilityState==='hidden')return;
+      polling=true;
+      const key=slug+':'+session,cursor=transcriptRevision.current.key===key?transcriptRevision.current.revision:'';
+      try{const r=await fetch(`/api/chat/session?slug=${encodeURIComponent(slug)}&session_id=${encodeURIComponent(session)}${cursor?'&revision='+cursor:''}`,{cache:'no-store'});
         if(!r.ok)return;const data=await r.json();if(stopped)return;
         setMode(data.mode==='human'?'human':'ai');
-        if(Array.isArray(data.messages))setMessages(data.messages.length?data.messages:[welcome]);
-      }catch{/* Temporary connection errors should not erase the chat. */}
+        if(typeof data.revision==='string')transcriptRevision.current={key,revision:data.revision};
+        if(!data.unchanged&&Array.isArray(data.messages))setMessages(data.messages.length?data.messages:[welcome]);
+      }catch{/* Temporary connection errors should not erase the chat. */}finally{polling=false;}
     }
     void sync();const timer=setInterval(()=>{if(!busy)void sync();},8000);
     return ()=>{stopped=true;clearInterval(timer);};

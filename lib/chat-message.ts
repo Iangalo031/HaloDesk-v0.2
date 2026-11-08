@@ -1,5 +1,6 @@
 /** Small shared presentation grammar. Model/source HTML is always literal text. */
 import {normalizeGalleryCards, normalizeProductCards, productCardPhoto, splitMessageMedia, visibleProductCards, type GalleryCard, type ProductCard} from './product-media';
+import {mountProductPhotos} from './product-gallery-view';
 
 export type MessageLink = {label: string; url: string};
 export type MessageSpan = {text: string; url?: string};
@@ -145,6 +146,7 @@ function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
         const image = doc.createElement('img');
         image.className = 'hd-product-image';
         image.alt = `Catalog photo of ${card.name}`;
+        image.width=single?232:62;image.height=single?174:66;
         image.loading = 'lazy';
         image.decoding = 'async';
         image.referrerPolicy = 'no-referrer';
@@ -160,6 +162,19 @@ function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
       title.append(view);
       link.append(title);
       row.append(link);
+      if(card.photoGallery){
+        const toggle=doc.createElement('button');toggle.type='button';toggle.className='hd-photo-toggle';
+        toggle.textContent=`View ${card.photoGallery.count} captured photos`;toggle.setAttribute('aria-expanded','false');
+        let viewer:HTMLElement|undefined,dispose:(()=>void)|undefined;
+        toggle.addEventListener('click',()=>{
+          if(viewer){dispose?.();viewer.remove();viewer=undefined;toggle.textContent=`View ${card.photoGallery!.count} captured photos`;
+            toggle.setAttribute('aria-expanded','false');link.querySelector('img')?.removeAttribute('hidden');return;}
+          link.querySelector('img')?.setAttribute('hidden','');
+          viewer=doc.createElement('div');row.append(viewer);toggle.textContent='Close photos';toggle.setAttribute('aria-expanded','true');
+          dispose=mountProductPhotos(viewer,card.photoGallery!.href,card.name);
+        });
+        row.append(toggle);
+      }
       result.append(row);
     });
     return result;
@@ -167,10 +182,13 @@ function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
 
   group.append(list(cards.slice(0, visibleProductCards), 1));
   if (cards.length > visibleProductCards) {
-    const more = doc.createElement('details');
-    const summary = doc.createElement('summary');
-    summary.textContent = `Show ${cards.length - visibleProductCards} more`;
-    more.append(summary, list(cards.slice(visibleProductCards), visibleProductCards + 1));
+    const more = doc.createElement('button');more.type='button';more.className='hd-photo-toggle';
+    more.textContent = `Show ${cards.length - visibleProductCards} more`;more.setAttribute('aria-expanded','false');
+    let extra:HTMLElement|undefined;
+    more.addEventListener('click',()=>{
+      if(extra){extra.remove();extra=undefined;more.textContent=`Show ${cards.length-visibleProductCards} more`;more.setAttribute('aria-expanded','false');}
+      else {extra=list(cards.slice(visibleProductCards),visibleProductCards+1);group.append(extra);more.textContent='Show fewer products';more.setAttribute('aria-expanded','true');}
+    });
     group.append(more);
   }
   body.append(group);

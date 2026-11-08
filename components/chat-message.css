@@ -48,3 +48,14 @@
 .hd-product-cards summary { cursor: pointer; color: #5332ca; padding: 5px 2px; font-weight: 600; }
 .hd-review-product-photo { display: block; width: 104px; height: 104px; object-fit: contain; border-radius: 8px; background: #fff; }
 .hd-review-product-photo[hidden] { display: none; }
+.hd-photo-toggle, #hd-marketing .hd-photo-toggle {
+  display: block; margin: 6px 0; padding: 5px 9px; border: 1px solid #e6d9f9;
+  border-radius: 8px; background: #faf7ff; color: #5332ca; cursor: pointer; font: inherit; font-size: .9em;
+}
+.hd-photo-toggle:focus-visible, .hd-photo-controls button:focus-visible { outline: 2px solid #7955ef; outline-offset: 2px; }
+.hd-product-photos { padding: 8px; border: 1px solid #e7def7; border-radius: 10px; background: #faf7ff; }
+.hd-product-photos img { display: block; width: min(232px,100%); height: auto; aspect-ratio: 1; object-fit: contain; background: #fff; border-radius: 8px; margin: auto; }
+.hd-photo-controls { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 7px; }
+.hd-photo-controls button { min-width: 36px; min-height: 36px; border: 1px solid #d8c9ef; border-radius: 8px; background: #fff; color: #5332ca; cursor: pointer; font-size: 20px; }
+.hd-photo-controls button:disabled { opacity: .45; cursor: default; }
+.hd-product-photos small, .hd-photo-label { display: block; margin-top: 6px; font-size: .85em; color: #625671; }

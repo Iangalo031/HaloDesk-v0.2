@@ -33,6 +33,7 @@ import * as ownerStaff from '@/app/api/owner/staff/route';
 import * as ownerSummary from '@/app/api/owner/summaries/route';
 import {POST as chat} from '@/app/api/chat/route';
 import {GET as chatSession} from '@/app/api/chat/session/route';
+import {GET as ownerInbox} from '@/app/api/owner/inbox/route';
 import * as stockOwner from '@/app/api/owner/stock-alerts/route';
 import {POST as stockPublic} from '@/app/api/chat/stock-alert/route';
 import {offerStockAlert,registerStockAlert,cancelStockAlert,sendStockAlert} from '@/lib/stock-alerts';
@@ -63,7 +64,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -741,6 +742,38 @@ describe('booking, human takeover and summaries',()=>{
   const response=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'Can I speak with staff?'}));expect((await response.json()).mode).toBe('human');expect(fixture.calls).toBe(0);
   expect((await ownerConversation.POST(json('/api/owner/conversations',{slug:business.slug,session_id:session,action:'reply',content:'Hello, our team is here to help.'}))).status).toBe(200);
   const history=await ownerConversation.GET(new Request('https://halodesk.test/api/owner/conversations?slug='+business.slug+'&session_id='+session));expect((await history.json()).messages.at(-1).role).toBe('staff');
+ });
+ it('returns only a revision for idle polls, then refreshes messages and staff takeover without losing the thread',async()=>{
+  const session=randomUUID();await fixture.sql`INSERT INTO messages(business_id,session_id,role,content)
+    VALUES(${business.id},${session},'user','Hello'),(${business.id},${session},'assistant',${'Long answer '.repeat(400)})`;
+  const base=`https://halodesk.test/api/chat/session?slug=${business.slug}&session_id=${session}`;
+  const first=await (await chatSession(new Request(base))).json();expect(first.messages).toHaveLength(2);
+  const original=fixture.sql,queries:string[]=[];
+  fixture.sql=(strings:TemplateStringsArray,...values:unknown[])=>{queries.push(strings.join(''));return original(strings,...values);};
+  try{
+    const idle=await (await chatSession(new Request(base+'&revision='+first.revision))).json();
+    expect(idle).toMatchObject({unchanged:true,mode:'ai',revision:first.revision});expect(idle.messages).toBeUndefined();
+    expect(queries.some(query=>/SELECT role,content,id/.test(query))).toBe(false);
+    await signIn();
+    const ownerBase=`https://halodesk.test/api/owner/conversations?slug=${business.slug}&session_id=${session}`;
+    const thread=await (await ownerConversation.GET(new Request(ownerBase))).json();queries.length=0;
+    const ownerIdle=await (await ownerConversation.GET(new Request(ownerBase+'&revision='+thread.revision))).json();
+    expect(ownerIdle.unchanged).toBe(true);expect(ownerIdle.messages).toBeUndefined();
+    expect(queries.some(query=>query.includes('SELECT m.role,m.content'))).toBe(false);
+    await ownerConversation.POST(json('/api/owner/conversations',{slug:business.slug,session_id:session,action:'takeover'}));
+    const changed=await (await chatSession(new Request(base+'&revision='+first.revision))).json();
+    expect(changed.mode).toBe('human');expect(changed.revision).not.toBe(first.revision);expect(changed.messages).toHaveLength(2);
+    await original`INSERT INTO messages(business_id,session_id,role,content) VALUES(${business.id},${session},'staff','Hello from our team')`;
+    const updated=await (await chatSession(new Request(base+'&revision='+changed.revision))).json();
+    expect(updated.messages.at(-1)).toMatchObject({role:'staff',content:'Hello from our team'});
+  }finally{fixture.sql=original;}
+ });
+ it('projects only a short inbox preview inside Postgres and excludes saved media metadata',async()=>{
+  const session=randomUUID(),prefix='A'.repeat(600),content=prefix+'\n\nHaloDesk product cards v1 · '+JSON.stringify([{name:'Private ref',url:'https://example.org/product'}]);
+  await fixture.sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${business.id},${session},'assistant',${content})`;
+  await signIn();const response=await ownerInbox(new Request(`https://halodesk.test/api/owner/inbox?slug=${business.slug}`));
+  expect(response.status).toBe(200);const item=(await response.json()).sessions.find((s:any)=>s.session_id===session);
+  expect(item.preview).toHaveLength(240);expect(item.preview).not.toContain('Private ref');
  });
  it('summarizes only the tenant’s real transcript and caches unchanged conversations',async()=>{
   await signIn();const session=randomUUID();await fixture.sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${business.id},${session},'user','What are your hours?')`;

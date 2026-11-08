@@ -11,11 +11,12 @@ import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,cl
 import {apiError,noStore} from '@/lib/api-errors';
 import {messageForConversation} from '@/lib/chat-message';
 import {storeMessageMedia} from '@/lib/product-media';
+import {attachCatalogGalleries} from '@/lib/catalog-gallery-server';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
  let lease:{id:string;turn:number;budgetReserved:boolean}|undefined;
  try{
-  requireSameOrigin(req);const session=await getPreview(req),body=await boundedJson(req,8_000);
+  requireSameOrigin(req);const session=await getPreview(req,true),body=await boundedJson(req,8_000);
   if(!session.reviewed)throw new RequestError('Review and approve the extracted information first.',409,'REVIEW_REQUIRED');
   const message=typeof body.message==='string'?body.message.trim():'';
   if(!message||message.length>1600)throw new RequestError('Message must be 1–1600 characters.');
@@ -55,7 +56,8 @@ export async function POST(req:Request){
   const parsed=parseConversationResponse(response);
   const decision=clinic?clinicDecision(parsed):null;
   const referral=decision?clinicReferral(decision):null;
-  const answer:ReturnType<typeof renderConversation>=referral??renderConversation(parsed,evidence,catalog,{galleries,question:message});
+  const answer:ReturnType<typeof renderConversation>=attachCatalogGalleries(
+    referral??renderConversation(parsed,evidence,catalog,{galleries,question:message}),catalog,'/api/preview/photos');
   const {reply}=answer;
   const traceId=answerTrace('preview',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute:decision?.route,durationMs:Date.now()-started,usage:response.usage,replyCharacters:reply.length});
   const messages=[...session.messages,{role:'user',content:message},{role:'assistant',content:storeMessageMedia(reply,answer),shopping:null}].slice(-40);

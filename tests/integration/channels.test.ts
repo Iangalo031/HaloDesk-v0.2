@@ -45,7 +45,7 @@ async function directChannel(provider='messenger',asset='111',auto=true,business
 }
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
+ for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
 },30000);
 afterAll(async()=>{await pg?.close();});
@@ -167,6 +167,11 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const response=await ownerConversations.POST(json('/api/owner/conversations',{slug:fixture.business.slug,session_id:event.session_id,action:'reply',content:'Our team is here.'}));expect(await response.json()).toMatchObject({ok:true,mode:'human',delivery:'queued'});
   await runChannelWorker();expect(fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/messages'))).toHaveLength(1);
   const history=await (await ownerConversations.GET(new Request(`https://halodesk.test/api/owner/conversations?slug=${fixture.business.slug}&session_id=${event.session_id}`))).json();expect(history.channel.provider).toBe('messenger');expect(history.messages.at(-1)).toMatchObject({role:'staff',delivery_status:'sent'});
+  const threadUrl=`https://halodesk.test/api/owner/conversations?slug=${fixture.business.slug}&session_id=${event.session_id}&revision=${history.revision}`;
+  expect((await (await ownerConversations.GET(new Request(threadUrl))).json()).unchanged).toBe(true);
+  await fixture.sql`UPDATE channel_outgoing SET status='delivery_unknown',error='Provider confirmation pending' WHERE business_id=${fixture.business.id}`;
+  const delivery=await (await ownerConversations.GET(new Request(threadUrl))).json();
+  expect(delivery.revision).not.toBe(history.revision);expect(delivery.messages.at(-1).delivery_status).toBe('delivery_unknown');
   await fixture.sql`UPDATE business_channels SET auto_reply=true`;await enqueueMetaPayload(meta());await runChannelWorker();expect(fixture.aiCalls).toBe(0);
  });
  it('blocks public chat/session access to private channel conversations and ignores client-supplied transport flags',async()=>{

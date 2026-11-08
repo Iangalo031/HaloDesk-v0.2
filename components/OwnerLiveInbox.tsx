@@ -8,6 +8,7 @@ type Message={id:string;role:'user'|'assistant'|'staff';content:string;delivery_
 export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact?:boolean}){
  const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[messages,setMessages]=useState<Message[]>([]),[mode,setMode]=useState<'ai'|'human'>('ai'),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[channel,setChannel]=useState<{provider:string;display_name:string}|null>(null);
  const selectedRef=useRef('');selectedRef.current=selected;
+ const transcriptRevision=useRef({key:'',revision:''});
  const refresh=useCallback(async()=>{
   try{const r=await fetch(`/api/owner/inbox?slug=${encodeURIComponent(slug)}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error);const items:Session[]=j.sessions||[];setSessions(items);
    if(!selectedRef.current&&items.length)setSelected(items[0].session_id);
@@ -15,7 +16,9 @@ export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact
  },[slug]);
  const loadThread=useCallback(async()=>{
   if(!selected)return;
-  try{const r=await fetch(`/api/owner/conversations?slug=${encodeURIComponent(slug)}&session_id=${encodeURIComponent(selected)}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error);if(selectedRef.current!==selected)return;setChannel(j.channel||null);setMessages(j.messages||[]);setMode(j.mode==='human'?'human':'ai');
+  const key=slug+':'+selected,cursor=transcriptRevision.current.key===key?transcriptRevision.current.revision:'';
+  try{const r=await fetch(`/api/owner/conversations?slug=${encodeURIComponent(slug)}&session_id=${encodeURIComponent(selected)}${cursor?'&revision='+cursor:''}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error);if(selectedRef.current!==selected)return;setChannel(j.channel||null);if(!j.unchanged)setMessages(j.messages||[]);setMode(j.mode==='human'?'human':'ai');
+   if(typeof j.revision==='string')transcriptRevision.current={key,revision:j.revision};
    const entry=sessions.find(s=>s.session_id===selected);
    if(entry&&Number(entry.unread_count)>0){await fetch('/api/owner/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,session_id:selected})});}
   }catch(e){setNotice(e instanceof Error?e.message:'Could not load thread.');}

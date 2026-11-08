@@ -6,17 +6,20 @@ import { notifyOwners } from '@/lib/owner-notifications';
 import {learnFromNewStaffReply} from '@/lib/learning';
 import {messageWithMedia} from '@/lib/product-media';
 import {queueChannelStaffReply} from '@/lib/channel-worker';
+import {conversationRevision} from '@/lib/conversation-revision';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function GET(req:Request){
   const url=new URL(req.url),access=await ownerBusiness(url.searchParams.get('slug')||''),session=url.searchParams.get('session_id')||'';
   if(!access)return NextResponse.json({error:'Not authorized.'},{status:403});
   if(!uuid.test(session))return NextResponse.json({error:'Invalid session.'},{status:400});
-  const sql=db();const rows=await sql`SELECT m.role,m.content,m.id,o.status AS delivery_status,o.error AS delivery_error FROM (SELECT role,content,id FROM messages WHERE business_id=${access.business.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m LEFT JOIN channel_outgoing o ON o.message_id=m.id AND o.business_id=${access.business.id} ORDER BY m.id ASC`;
-  if(!rows.length)return NextResponse.json({error:'Session not found.'},{status:404});
-  const ctrl=await sql`SELECT mode FROM chat_controls WHERE business_id=${access.business.id} AND session_id=${session}`;
+  const sql=db(),snapshot=await conversationRevision(access.business.id,session);
+  if(!snapshot.message_count)return NextResponse.json({error:'Session not found.'},{status:404});
   const channel=await sql`SELECT c.provider,c.display_name FROM channel_conversations v JOIN business_channels c ON c.id=v.channel_id WHERE v.business_id=${access.business.id} AND v.session_id=${session}`;
-  return NextResponse.json({mode:ctrl[0]?.mode||'ai',channel:channel[0]??null,messages:rows.map(row=>messageWithMedia({id:row.id,role:row.role,content:row.content,delivery_status:row.delivery_status,delivery_error:row.delivery_error}))},{headers:{'Cache-Control':'no-store'}});
+  const meta={mode:snapshot.mode,revision:snapshot.revision,channel:channel[0]??null};
+  if(url.searchParams.get('revision')===snapshot.revision)return NextResponse.json({...meta,unchanged:true},{headers:{'Cache-Control':'no-store'}});
+  const rows=await sql`SELECT m.role,m.content,m.id,o.status AS delivery_status,o.error AS delivery_error FROM (SELECT role,content,id FROM messages WHERE business_id=${access.business.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m LEFT JOIN channel_outgoing o ON o.message_id=m.id AND o.business_id=${access.business.id} ORDER BY m.id ASC`;
+  return NextResponse.json({...meta,messages:rows.map(row=>messageWithMedia({id:row.id,role:row.role,content:row.content,delivery_status:row.delivery_status,delivery_error:row.delivery_error}))},{headers:{'Cache-Control':'no-store'}});
 }
 export async function POST(req:Request){
   if(!sameOrigin(req))return NextResponse.json({error:'Invalid origin.'},{status:403});

@@ -9,6 +9,7 @@ type ColorJob={id:string;business_id:string};
 type ColorRow={product_key:string;product:PreviewProduct};
 type Estimate={status:'clear'|'unclear';families:ColorFamily[]};
 const batchSize=20;
+const photoCacheMs=7*24*60*60*1_000;
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const visionFormat={type:'json_schema',name:'catalog_color_estimate',strict:true,schema:{
   type:'object',additionalProperties:false,required:['status','families'],properties:{
@@ -27,14 +28,16 @@ export function parseColorEstimate(value: unknown): Estimate {
 }
 
 async function reserve(job: ColorJob, token: string, kind:'image'|'vision') {
-  const [row]=await db()`SELECT halodesk_color_reserve(${job.business_id}::uuid,${job.id}::uuid,${token}::uuid,${kind}) AS saved`;
+  const [row]=await db()`SELECT halodesk_color_reserve(${job.business_id}::uuid,${job.id}::uuid,${token}::uuid,${kind}) AS saved
+    WHERE ${kind}<>'image' OR EXISTS(SELECT 1 FROM business_sync_runs
+      WHERE id=${job.id} AND business_id=${job.business_id} AND color_image_bytes<10000000)`;
   return row?.saved===true;
 }
 
 /** A bounded, resumable phase of the existing sync worker. Never called by chat/preview routes. */
 export async function syncCatalogColors(job: ColorJob, token: string, signal: AbortSignal): Promise<boolean> {
   const sql=db();
-  const rows=await sql`SELECT p.product_key,p.product FROM business_sync_products p
+  const rows=await sql`SELECT p.product_key,halodesk_catalog_compact(p.product) AS product FROM business_sync_products p
     JOIN business_sync_runs j ON j.id=p.run_id AND j.business_id=p.business_id
     WHERE p.run_id=${job.id} AND p.business_id=${job.business_id} AND j.status='running' AND j.worker_token=${token}
       AND (p.product->'catalogColors'->>'version') IS DISTINCT FROM ${catalogColorVersion}
@@ -58,7 +61,8 @@ export async function syncCatalogColors(job: ColorJob, token: string, signal: Ab
       const photo=productColorPhoto(row.product,label);
       if (!photo) {entries.push(uncertain('no_variant_photo'));continue;}
       if (!enabled) {entries.push(uncertain('disabled'));continue;}
-      // Re-fetching verifies bytes; the URL itself may change only to refresh a CDN version.
+      // Reuse an unchanged URL for seven days. Changed URLs or expired entries
+      // get a bounded byte check; never crawl/download the whole product gallery.
       const inputHash=hash({version:catalogColorVersion,model,product:row.product_key,name:row.product.name,
         description:row.product.description,label});
       try {
@@ -69,20 +73,34 @@ export async function syncCatalogColors(job: ColorJob, token: string, signal: Ab
           entries.push(uncertain('unavailable'));continue;
         }
         if (productPhotos>=2&&!cached) {entries.push(uncertain('budget'));continue;}
-        let downloaded=images.get(photo.url);
-        if (!downloaded) {
-          if (!await reserve(job,token,'image')) {entries.push(uncertain('budget'));continue;}
-          downloaded=readColorImage(photo.url,signal);images.set(photo.url,downloaded);
-        }
-        const image=await downloaded;
-        if (signal.aborted) break;
         let result:Estimate,checkedAt:string;
-        if (cached?.image_hash===image.hash) {
+        const verifiedAt=Date.parse(cached?.result?.verified_at ?? '');
+        const fresh=cached?.result?.image_url===photo.url && Number.isFinite(verifiedAt) &&
+          verifiedAt<=Date.now() && Date.now()-verifiedAt<photoCacheMs && cached?.result?.status!=='unavailable';
+        let image:Awaited<ReturnType<typeof readColorImage>>|undefined;
+        if (!fresh) {
+          let downloaded=images.get(photo.url);
+          if (!downloaded) {
+            if (!await reserve(job,token,'image')) {entries.push(uncertain('budget'));continue;}
+            downloaded=readColorImage(photo.url,signal).then(async image=>{
+              await sql`UPDATE business_sync_runs SET color_image_bytes=color_image_bytes+${image.bytes??0}
+                WHERE id=${job.id} AND business_id=${job.business_id} AND status='running' AND worker_token=${token}`;
+              return image;
+            });
+            images.set(photo.url,downloaded);
+          }
+          image=await downloaded;
+          if (signal.aborted) break;
+        }
+        if (fresh || cached?.image_hash===image?.hash) {
           result=parseColorEstimate(cached.result);checkedAt=new Date(cached.checked_at).toISOString();
-          await sql`UPDATE business_catalog_color_cache SET last_used_at=now() WHERE business_id=${job.business_id} AND input_hash=${inputHash}`;
+          await sql`UPDATE business_catalog_color_cache SET last_used_at=now(),
+            result=result || ${JSON.stringify({image_url:photo.url,verified_at:fresh?cached.result.verified_at:new Date().toISOString()})}::jsonb
+            WHERE business_id=${job.business_id} AND input_hash=${inputHash}`;
           await sql`UPDATE business_sync_runs SET color_cache_hits=color_cache_hits+1
             WHERE id=${job.id} AND business_id=${job.business_id} AND status='running' AND worker_token=${token}`;
         } else {
+          if (!image) throw new Error('Missing paired image.');
           if (productPhotos>=2||!await reserve(job,token,'vision')) {entries.push(uncertain('budget'));continue;}
           productPhotos++;
           const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0});
@@ -95,13 +113,14 @@ export async function syncCatalogColors(job: ColorJob, token: string, signal: Ab
           if(response.status!=='completed'||!response.output_text) throw new Error('Color analysis incomplete.');
           result=parseColorEstimate(JSON.parse(response.output_text));checkedAt=new Date().toISOString();
           await sql`INSERT INTO business_catalog_color_cache(business_id,input_hash,product_key,image_hash,result)
-            VALUES(${job.business_id},${inputHash},${row.product_key},${image.hash},${JSON.stringify(result)}::jsonb)
+            VALUES(${job.business_id},${inputHash},${row.product_key},${image.hash},
+              ${JSON.stringify({...result,image_url:photo.url,verified_at:checkedAt})}::jsonb)
             ON CONFLICT(business_id,input_hash) DO UPDATE SET image_hash=excluded.image_hash,result=excluded.result,
               checked_at=now(),last_used_at=now()`;
         }
         entries.push(result.status==='clear'
-          ?{label,families:result.families,basis:'photo',imageUrl:photo.url,imageHash:image.hash,checkedAt}
-          :{...uncertain('unclear'),imageUrl:photo.url,imageHash:image.hash,checkedAt});
+          ?{label,families:result.families,basis:'photo',imageUrl:photo.url,imageHash:image?.hash??cached.image_hash,checkedAt}
+          :{...uncertain('unclear'),imageUrl:photo.url,imageHash:image?.hash??cached.image_hash,checkedAt});
       } catch {
         if (signal.aborted) break;
         // Brief negative caching prevents broken photos from consuming every next scan's budget.

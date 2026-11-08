@@ -62,6 +62,8 @@ export async function stageSyncCsv(businessId: string, products: SyncProduct[]):
         AS item(product_key text,name_key text,confidence int,product jsonb)
     )
     SELECT id FROM job`;
+  if(row?.id)await db()`UPDATE business_sync_runs SET media=halodesk_catalog_media(business_id,id)
+    WHERE business_id=${businessId} AND id=${row.id} AND status='review'`;
   return row?.id ?? null;
 }
 
@@ -82,7 +84,7 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
     SELECT published_at FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
     ORDER BY published_at DESC,id DESC LIMIT 1
   ), catalog AS (
-    SELECT published_at,product_count,limited,(unavailable>0) AS incomplete FROM business_sync_runs
+    SELECT id,published_at,product_count,limited,media,(unavailable>0) AS incomplete FROM business_sync_runs
     WHERE business_id=${businessId} AND catalog_live
   )
   SELECT
@@ -94,8 +96,9 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
     (SELECT published_at FROM catalog) AS catalog_at,
     coalesce((SELECT product_count FROM catalog),0) AS product_count,
     coalesce((SELECT limited OR incomplete FROM catalog),false) AS limited,
+    (SELECT media FROM catalog) AS published_media,
     (SELECT coalesce(jsonb_agg(entries.product ORDER BY entries.name_key,entries.product_key),'[]'::jsonb) FROM (
-      SELECT p.product,p.name_key,p.product_key FROM newest j JOIN business_sync_products p
+      SELECT halodesk_catalog_compact(p.product) AS product,p.name_key,p.product_key FROM newest j JOIN business_sync_products p
         ON p.run_id=j.id AND p.business_id=j.business_id
       WHERE j.status='review' ORDER BY p.name_key,p.product_key LIMIT ${syncReviewPageSize} OFFSET ${(reviewPage-1)*syncReviewPageSize}
     ) entries) AS review_products,
@@ -104,7 +107,7 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
   const {settings,run,website_at,catalog_at,product_count,limited} = row;
   return {
     settings,run,
-    published:{website_at,catalog_at,product_count:Number(product_count),limited},
+    published:{website_at,catalog_at,product_count:Number(product_count),limited,media:row.published_media},
     review: run?.status === 'review' ? {products:normalizeProducts(row.review_products),pages:row.review_pages} : null,
     local_worker: process.env.NODE_ENV !== 'production' && !syncDispatchConfigured(),
   };
@@ -149,7 +152,7 @@ export async function readSyncedBusinessData(businessId: string, question: strin
           WHERE entry->>'basis'='unknown')) AS unresolved
       FROM catalog c JOIN business_sync_products p ON p.run_id=c.id AND p.business_id=${businessId} CROSS JOIN words
     ), matches AS (
-      SELECT p.product,p.name_key,p.product_key,
+      SELECT halodesk_catalog_compact(p.product) AS product,p.name_key,p.product_key,
         CASE WHEN strpos(' ' || ${asked} || ' ',' ' || p.name_key || ' ')>0 THEN 20 ELSE 0 END +
         CASE WHEN p.color_search @@ words.colors THEN 12 ELSE 0 END +
         coalesce(ts_rank(p.search_document,words.asked)*8,0) + coalesce(ts_rank(p.search_document,words.recent),0) AS score
@@ -158,7 +161,7 @@ export async function readSyncedBusinessData(businessId: string, question: strin
       WHERE p.search_document @@ words.asked OR p.search_document @@ words.recent OR p.color_search @@ words.colors
       ORDER BY score DESC,p.name_key,p.product_key LIMIT 16
     ), samples AS (
-      SELECT p.product,p.name_key,p.product_key
+      SELECT halodesk_catalog_compact(p.product) AS product,p.name_key,p.product_key
       FROM catalog c JOIN business_sync_products p ON p.run_id=c.id AND p.business_id=${businessId}
       WHERE NOT EXISTS(SELECT 1 FROM matches)
       ORDER BY p.name_key,p.product_key LIMIT 8

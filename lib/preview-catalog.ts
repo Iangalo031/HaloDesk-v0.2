@@ -3,6 +3,7 @@ import type {ReceptionistProfile} from './receptionist-style';
 import {normalizeProductPhoto, type ProductPhotoAsset} from './product-media';
 import {validatePublicWebsiteUrl} from './website-safety';
 import type {CatalogColors, ColorPhoto} from './catalog-colors';
+import type {ProductGallery, ProductGallerySummary} from './product-gallery';
 
 export type WebsiteLink = {label: string; url: string};
 export type WebsiteObservation = {url: string; checkedAt: string};
@@ -25,6 +26,8 @@ export type PreviewProduct = {
   variants?: PreviewVariant[];
   photo?: ProductPhotoAsset & {source: WebsiteObservation};
   colorPhotos?: ColorPhoto[];
+  gallery?: ProductGallery;
+  gallerySummary?: ProductGallerySummary;
   catalogColors?: CatalogColors;
   bestseller?: WebsiteObservation;
   details?: {
@@ -140,6 +143,8 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
     const photoRecord = [detailPage, ...observed].find(item =>
       item?.photo && url && productUrlKey(item.url, site) === productUrlKey(url, site));
     const photo = normalizeProductPhoto(photoRecord?.photo);
+    const galleryRecord = [detailPage, ...observed].find(item => item?.gallery && url &&
+      productUrlKey(item.url, site) === productUrlKey(url, site));
     const sku = detailPage?.sku ?? offer?.sku ?? observed.find(item=>item.sku)?.sku;
     result.set(name, {
       name: detailPage?.name ?? product.name,
@@ -151,6 +156,7 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
       ...(url && detailPage?.details ? {details: detailPage.details} : {}),
       ...(url && detailPage?.colorPhotos?.length ? {colorPhotos: detailPage.colorPhotos} : {}),
       ...(photo && photoRecord?.photo ? {photo: {...photo, source: photoRecord.photo.source}} : {}),
+      ...(galleryRecord?.gallery ? {gallery: galleryRecord.gallery} : {}),
       ...(badge ? {bestseller: badge.bestseller} : {}),
     });
   }

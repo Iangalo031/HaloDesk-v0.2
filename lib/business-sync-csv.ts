@@ -1,6 +1,7 @@
 import {parseString} from '@fast-csv/parse';
 import {catalogKey, catalogUrl, productUrlKey, websiteSource} from './preview-catalog';
 import {productPhotoUrl} from './product-media';
+import {productGallery} from './product-gallery';
 import {syncCatalogLimit, syncCsvLimitBytes, type SyncProduct} from './business-sync-model';
 import {RequestError} from './request-security';
 
@@ -55,6 +56,8 @@ export async function readSyncCsv(file: File): Promise<SyncProduct[]> {
         const asset = row.image_url?.trim();
         const photo = asset ? productPhotoUrl(asset) : null;
         if (asset && !photo) throw new RequestError(`CSV row ${rows+1} needs a public HTTPS image URL.`);
+        const extra = (row.gallery_image_urls ?? '').split('|').map(value => value.trim()).filter(Boolean);
+        if (extra.some(value => !productPhotoUrl(value))) throw new RequestError(`CSV row ${rows+1} has an invalid gallery image URL.`);
         const key = url.origin + productUrlKey(url.href,url);
         const source = {url: url.href, checkedAt};
         const group = groups.get(key) ?? {product: {
@@ -65,6 +68,10 @@ export async function readSyncCsv(file: File): Promise<SyncProduct[]> {
           throw new RequestError(`CSV row ${rows+1} assigns a different product name to an earlier URL.`);
         }
         if (!group.product.photo && photo) group.product.photo = {url: photo, source};
+        const images = [photo, ...extra].filter((value):value is string => !!value).map(url => ({url,
+          ...(color ? {colors:[color]} : {}), ...(sku ? {skus:[sku]} : {})}));
+        const gallery = productGallery([...(group.product.gallery?.photos ?? []), ...images],source,group.product.gallery?.limited);
+        if (gallery) group.product.gallery = gallery;
         if (size || color || amount || availability || sku) {
           const variantKey = JSON.stringify([catalogKey(size ?? ''),catalogKey(color ?? ''),sku.toLowerCase()]);
           if (group.variantKeys.has(variantKey)) throw new RequestError(`CSV row ${rows+1} repeats an earlier variant.`);

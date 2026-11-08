@@ -1,6 +1,9 @@
-import {Fragment} from 'react';
+'use client';
+
+import {Fragment,useState} from 'react';
 import {messagePresentation, type MessageLink, type MessageSpan} from '@/lib/chat-message';
 import {productCardPhoto, visibleProductCards, type GalleryCard, type ProductCard} from '@/lib/product-media';
+import ProductPhotos from './ProductPhotos';
 
 function spans(items: MessageSpan[]) {
   return items.map((item, index) => item.url
@@ -8,17 +11,26 @@ function spans(items: MessageSpan[]) {
     : <Fragment key={index}>{item.text}</Fragment>);
 }
 
+function ProductItem({card,single,number}:{card:ProductCard;single:boolean;number:number}) {
+  const [open,setOpen]=useState(false);
+  const source=productCardPhoto(card,single);
+  return <li><a className={single?'hd-product-card hd-product-card-single':'hd-product-card'}
+    href={card.url} target="_blank" rel="noopener noreferrer">
+    {source&&!open&&<img className="hd-product-image" src={source} alt={`Catalog photo of ${card.name}`}
+      width={single?232:62} height={single?174:66} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+      onError={event=>{event.currentTarget.hidden=true;}}/>}
+    <span className="hd-product-title">{single?card.name:`${number}. ${card.name}`}<small>View product ↗</small></span>
+  </a>{card.photoGallery&&<>
+    <button className="hd-photo-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      {open?'Close photos':`View ${card.photoGallery.count} captured photos`}
+    </button>
+    {open&&<ProductPhotos href={card.photoGallery.href} name={card.name}/>}
+  </>}</li>;
+}
+
 function ProductList({cards, start, single}: {cards: ProductCard[]; start: number; single: boolean}) {
   return <ol className="hd-product-list" start={start} aria-label="Products">{cards.map((card, index) => {
-    const source = productCardPhoto(card, single);
-    return <li key={card.url}><a className={single?'hd-product-card hd-product-card-single':'hd-product-card'}
-      href={card.url} target="_blank" rel="noopener noreferrer">
-      {source && <img className="hd-product-image" src={source} alt={`Catalog photo of ${card.name}`}
-        loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }}/>}
-      <span className="hd-product-title">{single ? card.name : `${start + index}. ${card.name}`}
-        <small>View product ↗</small>
-      </span>
-    </a></li>;
+    return <ProductItem key={card.url} card={card} single={single} number={start+index}/>;
   })}</ol>;
 }
 
@@ -26,6 +38,7 @@ export default function AssistantMessage({content, links, products, galleries}: 
   content: string; links?: MessageLink[]; products?: ProductCard[]; galleries?: GalleryCard[];
 }) {
   const result = messagePresentation(content, links, products, galleries);
+  const [more,setMore]=useState(false);
   return <div className="hd-answer">
     {result.blocks.map((block, index) => {
       if (block.kind === 'paragraph') return <p key={index}>{spans(block.spans)}</p>;
@@ -36,10 +49,12 @@ export default function AssistantMessage({content, links, products, galleries}: 
     })}
     {!!result.cards.length && <div className="hd-product-cards">
       <ProductList cards={result.cards.slice(0, visibleProductCards)} start={1} single={result.cards.length===1}/>
-      {result.cards.length > visibleProductCards && <details>
-        <summary>Show {result.cards.length - visibleProductCards} more</summary>
-        <ProductList cards={result.cards.slice(visibleProductCards)} start={visibleProductCards+1} single={false}/>
-      </details>}
+      {result.cards.length > visibleProductCards && <>
+        <button className="hd-photo-toggle" type="button" aria-expanded={more} onClick={()=>setMore(!more)}>
+          {more?'Show fewer products':`Show ${result.cards.length-visibleProductCards} more`}
+        </button>
+        {more&&<ProductList cards={result.cards.slice(visibleProductCards)} start={visibleProductCards+1} single={false}/>}
+      </>}
     </div>}
     {!!result.galleries.length && <div className="hd-answer-galleries" aria-label="Work samples">
       {result.galleries.map(gallery => <a key={gallery.url} className="hd-answer-gallery"

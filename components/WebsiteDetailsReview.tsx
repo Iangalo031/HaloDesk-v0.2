@@ -84,7 +84,7 @@ export default function WebsiteDetailsReview({draft,selection,disabled,onChange}
               onError={event => { event.currentTarget.hidden = true; }}/>
             <label><input type="checkbox" checked={kept && !selection.excluded_product_photos?.includes(product.name)} disabled={!kept}
               onChange={event => onChange({...selection,excluded_product_photos:toggle(selection.excluded_product_photos,product.name,event.target.checked)})}/>
-              Use this product photo in chat
+              Use this product's captured photos in chat
             </label>
             {product.photo?.source && <a href={product.photo.source.url} target="_blank" rel="noopener noreferrer">Photo source ↗</a>}
           </div>}

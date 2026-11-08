@@ -34,7 +34,17 @@ export function reviewedWebsiteFields(source: ImportDraft, selection: Record<str
           delete approved.bestseller;
           delete approved.details;
         }
-        if (withoutPhotos.has(product.name)) delete approved.photo;
+        if (withoutPhotos.has(product.name)) {
+          delete approved.photo;
+          delete approved.gallery;
+          delete approved.gallerySummary;
+          delete approved.colorPhotos;
+          delete approved.catalogColors;
+          if (approved.variants) approved.variants = approved.variants.map(variant => {
+            const {photo: _photo, ...rest} = variant;
+            return rest;
+          });
+        }
         return approved;
       });
   }

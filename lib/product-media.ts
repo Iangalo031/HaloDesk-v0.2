@@ -1,5 +1,8 @@
+import {galleryEndpoint, productGalleryLimit} from './product-gallery';
+
 export type ProductPhotoAsset = {url: string; thumbnailUrl?: string};
-export type ProductCard = {name: string; url: string; photo?: ProductPhotoAsset};
+export type ProductCard = {name: string; url: string; photo?: ProductPhotoAsset;
+  photoGallery?: {href: string; count: number; limited: boolean}};
 export type GalleryPhoto = ProductPhotoAsset & {alt?: string};
 export type GalleryCard = {name: string; url: string; photos: GalleryPhoto[]};
 export type MessageMedia = {product_cards?: ProductCard[]; gallery_cards?: GalleryCard[]};
@@ -54,7 +57,11 @@ export function normalizeProductCards(value: unknown): ProductCard[] {
     if (!name || !url || seen.has(url)) continue;
     seen.add(url);
     const photo = normalizeProductPhoto(raw.photo);
-    cards.push(photo ? {name, url, photo} : {name, url});
+    const href = galleryEndpoint(raw.photoGallery?.href);
+    const count = raw.photoGallery?.count;
+    const photoGallery = href && Number.isInteger(count) && count > 1 && count <= productGalleryLimit
+      ? {href, count, limited: raw.photoGallery.limited === true} : undefined;
+    cards.push({name, url, ...(photo ? {photo} : {}), ...(photoGallery ? {photoGallery} : {})});
   }
   return cards;
 }
@@ -130,5 +137,7 @@ export function messageWithMedia<T extends {role: string; content: string}>(mess
 }
 
 export function productCardPhoto(card: ProductCard, single: boolean): string | undefined {
-  return single ? card.photo?.url : card.photo?.thumbnailUrl ?? card.photo?.url;
+  // Use only a thumbnail actually supplied by the source; never synthesize transform URLs.
+  void single;
+  return card.photo?.thumbnailUrl ?? card.photo?.url;
 }

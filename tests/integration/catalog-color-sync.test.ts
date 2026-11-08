@@ -45,7 +45,7 @@ async function next(run:Job) {
 }
 beforeAll(async()=>{
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+  for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
   const query=(strings:TemplateStringsArray,...values:unknown[])=>{
     const text=strings.reduce((s,p,i)=>s+(i?'$'+i:'')+p,'');
     return {text,values,then:(resolve:any,reject:any)=>pg.query(text,values).then(r=>r.rows).then(resolve,reject),
@@ -70,6 +70,15 @@ beforeEach(async()=>{
 });
 
 describe('bounded selective color sync',()=>{
+ it('stops starting new image checks after ten MB of successfully processed source image payloads',async()=>{
+  fixture.image.mockResolvedValue({hash:'a'.repeat(64),bytes:2_500_000,dataUrl:'data:image/jpeg;base64,dGVzdA=='});
+  const run=await job();for(let i=0;i<8;i++)await add(run,{...product('Moon Mist','Garment '+i),photo:{url:photo+'?item='+i,source}},'meter-'+i);
+  await finish(run);
+  expect(fixture.image).toHaveBeenCalledTimes(4);
+  const [usage]=await fixture.sql`SELECT color_image_bytes,color_fetches FROM business_sync_runs WHERE id=${run.id}`;
+  expect(Number(usage.color_image_bytes)).toBe(10_000_000);expect(usage.color_fetches).toBe(4);
+  expect((await saved(run,'meter-7')).catalogColors?.entries[0]).toMatchObject({basis:'unknown',reason:'budget'});
+ });
  it('skips photo fetching and the AI for names resolved from text',async()=>{
   const run=await job();const item=product('Midnight Onyx');item.details!.colors.push('Blush Pink','Champagne Beige','Ivory');
   await add(run,item);await finish(run);
@@ -88,7 +97,10 @@ describe('bounded selective color sync',()=>{
   let run=await job();await add(run,product());await finish(run);
   run=await next(run);await add(run,product());await finish(run);
   expect(fixture.api).toHaveBeenCalledTimes(1);
+  expect(fixture.image).toHaveBeenCalledTimes(1);
   expect((await fixture.sql`SELECT color_cache_hits FROM business_sync_runs WHERE id=${run.id}`)[0].color_cache_hits).toBe(1);
+  await fixture.sql`UPDATE business_catalog_color_cache SET result=result || jsonb_build_object('verified_at',now()-interval '8 days')
+    WHERE business_id=${business}`;
   fixture.image.mockResolvedValue({hash:'b'.repeat(64),dataUrl:'data:image/jpeg;base64,dGVzdA=='});
   run=await next(run);await add(run,product());await finish(run);expect(fixture.api).toHaveBeenCalledTimes(2);
   const foreign=await job(other);await add(foreign,product());await finish(foreign);expect(fixture.api).toHaveBeenCalledTimes(3);

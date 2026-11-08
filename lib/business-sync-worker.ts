@@ -108,7 +108,7 @@ async function finishJob(job: Job, token: string) {
   const knowledge=home?buildWebsiteKnowledge(businessPages,home.url):[];
   const facts=home?readWebsiteBusinessFacts(businessPages,[]):[];
   const [finished]=await sql`UPDATE business_sync_runs SET knowledge=${JSON.stringify(knowledge)}::jsonb,
-      facts=${JSON.stringify(facts)}::jsonb,finished_at=now()
+      facts=${JSON.stringify(facts)}::jsonb,finished_at=now(),media=halodesk_catalog_media(business_id,id)
     WHERE business_id=${business} AND id=${id} AND status='running' AND worker_token=${token}
     RETURNING product_count`;
   if (!finished) return;

@@ -66,5 +66,6 @@ export async function readColorImage(raw: string, signal: AbortSignal) {
   const prepared=await sharp(bytes,{limitInputPixels:24_000_000,animated:false}).rotate()
     .resize({width:768,height:768,fit:'inside',withoutEnlargement:true}).jpeg({quality:82}).toBuffer();
   if(signal.aborted) throw new Error('Color scan interrupted.');
-  return {hash:createHash('sha256').update(bytes).digest('hex'),dataUrl:`data:image/jpeg;base64,${prepared.toString('base64')}`};
+  return {hash:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length,
+    dataUrl:`data:image/jpeg;base64,${prepared.toString('base64')}`};
 }

@@ -1,4 +1,6 @@
-> **Current v0.9.12.** Website scans support canonical www/apex robots redirects and return safe, specific read failures with a runtime reference. See [UPGRADE-v0.9.12.md](UPGRADE-v0.9.12.md). No new migration; the v0.9.11 schema remains required.
+> **Current v0.9.13.** Bounded product and variant galleries, on-demand photo browsing, photo coverage reports, and smaller database results for chats and sync polls. Apply `db/migrate-v0.9.13.sql` before deployment, then resync and publish. See [UPGRADE-v0.9.13.md](UPGRADE-v0.9.13.md).
+
+> **v0.9.12.** Website scans support canonical www/apex robots redirects and return safe, specific read failures with a runtime reference. See [UPGRADE-v0.9.12.md](UPGRADE-v0.9.12.md). No new migration; the v0.9.11 schema remains required.
 
 > **v0.9.11.** Text-first color matching, bounded selective photo estimates during website sync, and server-counted catalog totals. **Apply `db/migrate-v0.9.11.sql` before deployment**, then run a new website sync to populate the color index. See [UPGRADE-v0.9.11.md](UPGRADE-v0.9.11.md).
 
@@ -72,7 +74,7 @@ Copy-Item .env.example .env.local
 
 Keep your own existing `.env.local` if it already exists. Add credentials there; never put them in browser code or share them in screenshots.
 
-For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.10 requires `db/migrate-v0.9.11.sql`; the migrations through v0.9.5 are prerequisites. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
+For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.12 requires `db/migrate-v0.9.13.sql`. Older installations must first install the missing prerequisites below. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
 
 For a completely empty disposable database, use this order:
 
@@ -87,6 +89,7 @@ For a completely empty disposable database, use this order:
 9. `db/migrate-v0.9.4.sql`.
 10. `db/migrate-v0.9.5.sql`.
 11. `db/migrate-v0.9.11.sql`.
+12. `db/migrate-v0.9.13.sql`.
 
 Set `DATABASE_URL`, `OPENAI_API_KEY`, `ADMIN_PASSWORD` (at least 12 characters) and a random `ADMIN_SESSION_SECRET` (at least 32 characters). Choose models available in your OpenAI account. Set `HALODESK_PUBLIC_PREVIEW_ENABLED=true` only in the development environment when ready to exercise live previews. It is off in the example configuration.
 

@@ -11,6 +11,7 @@ import {messageLink,messageForConversation} from '@/lib/chat-message';
 import {storeMessageMedia,splitMessageMedia} from '@/lib/product-media';
 import type {PreviewProduct} from '@/lib/preview-catalog';
 import {readSyncedBusinessData} from '@/lib/business-sync';
+import {attachCatalogGalleries} from '@/lib/catalog-gallery-server';
 
 import {websitePassages} from '@/lib/website-knowledge';
 import {conversationEvidence,conversationGalleries,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
@@ -113,7 +114,8 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
         ORDER BY ts_rank(to_tsvector('simple',question || ' ' || answer),plainto_tsquery('simple',${message})) DESC, question LIMIT 12`,
       sql`SELECT name,description,price_mode,price_text,duration_mode,duration_text FROM service_import_notes WHERE business_id=${business.id} ORDER BY name LIMIT 80`,
       sql`SELECT name FROM staff_members WHERE business_id=${business.id} AND active=true ORDER BY name LIMIT 30`,
-      sql`SELECT draft->'websiteKnowledge' AS knowledge, draft->'websiteFacts' AS profile, draft->'products' AS products FROM import_jobs
+      sql`SELECT draft->'websiteKnowledge' AS knowledge, draft->'websiteFacts' AS profile,
+        halodesk_catalog_draft(draft)->'products' AS products FROM import_jobs
         WHERE business_id=${business.id} AND status='applied' AND
           (jsonb_typeof(draft->'websiteKnowledge')='array' OR jsonb_typeof(draft->'products')='array' OR jsonb_typeof(draft->'websiteFacts')='array')
         ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1`,
@@ -222,6 +224,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     if(!pendingBooking&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog,{galleries,question:message});
     const replyText=pendingBooking?`Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
     const answer=replyText+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
+    if(natural&&!channel)natural=attachCatalogGalleries(natural,catalog,`/api/public/business/${business.slug}/photos`);
     const {product_cards,gallery_cards}=natural??{};
     const traceId=answerTrace('live',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute,replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||toolEvidenceCount)});
     const stored=storeMessageMedia(answer,{product_cards,gallery_cards});

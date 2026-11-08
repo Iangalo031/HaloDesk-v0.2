@@ -43,6 +43,7 @@ import {POST as chat} from '@/app/api/chat/route';
 import {makeOwnerToken} from '@/lib/owner-auth';
 import {readSyncedBusinessData} from '@/lib/business-sync';
 import {runBusinessSync} from '@/lib/business-sync-worker';
+import {GET as productPhotos} from '@/app/api/public/business/[slug]/photos/route';
 import syncFunction from '../../netlify/functions/business-sync';
 
 const host='https://studio-one.com', productUrl=host+'/products/legacy-code';
@@ -111,7 +112,7 @@ beforeAll(async()=>{
   process.env.OPENAI_API_KEY='test-only';
   process.env.REMINDER_CRON_SECRET='test-background-worker-secret-for-sync-only';
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql']) {
+  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql']) {
     await pg.exec(readFileSync('db/'+name,'utf8'));
   }
   const query=(strings:TemplateStringsArray,...values:any[])=>{
@@ -156,6 +157,25 @@ beforeEach(async()=>{
 });
 
 describe('owner business data sync',()=>{
+  it('publishes multiple product photos, reports missing coverage and serves a compact chat gallery without image downloads',async()=>{
+    fixture.pages.set('/products/legacy-code',{body:item('Moonlight Bodysuit').replace('</main>',
+      `<div data-product-gallery><img src="${productPhoto}" alt="Moonlight Bodysuit in Black">
+      <img src="/media/back.jpg" alt="Moonlight Bodysuit in Black back">
+      <img src="/media/detail.jpg" alt="Moonlight Bodysuit detail"></div></main>`)});
+    const published=await firstPublished();
+    expect(published.run?.media).toMatchObject({with_photos:1,without_photos:8,photos:3,capped:0});
+    const data=await readSyncedBusinessData(businessId,'Moonlight',[]);
+    expect(data?.products[0].gallery).toBeUndefined();expect(data?.products[0].gallerySummary).toEqual({count:3,limited:false});
+    const result=await chat(new Request(app+'/api/chat',{method:'POST',headers:{origin:app,'Content-Type':'application/json'},
+      body:JSON.stringify({slug:'sync-store',session_id:randomUUID(),message:'Patingin ng Moonlight Bodysuit'})}));
+    expect(result.status).toBe(200);
+    const card=(await result.json()).product_cards[0];
+    expect(card.photoGallery).toMatchObject({count:3,href:expect.stringContaining('/api/public/business/sync-store/photos?product=')});
+    const response=await productPhotos(new Request(app+card.photoGallery.href),{params:Promise.resolve({slug:'sync-store'})});
+    expect(response.status).toBe(200);expect((await response.json()).photos).toHaveLength(3);
+    expect(fixture.calls.some(url=>url.includes('/media/'))).toBe(false);
+  });
+
   it('crawls nested sitemaps and collection pagination, reviews once, then serves exact product evidence in live chat',async()=>{
     const config=await action('configure',{url:host,frequency:'weekly'});
     expect(config.settings).toMatchObject({approved:false,next_run_at:null,frequency:'weekly'});
