@@ -14,15 +14,18 @@ const callbackPath = '/api/auth/google/callback';
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const config = googleOwnerConfiguration();
-  if (!config || url.origin !== config.origin) {
+  if (!config) {
     return NextResponse.json({error: 'Google sign-in is unavailable.'}, {status: 503, headers: privateHeaders});
   }
   if (url.search.length > 6000) {
     return NextResponse.redirect(new URL('/owner/login?google=expired', config.origin), {status: 303, headers: privateHeaders});
   }
 
-  // The Google redirect omits the Strict owner cookie. Complete on a same-origin POST
-  // so account linking can verify the initiating session is still signed in.
+  // The adapter may rewrite request.url to an internal origin. Authenticate on
+  // the canonical-origin POST below, with the browser cookie, one-use state,
+  // PKCE and verified ID token. The provider redirect URI stays fixed.
+  // The Google redirect omits the Strict owner cookie. Complete on a same-origin
+  // POST so account linking also verifies the initiating session is signed in.
   const nonce = randomBytes(18).toString('base64');
   const callback = Buffer.from(url.search).toString('base64url');
   return new NextResponse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>HaloDesk owner sign-in</title></head><body><form action="${callbackPath}" method="post"><input type="hidden" name="callback" value="${callback}"><button>Continue to HaloDesk</button></form><script nonce="${nonce}">history.replaceState(null,'',${JSON.stringify(callbackPath)});document.forms[0].submit();</script></body></html>`, {
@@ -33,10 +36,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const config = googleOwnerConfiguration();
-  if (!config || new URL(request.url).origin !== config.origin) {
+  if (!config) {
     return NextResponse.json({error: 'Google sign-in is unavailable.'}, {status: 503, headers: privateHeaders});
   }
   try {
+    if (request.headers.get('origin') !== config.origin) throw new RequestError('Use the configured HaloDesk sign-in page.', 403);
     requireSameOrigin(request);
   } catch {
     return NextResponse.json({error: 'Use the HaloDesk sign-in page.'}, {status: 403, headers: privateHeaders});

@@ -85,6 +85,46 @@ describe('OAuth state, provider verification and owner identity',()=>{
   const form=new FormData();form.set('intent','pages');const good=await start(new Request('https://halodesk.test/api/auth/facebook/start',{method:'POST',headers:{origin:'https://halodesk.test'},body:form}));expect(good.status).toBe(303);
   expect(good.cookies.get(FACEBOOK_FLOW_COOKIE)).toMatchObject({httpOnly:true,sameSite:'lax',maxAge:600});expect(good.headers.get('location')).not.toContain(env.META_FACEBOOK_APP_SECRET);
  });
+ it('starts Facebook on the public browser origin when the adapter rewrites the request URL',async()=>{
+  const response=await start(new Request('http://localhost:3000/api/auth/facebook/start',{method:'POST',headers:{origin:env.HALODESK_BASE_URL,'sec-fetch-site':'same-origin','x-forwarded-host':'attacker.test'},body:new URLSearchParams({intent:'login'})}));
+  expect(response.status).toBe(303);
+  const provider=new URL(response.headers.get('location')!);
+  expect(provider.origin).toBe('https://www.facebook.com');
+  expect(provider.searchParams.get('redirect_uri')).toBe(env.HALODESK_BASE_URL+'/api/auth/facebook/callback');
+  expect(response.cookies.get(FACEBOOK_FLOW_COOKIE)).toBeDefined();
+ });
+ it('rejects alias, absent and cross-site browser origins even with a forged forwarded host',async()=>{
+  const before=(await fixture.sql`SELECT count(*) AS n FROM facebook_oauth_transactions`)[0].n;
+  const invalidHeaders:Record<string,string>[]=[
+   {origin:'https://halodesk.netlify.app','sec-fetch-site':'same-origin'},
+   {origin:'https://attacker.test','sec-fetch-site':'same-origin'},
+   {origin:env.HALODESK_BASE_URL,'sec-fetch-site':'cross-site'},
+   {'sec-fetch-site':'same-origin'}
+  ];
+  for(const headers of invalidHeaders){
+   const response=await start(new Request('https://halodesk.netlify.app/api/auth/facebook/start',{method:'POST',headers:{...headers,'x-forwarded-host':'halodesk.test'},body:new URLSearchParams({intent:'login'})}));
+   expect(response.status).toBe(403);expect(response.cookies.get(FACEBOOK_FLOW_COOKIE)).toBeUndefined();
+   expect((await response.json()).signInUrl).toBe(env.HALODESK_BASE_URL+'/owner/login');
+  }
+  expect((await fixture.sql`SELECT count(*) AS n FROM facebook_oauth_transactions`)[0].n).toBe(before);
+  expect(fixture.apiCalls).toHaveLength(0);
+ });
+ it('completes a rewritten Facebook callback using the fixed public redirect and verified browser state',async()=>{
+  const flow=await createFacebookFlow('login',null,''),state=new URL(flow.url).searchParams.get('state')!;
+  fixture.cookies.set(FACEBOOK_FLOW_COOKIE,flow.browser);
+  const response=await callback(new Request('http://localhost:3000/api/auth/facebook/callback?'+new URLSearchParams({state,code:'proxy-code'})));
+  expect(response.status).toBe(200);expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
+  const exchange=fixture.apiCalls.find(call=>call.url.pathname.endsWith('/oauth/access_token'))!;
+  expect((exchange.init.body as URLSearchParams).get('redirect_uri')).toBe(env.HALODESK_BASE_URL+'/api/auth/facebook/callback');
+  expect(await response.text()).not.toContain('proxy-code');
+ });
+ it('rejects a rewritten Facebook callback without its browser cookie before any provider exchange',async()=>{
+  const flow=await createFacebookFlow('login',null,''),state=new URL(flow.url).searchParams.get('state')!;
+  const response=await callback(new Request('http://localhost:3000/api/auth/facebook/callback?'+new URLSearchParams({state,code:'proxy-code'})));
+  expect(response.status).toBe(303);
+  expect(response.headers.get('location')).toBe(env.HALODESK_BASE_URL+'/connect/facebook?error=expired');
+  expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();expect(fixture.apiCalls).toHaveLength(0);
+ });
  it('rejects wrong-browser state, consumes only once, and refuses expired flows',async()=>{
   const flow=await createFacebookFlow('login',null,''),state=new URL(flow.url).searchParams.get('state')!;
   await expect(consumeFacebookFlow(state,'x'.repeat(43))).rejects.toThrow('expired');expect(fixture.apiCalls).toHaveLength(0);
@@ -216,8 +256,8 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   vi.stubEnv('HALODESK_GOOGLE_ENABLED','true');vi.stubEnv('GOOGLE_CLIENT_ID',clientId);
   vi.stubEnv('GOOGLE_CLIENT_SECRET','secret-for-mocked-google-only');vi.stubEnv('HALODESK_OWNER_BETA_EMAILS','beta@example.com,existing@example.com');
  });
- async function googleFlow(intent='login'){
-  const result=await startGoogle(new Request('https://halodesk.test/api/auth/google/start',{method:'POST',headers:{origin:'https://halodesk.test'},body:new URLSearchParams({intent})}));
+ async function googleFlow(intent='login',viaProxy=false){
+  const result=await startGoogle(new Request((viaProxy?'http://localhost:3000':'https://halodesk.test')+'/api/auth/google/start',{method:'POST',headers:{origin:'https://halodesk.test',...(viaProxy?{'sec-fetch-site':'same-origin'}:{})},body:new URLSearchParams({intent})}));
   expect(result.status).toBe(303);
   const url=new URL(result.headers.get('location')!);
   expect(url.origin).toBe('https://accounts.google.com');
@@ -243,13 +283,41 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   vi.stubGlobal('fetch',googleFetch);
   return googleFetch;
  }
- async function complete(auth:URL){
+ async function complete(auth:URL,viaProxy=false){
+  const requestCallback=viaProxy?'http://localhost:3000/api/auth/google/callback':callbackUrl;
   const query=new URLSearchParams({state:auth.searchParams.get('state')!,code:'test-google-code'});
-  const bridge=await bridgeGoogle(new Request(callbackUrl+'?'+query));
+  const bridge=await bridgeGoogle(new Request(requestCallback+'?'+query));
   expect(bridge.status).toBe(200);
   const callback=(await bridge.text()).match(/name="callback" value="([A-Za-z0-9_-]+)"/)![1];
-  return finishGoogle(new Request(callbackUrl,{method:'POST',headers:{origin:'https://halodesk.test'},body:new URLSearchParams({callback})}));
+  return finishGoogle(new Request(requestCallback,{method:'POST',headers:{origin:'https://halodesk.test',...(viaProxy?{'sec-fetch-site':'same-origin'}:{})},body:new URLSearchParams({callback})}));
  }
+ it('completes Google start, callback bridge and POST behind a rewritten adapter URL',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
+  const auth=await googleFlow('login',true);await provider(auth,'proxy-google@example.com','google-proxy-owner');
+  const response=await complete(auth,true);
+  expect(response.headers.get('location')).toBe(env.HALODESK_BASE_URL+'/owner');
+  expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
+ });
+ it('rejects Google start and callback POST from an alias or forged cross-site origin',async()=>{
+  for(const origin of ['https://halodesk.netlify.app','https://attacker.test','']){
+   const headers={origin,'sec-fetch-site':'same-origin','x-forwarded-host':'halodesk.test'};
+   const started=await startGoogle(new Request('https://halodesk.netlify.app/api/auth/google/start',{method:'POST',headers,body:new URLSearchParams({intent:'login'})}));
+   expect(started.status).toBe(403);expect(started.cookies.get(GOOGLE_FLOW_COOKIE)).toBeUndefined();
+   expect((await started.json()).signInUrl).toBe(env.HALODESK_BASE_URL+'/owner/login');
+   const finished=await finishGoogle(new Request('http://localhost:3000/api/auth/google/callback',{method:'POST',headers,body:new URLSearchParams({callback:'irrelevant'})}));
+   expect(finished.status).toBe(403);expect(finished.cookies.get(OWNER_COOKIE)).toBeUndefined();
+  }
+  const crossed=await startGoogle(new Request('http://localhost:3000/api/auth/google/start',{method:'POST',headers:{origin:env.HALODESK_BASE_URL,'sec-fetch-site':'cross-site'},body:new URLSearchParams({intent:'login'})}));
+  expect(crossed.status).toBe(403);expect(fixture.apiCalls).toHaveLength(0);
+ });
+ it('still requires the Google browser cookie after a rewritten callback bridge',async()=>{
+  const auth=await googleFlow('login',true);
+  const googleFetch=await provider(auth,'beta@example.com','unused-google-proxy-owner');
+  fixture.cookies.delete(GOOGLE_FLOW_COOKIE);
+  const response=await complete(auth,true);
+  expect(response.headers.get('location')).toBe(env.HALODESK_BASE_URL+'/owner/login?google=expired');
+  expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();expect(googleFetch).not.toHaveBeenCalled();
+ });
  it('verifies the signed identity, issues a tenant-isolated owner session, and rejects state replay',async()=>{
   const auth=await googleFlow();
   await provider(auth,'beta@example.com','google-beta-owner');

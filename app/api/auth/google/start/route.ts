@@ -8,14 +8,16 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
+  const config = googleOwnerConfiguration();
+  if (!config) {
+    return NextResponse.json({error: 'Google sign-in is unavailable.'}, {status: 503, headers: noStore});
+  }
   try {
+    // Check the public browser origin, not Netlify/Next's internal request URL.
+    if (request.headers.get('origin') !== config.origin) throw new RequestError('Open the configured HaloDesk sign-in page.', 403);
     requireSameOrigin(request);
   } catch {
-    return NextResponse.json({error: 'Use the HaloDesk sign-in page.'}, {status: 403, headers: noStore});
-  }
-  const config = googleOwnerConfiguration();
-  if (!config || new URL(request.url).origin !== config.origin) {
-    return NextResponse.redirect(new URL('/owner/login?google=setup', request.url), {status: 303, headers: noStore});
+    return NextResponse.json({error: 'Open '+config.origin+'/owner/login to sign in.', signInUrl: config.origin+'/owner/login'}, {status: 403, headers: noStore});
   }
   try {
     const form = await (await boundedRequest(request, 8000)).formData();

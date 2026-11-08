@@ -14,7 +14,9 @@ export async function GET(req:Request){
  let origin=new URL(req.url).origin;
  try{
   const config=facebookConfig();origin=config.origin;
-  if(new URL(req.url).origin!==config.origin)throw new RequestError('Use the configured Facebook callback.',400,'FACEBOOK_FLOW_INVALID');
+  // The provider code is exchanged using the fixed public redirect URI. The
+  // host-only browser cookie and single-use state below bind the callback to
+  // its initiating browser even when the adapter rewrites req.url internally.
   const url=new URL(req.url),browser=(await cookies()).get(FACEBOOK_FLOW_COOKIE)?.value||'';
   const flow=await consumeFacebookFlow(url.searchParams.get('state')||'',browser);
   if(url.searchParams.has('error'))return finish(NextResponse.redirect(new URL('/connect/facebook?error=denied',origin),303));
