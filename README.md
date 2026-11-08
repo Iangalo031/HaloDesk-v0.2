@@ -1,4 +1,8 @@
-> **Current v0.9.9.** Facebook USER-token expiry metadata is normalized before validation: zero/unreported dates and canonical numeric strings are supported, finite expiry and data-access limits remain enforced, and stored authorizations have a bounded local deadline. See [UPGRADE-v0.9.9.md](UPGRADE-v0.9.9.md). No new migration. A complete live sign-in still needs verification after deployment.
+> **Current v0.9.11.** Text-first color matching, bounded selective photo estimates during website sync, and server-counted catalog totals. **Apply `db/migrate-v0.9.11.sql` before deployment**, then run a new website sync to populate the color index. See [UPGRADE-v0.9.11.md](UPGRADE-v0.9.11.md).
+
+> **v0.9.10.** Public privacy and data-deletion instruction pages, with the approved HaloDesk contact email and footer links. Deletion requests are handled manually by email. See [UPGRADE-v0.9.10.md](UPGRADE-v0.9.10.md) for the Meta app fields and deployment steps. No new environment variable or database migration.
+
+> **v0.9.9.** Facebook USER-token expiry metadata is normalized before validation: zero/unreported dates and canonical numeric strings are supported, finite expiry and data-access limits remain enforced, and stored authorizations have a bounded local deadline. See [UPGRADE-v0.9.9.md](UPGRADE-v0.9.9.md). No new migration. The user has since confirmed a successful owner login; public access still depends on Meta app publication and applicable access requirements.
 
 > **v0.9.8.** Unexpected OAuth callback failures provide a support reference and a sanitized server diagnostic. The read-only Facebook schema check covers the v0.9.5 foundation. See [UPGRADE-v0.9.8.md](UPGRADE-v0.9.8.md).
 
@@ -66,7 +70,7 @@ Copy-Item .env.example .env.local
 
 Keep your own existing `.env.local` if it already exists. Add credentials there; never put them in browser code or share them in screenshots.
 
-For an **existing v0.4.2 development database**, run only `db/migrate-v0.5.sql` in its SQL editor. Do not run `schema.sql` on an existing production database. No production migration was run during this development work.
+For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.10 requires `db/migrate-v0.9.11.sql`; the migrations through v0.9.5 are prerequisites. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
 
 For a completely empty disposable database, use this order:
 
@@ -77,6 +81,10 @@ For a completely empty disposable database, use this order:
 5. `db/migrate-v0.5.sql`.
 6. `db/migrate-v0.6.sql`.
 7. `db/migrate-v0.7.sql`.
+8. `db/migrate-v0.8.4.sql`.
+9. `db/migrate-v0.9.4.sql`.
+10. `db/migrate-v0.9.5.sql`.
+11. `db/migrate-v0.9.11.sql`.
 
 Set `DATABASE_URL`, `OPENAI_API_KEY`, `ADMIN_PASSWORD` (at least 12 characters) and a random `ADMIN_SESSION_SECRET` (at least 32 characters). Choose models available in your OpenAI account. Set `HALODESK_PUBLIC_PREVIEW_ENABLED=true` only in the development environment when ready to exercise live previews. It is off in the example configuration.
 

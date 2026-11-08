@@ -94,9 +94,10 @@ function readVariant(item: Record<string, unknown>, page: URL, source: WebsiteOb
   const price = firstPrice && prices.every(value => value?.amount === firstPrice.amount && value.currency === firstPrice.currency) ? firstPrice : null;
   const stock = offers.map(offer => isCurrent(offer.availabilityEnds, source.checkedAt) && hasStarted(offer.availabilityStarts, source.checkedAt) ? stockValues.get(typeName(offer.availability)) ?? null : null);
   const availability = stock.length && stock.every(value => value === stock[0]) ? stock[0] : null;
+  const photo = structuredPhoto(item.image, page);
   if (!size && !color && !price && !availability && !sku) return null;
   return {size, color, price, stock: availability, url: catalogUrl(item.url, page)?.href ?? (offers.length === 1 ? catalogUrl(offers[0].url, page)?.href ?? null : null), source,
-    ...(sku?{sku}:{})};
+    ...(sku?{sku}:{}), ...(photo?{photo}:{})};
 }
 
 // Read product and offer fields together. Flat page text does not prove a size, price or stock combination.
@@ -235,6 +236,14 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
     return alt === nameKey || alt.startsWith(nameKey+' in ') || image.closest(gallerySelector).length > 0;
   });
   let photo = structuredProduct?.photo;
+  const colorPhotos: NonNullable<PreviewProduct['colorPhotos']> = [];
+  for (const color of colors) {
+    const matched = gallery.filter(node => catalogKey($(node).attr('alt') ?? '') === nameKey+' in '+catalogKey(color));
+    const assets = matched.flatMap(node => readProductPhoto($(node),page) ?? []);
+    if (assets.length) {
+      colorPhotos.push({label:color,photo:assets[0],source:{url:url.href,checkedAt}});
+    }
+  }
   for (const node of gallery) {
     const asset = readProductPhoto($(node), page, photo);
     if (!asset) continue;
@@ -253,6 +262,7 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
     ...(structuredProduct?.sku ? {sku:structuredProduct.sku} : {}),
     ...(structuredProduct?.variants?.length ? {variants: structuredProduct.variants} : {}),
     ...(photo ? {photo} : {}),
+    ...(colorPhotos.length ? {colorPhotos} : {}),
     details: {
       source: {url: url.href, checkedAt},
       sizes,

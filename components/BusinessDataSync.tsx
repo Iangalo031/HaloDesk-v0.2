@@ -122,6 +122,9 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         {run.unavailable>0&&<> · {run.unavailable.toLocaleString()} unavailable URLs</>}
         {run.limited&&' · Scan limit reached'}</p>}
       {run?.error&&<p>{run.error}</p>}
+      {run&&Number(run.colors_checked)>0&&<p className={styles.fine}>
+        Color details checked: {run.colors_checked?.toLocaleString()} products · {run.color_requests??0} photo analyses · {run.color_cache_hits??0} reused results.
+      </p>}
     </div>
     {error&&<p className="v4-warning" role="alert">{error}</p>}
     {review&&run&&<div className={styles.review}>
@@ -143,6 +146,14 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
           {item.url?<a href={item.url} target="_blank" rel="noopener noreferrer">{item.name}</a>:item.name}
           {item.variants?.length?<> · {item.variants.length} listed offers/options</>:null}
           {item.photo&&<> · <a href={item.photo.url} target="_blank" rel="noopener noreferrer">View photo</a></>}
+          {!!item.catalogColors?.entries.length&&<details>
+            <summary>Review color matching</summary>
+            <ul>{item.catalogColors.entries.map((entry,index)=><li key={index}>
+              {entry.label} — {entry.basis==='unknown'?'Needs confirmation':entry.families.map(family=>family.replaceAll('_',' ')).join(' / ')}
+              {entry.basis==='photo'?' (estimated from photo)':entry.basis==='label'?' (from color name)':''}
+              {entry.imageUrl&&<> · <a href={entry.imageUrl} target="_blank" rel="noopener noreferrer">Variant photo</a></>}
+            </li>)}</ul>
+          </details>}
           {!!item.variants?.length&&<details>
             <summary>Review options</summary>
             <ul>{item.variants.map((variant,index)=><li key={index}>{[
@@ -167,6 +178,10 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         <button className="btn btn-secondary" type="button" disabled={busy} onClick={()=>void mutate(actionRequest('discard',{run_id:run.id}))}>Discard review</button>
       </div>
     </div>}
+    <details className={styles.optional}>
+      <summary>How color matching works</summary>
+      <p className={styles.fine}>Website sync reads color names first and analyzes photos only when a label is unclear and a suitable product/variant photo is available. Photo results are estimates, not confirmed stock or exact shades. Unchanged results are reused. Each website sync allows up to 12 new photo analyses and each business up to 40 per day (UTC); remaining unclear colors stay unconfirmed. CSV imports use their supplied color names without photo analysis.</p>
+    </details>
     <details className={styles.optional}>
       <summary>Upload a catalog CSV</summary>
       <p className={styles.fine}>Use one row per option with a product name and public product URL. Stock values are in_stock, out_of_stock, preorder, or backorder.</p>

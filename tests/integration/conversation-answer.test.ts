@@ -43,7 +43,7 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
   expect(renderConversation({parts:[part('Email bookings@www.example.org. (https://example.org/contact)')]},facts).reply)
    .toBe('Email bookings@www.example.org.');
   const result=renderConversation({parts:[part('Returns in 30 days. https://example.org/30')]},facts);
-  expect(result.reply).toBe('Some figures still need confirmation.');
+  expect(result.reply).toBe('I couldn’t verify that numerical detail from the reviewed information.');
   expect(result.reply).not.toContain('30');
  });
  it('distinguishes list numbers from factual amounts and keeps separately verified parts',()=>{
@@ -55,7 +55,7 @@ describe('shared answer transport (not a model intelligence benchmark)',()=>{
   const result=renderConversation({parts:[part('Basic Daytime Makeup — $999.','supported',['F1']),part('Returns in 14 days.') ]},facts,[],options);
   expect(result.reply).toContain('- Basic Daytime Makeup');
   expect(result.reply).toContain('Returns in 14 days.');
-  expect(result.reply).toContain('kumpirmahin');
+  expect(result.reply).toContain('makumpirma');
   expect(result.reply).not.toContain('999');
  });
  it('does not insert links into greetings or clarification',()=>{

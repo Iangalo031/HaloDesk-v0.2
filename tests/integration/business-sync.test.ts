@@ -5,11 +5,13 @@ import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 import {EventEmitter} from 'node:events';
 import {randomUUID} from 'node:crypto';
+import sharp from 'sharp';
 import type {SyncState} from '@/lib/business-sync-model';
 
 const fixture=vi.hoisted(()=>({
   sql:null as any, cookie:'', input:null as any,
-  pages:new Map<string,{status?:number;body?:string;location?:string}>(), calls:[] as string[],
+  pages:new Map<string,{status?:number;body?:string|Buffer;location?:string;type?:string}>(), calls:[] as string[],
+  vision:[] as any[],
   request:null as any,
 }));
 vi.mock('@/lib/db',()=>({
@@ -24,6 +26,10 @@ vi.mock('node:http',()=>({default:{request:(...args:any[])=>fixture.request(...a
 vi.mock('node:https',()=>({default:{request:(...args:any[])=>fixture.request(...args)}}));
 vi.mock('openai',()=>({default:class {
   responses={create:async(input:any)=>{
+    if(input.text?.format?.name==='catalog_color_estimate') {
+      fixture.vision.push(input);
+      return {status:'completed',output:[],output_text:JSON.stringify({status:'clear',families:['white']})};
+    }
     fixture.input=JSON.parse(input.input[1].content);
     const product=fixture.input.evidence.find((entry:any)=>entry.label==='Moonlight Bodysuit');
     return {status:'completed',output:[],output_text:JSON.stringify({
@@ -99,12 +105,13 @@ async function firstPublished() {
 
 beforeAll(async()=>{
   process.env.HALODESK_BUSINESS_SYNC_ENABLED='true';
+  process.env.HALODESK_COLOR_VISION_ENABLED='true';
   process.env.DATABASE_URL='local-test-only';
   process.env.ADMIN_SESSION_SECRET='business-sync-test-secret-for-local-database';
   process.env.OPENAI_API_KEY='test-only';
   process.env.REMINDER_CRON_SECRET='test-background-worker-secret-for-sync-only';
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql']) {
+  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql']) {
     await pg.exec(readFileSync('db/'+name,'utf8'));
   }
   const query=(strings:TemplateStringsArray,...values:any[])=>{
@@ -129,6 +136,8 @@ beforeAll(async()=>{
 afterAll(async()=>{await pg?.close();});
 beforeEach(async()=>{
   await pg.exec('DELETE FROM business_sync_worker; DELETE FROM business_sync_runs; DELETE FROM business_sync_settings; DELETE FROM rate_limits;');
+  await pg.exec('DELETE FROM business_catalog_color_cache; DELETE FROM business_catalog_color_usage;');
+  fixture.vision=[];
   fixture.cookie=token;fixture.calls=[];fixture.pages.clear();fixture.input=null;
   fixture.request=(url:URL,options:any,callback:any)=>{
     fixture.calls.push(url.href);
@@ -138,7 +147,7 @@ beforeEach(async()=>{
       const page=fixture.pages.get(url.pathname+url.search)??{status:404};
       const response:any=new EventEmitter();
       response.statusCode=page.status??200;
-      response.headers={'content-type':'text/html',...(page.location?{location:page.location}:{})};
+      response.headers={'content-type':page.type??'text/html',...(page.location?{location:page.location}:{})};
       callback(response);response.emit('data',Buffer.from(page.body??''));response.emit('end');req.emit('close');
     });
     return req;
@@ -245,6 +254,21 @@ describe('owner business data sync',()=>{
     expect((await runBusinessSync()).worked).toBe(true);
     expect(fixture.calls).not.toContain(host+'/');
     expect((await state()).run).toMatchObject({status:'review',checked:2,product_count:1});
+  });
+
+  it('carries an unclear color through the actual crawler, image preparation, review and published retrieval',async()=>{
+    fixture.pages.set('/products/legacy-code',{body:item('Moonlight Bodysuit').replace('Black','Moon Mist')});
+    const image=await sharp({create:{width:500,height:500,channels:3,background:'#ffffff'}}).png().toBuffer();
+    fixture.pages.set('/media/moonlight.jpg',{type:'image/png',body:image});
+    await action('configure',{url:host,frequency:'manual'});await action('start',{},202);await runBusinessSync();
+    const staged=await state();
+    expect(staged.run).toMatchObject({status:'review',color_requests:1,colors_checked:9});
+    expect(staged.review?.products.find(product=>product.name==='Moonlight Bodysuit')?.catalogColors?.entries[0])
+      .toMatchObject({label:'Moon Mist',families:['white'],basis:'photo'});
+    expect(fixture.vision).toHaveLength(1);
+    expect(fixture.vision[0].input[0].content[1].image_url).toMatch(/^data:image\/jpeg;base64,/);
+    await action('publish',{run_id:staged.run!.id,confirmed:true});
+    expect((await readSyncedBusinessData(businessId,'may puti ba?',[]))?.products[0].name).toBe('Moonlight Bodysuit');
   });
 
   it('uses calendar intervals for all schedule choices in the business timezone',async()=>{

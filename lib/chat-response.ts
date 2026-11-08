@@ -126,7 +126,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
     const galleries=conversationGalleries(passages);
-    const evidence=conversationEvidence(knownFacts,passages,synced?.facts??site?.profile??[],catalog,{question:message,history},galleries);
+    const evidence=conversationEvidence(knownFacts,passages,synced?.facts??site?.profile??[],catalog,{question:message,history},galleries,synced?.catalog??undefined);
     const alertsEnabled=!channel&&stockAlertsAvailable(business);
     if(alertsEnabled){
       const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests WHERE business_id=${business.id} AND session_id=${session} ORDER BY consent_at DESC LIMIT 5`;

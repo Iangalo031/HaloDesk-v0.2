@@ -4,6 +4,8 @@ import type {WebsiteBusinessFact} from './website-business';
 import type {WebsiteKnowledgePage} from './website-knowledge';
 import type {SyncObservation} from './business-sync-crawl';
 import {syncReviewPageSize,type SyncFrequency,type SyncProduct,type SyncState} from './business-sync-model';
+import {catalogColorVersion,colorSearchText,productColors,requestedColorFamilies} from './catalog-colors';
+import type {CatalogSnapshot} from './conversation-answer';
 
 export const businessSyncEnabled = () => process.env.HALODESK_BUSINESS_SYNC_ENABLED === 'true';
 const busyStatuses = ['queued', 'running', 'review'];
@@ -44,7 +46,10 @@ export async function queueWebsiteSync(businessId: string, scheduled = false): P
 }
 
 export async function stageSyncCsv(businessId: string, products: SyncProduct[]): Promise<string | null> {
-  const payload = syncProductRows(products.map(product=>({product,confidence:3})));
+  const payload = syncProductRows(products.map(product=>{
+    const entries=productColors(product);
+    return {product:{...product,catalogColors:{version:catalogColorVersion,entries,search:colorSearchText(entries)}},confidence:3};
+  }));
   if (!payload.length) return null;
   const [row] = await db()`WITH job AS (
       INSERT INTO business_sync_runs(business_id,source,status,product_count,finished_at)
@@ -124,6 +129,9 @@ export async function readSyncedBusinessData(businessId: string, question: strin
   const asked = catalogKey(question);
   const recent = history.filter(turn=>turn.role==='assistant').slice(-2).reverse().map(turn=>turn.content.slice(0,1_500)).join(' ');
   const query = catalogTerms(question), recentQuery = catalogTerms(recent);
+  const wanted=requestedColorFamilies(question);
+  const colorQuery=[...new Set(wanted.flatMap(family=>family==='blue'?['blue','navy']:[family]))]
+    .map(family=>family.replaceAll('_','')).join(' | ');
   const [row] = await db()`WITH site AS (
       SELECT knowledge,facts FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
       ORDER BY published_at DESC,id DESC LIMIT 1
@@ -131,14 +139,23 @@ export async function readSyncedBusinessData(businessId: string, question: strin
       SELECT id,product_count,published_at,(limited OR unavailable>0) AS limited FROM business_sync_runs
       WHERE business_id=${businessId} AND catalog_live
     ), words AS (
-      SELECT to_tsquery('simple',nullif(${query},'')) AS asked,to_tsquery('simple',nullif(${recentQuery},'')) AS recent
+      SELECT to_tsquery('simple',nullif(${query},'')) AS asked,to_tsquery('simple',nullif(${recentQuery},'')) AS recent,
+        to_tsquery('simple',nullif(${colorQuery},'')) AS colors
+    ), color_coverage AS (
+      SELECT coalesce(bool_and(coalesce(p.product->'catalogColors'->>'version'=${catalogColorVersion},false)),false) AS indexed,
+        count(*) FILTER(WHERE p.color_search @@ words.colors) AS matching,
+        count(*) FILTER(WHERE jsonb_array_length(coalesce(p.product->'catalogColors'->'entries','[]'::jsonb))=0 OR EXISTS(
+          SELECT 1 FROM jsonb_array_elements(coalesce(p.product->'catalogColors'->'entries','[]'::jsonb)) entry
+          WHERE entry->>'basis'='unknown')) AS unresolved
+      FROM catalog c JOIN business_sync_products p ON p.run_id=c.id AND p.business_id=${businessId} CROSS JOIN words
     ), matches AS (
       SELECT p.product,p.name_key,p.product_key,
         CASE WHEN strpos(' ' || ${asked} || ' ',' ' || p.name_key || ' ')>0 THEN 20 ELSE 0 END +
+        CASE WHEN p.color_search @@ words.colors THEN 12 ELSE 0 END +
         coalesce(ts_rank(p.search_document,words.asked)*8,0) + coalesce(ts_rank(p.search_document,words.recent),0) AS score
       FROM catalog c JOIN business_sync_products p ON p.run_id=c.id AND p.business_id=${businessId}
       CROSS JOIN words
-      WHERE p.search_document @@ words.asked OR p.search_document @@ words.recent
+      WHERE p.search_document @@ words.asked OR p.search_document @@ words.recent OR p.color_search @@ words.colors
       ORDER BY score DESC,p.name_key,p.product_key LIMIT 16
     ), samples AS (
       SELECT p.product,p.name_key,p.product_key
@@ -147,7 +164,10 @@ export async function readSyncedBusinessData(businessId: string, question: strin
       ORDER BY p.name_key,p.product_key LIMIT 8
     )
     SELECT (SELECT knowledge FROM site) AS knowledge,(SELECT facts FROM site) AS facts,
-      (SELECT to_jsonb(catalog)-'id' FROM catalog) AS catalog,
+      (SELECT (to_jsonb(catalog)-'id') || jsonb_build_object('color_indexed',coverage.indexed,
+        'color_match_count',CASE WHEN ${colorQuery}<>'' AND coverage.indexed THEN coverage.matching END,
+        'unknown_color_products',CASE WHEN coverage.indexed THEN coverage.unresolved END)
+        FROM catalog CROSS JOIN color_coverage coverage) AS catalog,
       coalesce((SELECT jsonb_agg(product ORDER BY score DESC,name_key,product_key) FROM matches),
         (SELECT jsonb_agg(product ORDER BY name_key,product_key) FROM samples),'[]'::jsonb) AS products`.catch((error:unknown)=>{
     if (error && typeof error==='object' && 'code' in error && error.code==='42P01') return [];
@@ -157,7 +177,7 @@ export async function readSyncedBusinessData(businessId: string, question: strin
   return {
     knowledge:row.knowledge as WebsiteKnowledgePage[] | null,
     facts:row.facts as WebsiteBusinessFact[] | null,
-    catalog:row.catalog as {product_count:number;published_at:string;limited:boolean} | null,
+    catalog:row.catalog as CatalogSnapshot | null,
     products:normalizeProducts(row.products),
   };
 }

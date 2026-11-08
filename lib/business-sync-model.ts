@@ -28,6 +28,10 @@ export type SyncState = {
     limited: boolean;
     product_count: number;
     error: string | null;
+    color_requests?: number;
+    color_fetches?: number;
+    color_cache_hits?: number;
+    colors_checked?: number;
   } | null;
   published: {website_at: string | null; catalog_at: string | null; product_count: number; limited: boolean};
   review: {products: SyncProduct[]; pages: {url: string; title: string; excerpt: string}[]} | null;

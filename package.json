@@ -1,6 +1,6 @@
 {
   "name": "halodesk-ai",
-  "version": "0.9.9",
+  "version": "0.9.11",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -30,7 +30,8 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "robots-parser": "^3.0.1",
-    "yauzl": "^3.4.0"
+    "yauzl": "^3.4.0",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.15",

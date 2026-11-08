@@ -71,7 +71,7 @@ export async function readSyncCsv(file: File): Promise<SyncProduct[]> {
           if (group.variantKeys.size >= 100) throw new RequestError(`CSV row ${rows+1} exceeds 100 variants for one product.`);
           group.variantKeys.add(variantKey);
           group.product.variants!.push({size,color,price:amount?{amount:Number(amount),currency}:null,
-            stock:availability,url:url.href,source,...(sku?{sku}:{})});
+            stock:availability,url:url.href,source,...(sku?{sku}:{}),...(photo?{photo:{url:photo}}:{})});
         }
         groups.set(key,group);
         if (groups.size > syncCatalogLimit) throw new RequestError(`Upload up to ${syncCatalogLimit} different products per sync.`);

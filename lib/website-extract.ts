@@ -18,7 +18,7 @@ const MAX_WEBSITE_TEXT_CHARS=42000;
 const MAX_REDIRECTS=3;
 const REQUEST_TIMEOUT_MS=9000;
 
-async function resolvePinnedIPv4(hostname:string):Promise<string>{
+export async function resolvePinnedIPv4(hostname:string):Promise<string>{
  let timer:ReturnType<typeof setTimeout>|undefined;
  const addresses=await Promise.race([lookup(hostname,{all:true,verbatim:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Website DNS lookup timed out.')),4000);})]).finally(()=>clearTimeout(timer));
  if(!addresses.length||addresses.some(a=>a.family===4&&!isPublicIPv4(a.address))||addresses.some(a=>a.family===6&&isRestrictedIPv6(a.address)))

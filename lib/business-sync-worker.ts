@@ -5,6 +5,7 @@ import {syncCatalogLimit, syncPageLimit} from './business-sync-model';
 import {businessSyncEnabled, queueWebsiteSync, reviewSync, syncProductRows} from './business-sync';
 import {buildWebsiteKnowledge} from './website-knowledge';
 import {readWebsiteBusinessFacts, type WebsiteBusinessPage} from './website-business';
+import {syncCatalogColors} from './catalog-color-sync';
 
 const fetchBatchSize = 5;
 const workerTimeMs = 165_000;
@@ -155,6 +156,7 @@ export async function runBusinessSync({budgetMs=workerTimeMs,businessId}:{budget
         WHERE business_id=${job.business_id} AND run_id=${job.id} AND status='pending'
         ORDER BY priority DESC,url LIMIT ${fetchBatchSize}` as PendingSyncPage[];
       if (!batch.length) {
+        if (!await syncCatalogColors(job,token,signal)) continue;
         await finishJob(job,token);
         break;
       }

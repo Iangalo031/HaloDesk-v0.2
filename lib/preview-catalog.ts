@@ -2,6 +2,7 @@ import type {ImportDraft} from './import-draft';
 import type {ReceptionistProfile} from './receptionist-style';
 import {normalizeProductPhoto, type ProductPhotoAsset} from './product-media';
 import {validatePublicWebsiteUrl} from './website-safety';
+import type {CatalogColors, ColorPhoto} from './catalog-colors';
 
 export type WebsiteLink = {label: string; url: string};
 export type WebsiteObservation = {url: string; checkedAt: string};
@@ -13,6 +14,7 @@ export type PreviewVariant = {
   stock: 'in_stock' | 'out_of_stock' | 'preorder' | 'backorder' | null;
   url: string | null;
   source: WebsiteObservation;
+  photo?: ProductPhotoAsset;
 };
 export type PreviewProduct = {
   sku?: string;
@@ -22,6 +24,8 @@ export type PreviewProduct = {
   url: string | null;
   variants?: PreviewVariant[];
   photo?: ProductPhotoAsset & {source: WebsiteObservation};
+  colorPhotos?: ColorPhoto[];
+  catalogColors?: CatalogColors;
   bestseller?: WebsiteObservation;
   details?: {
     source: WebsiteObservation;
@@ -145,6 +149,7 @@ export function matchWebsiteProducts(products: PreviewProduct[], links: WebsiteL
       ...(url && sku ? {sku} : {}),
       ...(url && offer?.variants?.length ? {variants: offer.variants} : {}),
       ...(url && detailPage?.details ? {details: detailPage.details} : {}),
+      ...(url && detailPage?.colorPhotos?.length ? {colorPhotos: detailPage.colorPhotos} : {}),
       ...(photo && photoRecord?.photo ? {photo: {...photo, source: photoRecord.photo.source}} : {}),
       ...(badge ? {bestseller: badge.bestseller} : {}),
     });
