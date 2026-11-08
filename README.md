@@ -1,4 +1,6 @@
-> **Current v0.9.11.** Text-first color matching, bounded selective photo estimates during website sync, and server-counted catalog totals. **Apply `db/migrate-v0.9.11.sql` before deployment**, then run a new website sync to populate the color index. See [UPGRADE-v0.9.11.md](UPGRADE-v0.9.11.md).
+> **Current v0.9.12.** Website scans support canonical www/apex robots redirects and return safe, specific read failures with a runtime reference. See [UPGRADE-v0.9.12.md](UPGRADE-v0.9.12.md). No new migration; the v0.9.11 schema remains required.
+
+> **v0.9.11.** Text-first color matching, bounded selective photo estimates during website sync, and server-counted catalog totals. **Apply `db/migrate-v0.9.11.sql` before deployment**, then run a new website sync to populate the color index. See [UPGRADE-v0.9.11.md](UPGRADE-v0.9.11.md).
 
 > **v0.9.10.** Public privacy and data-deletion instruction pages, with the approved HaloDesk contact email and footer links. Deletion requests are handled manually by email. See [UPGRADE-v0.9.10.md](UPGRADE-v0.9.10.md) for the Meta app fields and deployment steps. No new environment variable or database migration.
 

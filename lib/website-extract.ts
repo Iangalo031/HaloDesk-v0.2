@@ -8,7 +8,9 @@ import {catalogKey,catalogUrl,isProductUrl,productUrlKey,type WebsiteLink,type W
 import {readProductPhoto,websiteProductData,websiteProductPage} from './website-products';
 import {websiteLinkPriority,type WebsiteBusinessPage} from './website-business';
 import {galleryPageHint,readWebsiteGallery} from './website-gallery';
-import {isPublicIPv4,isRestrictedIPv6,validatePublicWebsiteUrl} from './website-safety';
+import {isPublicIPv4,isRestrictedIPv6,sameBusinessWebsite,validatePublicWebsiteUrl} from './website-safety';
+import {RobotsRestrictedError,WebsiteHttpError,WebsiteReadError} from './website-errors';
+export {RobotsRestrictedError,WebsiteHttpError} from './website-errors';
 
 const MAX_PAGE_BYTES=750_000;
 const MAX_PAGES=4;
@@ -20,11 +22,11 @@ const REQUEST_TIMEOUT_MS=9000;
 
 export async function resolvePinnedIPv4(hostname:string):Promise<string>{
  let timer:ReturnType<typeof setTimeout>|undefined;
- const addresses=await Promise.race([lookup(hostname,{all:true,verbatim:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Website DNS lookup timed out.')),4000);})]).finally(()=>clearTimeout(timer));
+ const addresses=await Promise.race([lookup(hostname,{all:true,verbatim:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new WebsiteReadError('DNS_TIMEOUT','Website DNS lookup timed out.',true)),4000);})]).finally(()=>clearTimeout(timer));
  if(!addresses.length||addresses.some(a=>a.family===4&&!isPublicIPv4(a.address))||addresses.some(a=>a.family===6&&isRestrictedIPv6(a.address)))
-  throw new Error('Website DNS points to a blocked local or private address.');
+  throw new WebsiteReadError('PRIVATE_ADDRESS','Website DNS points to a blocked local or private address.');
  const candidate=addresses.find(a=>a.family===4&&isPublicIPv4(a.address));
- if(!candidate)throw new Error('This website has no public IPv4 address. Please upload a PDF or screenshot instead.');
+ if(!candidate)throw new WebsiteReadError('NO_PUBLIC_IPV4','This website has no public IPv4 address.');
  return candidate.address;
 }
 
@@ -34,11 +36,7 @@ export type WebsiteCoverage = {
  pages: {url: string; kind: 'business' | 'product'; status: 'read' | 'unavailable' | 'blocked'}[];
  unreadProductLinks: number;
 };
-export class RobotsRestrictedError extends Error {}
-export class WebsiteHttpError extends Error {
- constructor(public status:number){super(`Website returned HTTP ${status}. Public pages only; login-protected sites are not supported.`);}
-}
-export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'sitemap'='html',signal?:AbortSignal,checkRedirect?:(url:URL)=>void|Promise<void>):Promise<PageResponse>{
+export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'sitemap'='html',signal?:AbortSignal,checkRedirect?:(url:URL,from:URL)=>void|Promise<void>):Promise<PageResponse>{
  validatePublicWebsiteUrl(url.toString());
  const ip=await resolvePinnedIPv4(url.hostname);
  const transport=url.protocol==='https:'?https:http;
@@ -52,32 +50,32 @@ export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'site
    const chunks:Buffer[]=[];let size=0;let ended=false;
    res.on('data',(chunk:Buffer)=>{
     size+=chunk.length;
-    if(size>MAX_PAGE_BYTES){ended=true;req.destroy(new Error('Website page is too large.'));return;}
+    if(size>MAX_PAGE_BYTES){ended=true;req.destroy(new WebsiteReadError('PAGE_TOO_LARGE','Website page is too large for the scan limit.'));return;}
     chunks.push(chunk);
    });
    res.on('end',()=>{if(!ended)resolve({code:res.statusCode||0,headers:res.headers,body:Buffer.concat(chunks)});});
    res.on('error',reject);res.on('aborted',()=>reject(new Error('Website response was interrupted.')));
   });
-  const deadline=setTimeout(()=>req.destroy(new Error('Website request timed out.')),REQUEST_TIMEOUT_MS);
+  const deadline=setTimeout(()=>req.destroy(new WebsiteReadError('FETCH_TIMEOUT','Website request timed out.',true)),REQUEST_TIMEOUT_MS);
   req.on('close',()=>clearTimeout(deadline));
   req.on('error',reject);
-  req.on('timeout',()=>req.destroy(new Error('Website request timed out.')));
+  req.on('timeout',()=>req.destroy(new WebsiteReadError('FETCH_TIMEOUT','Website request timed out.',true)));
   req.end();
  });
  if([301,302,303,307,308].includes(result.code)){
-  if(redirects>=MAX_REDIRECTS||!result.headers.location)throw new Error('The website redirected too many times.');
+  if(redirects>=MAX_REDIRECTS||!result.headers.location)throw new WebsiteReadError('REDIRECT_LIMIT','The website redirected too many times.');
   const target=validatePublicWebsiteUrl(new URL(result.headers.location,url).toString());
-  await checkRedirect?.(target);
+  await checkRedirect?.(target,url);
   return requestPage(target,redirects+1,kind,signal,checkRedirect);
  }
  if(kind==='robots'&&[404,410].includes(result.code))return {url,html:''};
  if(result.code!==200)throw new WebsiteHttpError(result.code);
  const contentType=String(result.headers['content-type']||'').toLowerCase();
- if(kind==='html'&&!/^text\/html|^application\/xhtml\+xml/.test(contentType))throw new Error('Website URL must lead to an HTML page. For PDF menus, use file upload instead.');
+ if(kind==='html'&&!/^text\/html|^application\/xhtml\+xml/.test(contentType))throw new WebsiteReadError('INVALID_CONTENT','Website URL must lead to an HTML page. For PDF menus, use file upload instead.');
  if(kind==='sitemap'&&result.body[0]===0x1f&&result.body[1]===0x8b){
   return {url,html:gunzipSync(result.body,{maxOutputLength:MAX_PAGE_BYTES}).toString('utf8')};
  }
- if(result.headers['content-encoding']&&result.headers['content-encoding']!=='identity')throw new Error('Website uses an unsupported compressed response. Try uploading a page screenshot.');
+ if(result.headers['content-encoding']&&result.headers['content-encoding']!=='identity')throw new WebsiteReadError('UNSUPPORTED_ENCODING','Website returned a compressed response the scanner cannot read.');
  return {url,html:result.body.toString('utf8')};
 }
 export function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKnowledge:boolean,discoverCatalog=false){
@@ -204,8 +202,8 @@ export function websiteRobots(signal:AbortSignal){
   let cached=cache.get(origin);
   if(!cached){
    const address=new URL('/robots.txt',origin);
-   cached=requestPage(address,0,'robots',signal,target=>{
-    if(target.origin!==origin)throw new Error('Website robots rules redirect to another domain. Upload a file instead.');
+   cached=requestPage(address,0,'robots',signal,(target,from)=>{
+    if(!sameBusinessWebsite(address,target)||!sameBusinessWebsite(from,target))throw new WebsiteReadError('ROBOTS_REDIRECT','The website robots rules redirect to an unrelated or insecure website.');
    }).then(response=>({rules:robotsParser(address.href,response.html),
     sitemaps:[...response.html.matchAll(/^\s*sitemap:\s*(\S+)/gim)].slice(0,16).map(match=>match[1]),
    })).catch(error=>{cache.delete(origin);throw error;});

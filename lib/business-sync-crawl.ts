@@ -1,9 +1,11 @@
 import {load} from 'cheerio';
+import {randomBytes} from 'node:crypto';
 import {catalogUrl, isProductUrl, matchWebsiteProducts, productUrlKey} from './preview-catalog';
-import {requestPage, RobotsRestrictedError, summarizeHtml, WebsiteHttpError, websiteRobots} from './website-extract';
+import {requestPage, summarizeHtml, WebsiteHttpError, websiteRobots} from './website-extract';
 import {validatePublicWebsiteUrl} from './website-safety';
 import {websiteLinkPriority, type WebsiteBusinessPage} from './website-business';
 import type {SyncProduct} from './business-sync-model';
+import {WebsiteReadError,websiteReadFailure} from './website-errors';
 
 export type SyncPageKind = 'home' | 'sitemap' | 'collection' | 'business' | 'product';
 export type SyncPage = {url: string; kind: SyncPageKind; priority: number};
@@ -44,7 +46,7 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
       !excludedPath.test(url.pathname);
   }
   async function check(url: URL) {
-    if (!inScope(url)) throw new Error('A page redirected outside the approved business website.');
+    if (!inScope(url)) throw new WebsiteReadError('OUTSIDE_SOURCE','A page redirected outside the approved business website.');
     await robots.permitted(url);
   }
   function discover(raw: string, from: URL, kind?: SyncPageKind): SyncPage | null {
@@ -84,16 +86,19 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
   }
   async function read(page: PendingSyncPage): Promise<SyncPageResult> {
     const empty = {url: page.url, links: [], products: []};
+    let stage:'robots'|'fetch'|'parse'|'discovery'='robots';
     try {
       const url = validatePublicWebsiteUrl(page.url);
       await check(url);
+      stage='fetch';
       const response = await requestPage(url, 0, page.kind === 'sitemap' ? 'sitemap' : 'html', signal, check);
+      stage='parse';
       if (page.kind === 'sitemap') {
         const $ = load(response.html, {xml: true});
         const index = $('sitemapindex').length > 0;
         if (!index && !$('urlset').length) {
           if (url.pathname==='/sitemap.xml'&&!url.search) return {...empty,status:'ignored'};
-          throw new Error('The sitemap was not valid XML.');
+          throw new WebsiteReadError('SITEMAP_INVALID','The sitemap was not valid XML.');
         }
         const locations = $(index ? 'sitemapindex > sitemap > loc' : 'urlset > url > loc');
         const links = locations.slice(0, limits.sitemapEntries).map((_i, item) => $(item).text().trim()).get();
@@ -114,6 +119,7 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
       // Product pages provide item evidence. Following their related-product navigation
       // can multiply the crawl without improving discovery from sitemaps and collections.
       const listing = page.kind !== 'product';
+      stage='discovery';
       const links = listing ? foundLinks([
         ...summary.productLinks.map(link => {
           const found = discover(link.url, response.url);
@@ -141,14 +147,11 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
       if (page.kind === 'sitemap' && error instanceof WebsiteHttpError && [404, 410].includes(error.status)) {
         return {...empty, status: 'ignored'};
       }
-      if (error instanceof RobotsRestrictedError) {
-        return {...empty, status: 'unavailable', error: 'The website blocks automated access to this page.'};
-      }
-      if (error instanceof WebsiteHttpError && error.status < 500) {
-        return {...empty, status: 'unavailable', error: `The website returned HTTP ${error.status}.`};
-      }
-      return {...empty, status: page.attempts ? 'unavailable' : 'pending',
-        error: 'The website could not be read. Check that the public page opens or use a catalog CSV.'};
+      const failure=websiteReadFailure(error),reference=randomBytes(8).toString('hex');
+      console.error('[HaloDesk website scan] '+JSON.stringify({event:'halodesk.website.read_failure',reference,stage,
+        code:failure.code,...('httpStatus' in failure?{httpStatus:failure.httpStatus}:{}),attempt:page.attempts+1}));
+      return {...empty,status:failure.retryable&&!page.attempts?'pending':'unavailable',
+        error:failure.message+' Reference: '+reference};
     }
   }
   return {read};

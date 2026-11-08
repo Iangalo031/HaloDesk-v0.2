@@ -144,7 +144,7 @@ beforeEach(async()=>{
     const req:any=new EventEmitter();
     req.destroy=(error:any)=>{req.emit('error',error);req.emit('close');};
     req.end=()=>setImmediate(()=>{
-      const page=fixture.pages.get(url.pathname+url.search)??{status:404};
+      const page=fixture.pages.get(url.href)??fixture.pages.get(url.pathname+url.search)??{status:404};
       const response:any=new EventEmitter();
       response.statusCode=page.status??200;
       response.headers={'content-type':page.type??'text/html',...(page.location?{location:page.location}:{})};
@@ -269,6 +269,18 @@ describe('owner business data sync',()=>{
     expect(fixture.vision[0].input[0].content[1].image_url).toMatch(/^data:image\/jpeg;base64,/);
     await action('publish',{run_id:staged.run!.id,confirmed:true});
     expect((await readSyncedBusinessData(businessId,'may puti ba?',[]))?.products[0].name).toBe('Moonlight Bodysuit');
+  });
+
+  it('finishes and publishes a www website whose robots and homepage redirect to the apex host',async()=>{
+    const www='https://www.studio-one.com';
+    fixture.pages.set(www+'/robots.txt',{status:301,location:host+'/robots.txt'});
+    fixture.pages.set(www+'/',{status:301,location:host+'/'});
+    await action('configure',{url:www,frequency:'weekly'});await action('start',{},202);await runBusinessSync();
+    const staged=await state();
+    expect(staged.run).toMatchObject({status:'review',product_count:9,unavailable:0});
+    expect(staged.review?.pages.some(page=>page.url===host+'/')).toBe(true);
+    await action('publish',{run_id:staged.run!.id,confirmed:true});
+    expect((await readSyncedBusinessData(businessId,'Moonlight',[]))?.products[0].url).toBe(productUrl);
   });
 
   it('uses calendar intervals for all schedule choices in the business timezone',async()=>{

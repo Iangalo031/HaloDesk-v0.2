@@ -19,6 +19,13 @@ export function isPublicIPv4(ip:string):boolean{return isIP(ip)===4&&!blocked.ch
 export function isRestrictedIPv6(ip:string):boolean{return isIP(ip)!==6||blocked6.check(ip,'ipv6');}
 export function isFacebookHost(host:string){return ['facebook.com','facebook.net','fb.com','fb.me','fb.watch'].some(d=>host===d||host.endsWith('.'+d));}
 export class FacebookConnectionRequiredError extends Error {}
+/** Canonical www/apex aliases only, with no HTTPS downgrade or unrelated subdomain. */
+export function sameBusinessWebsite(from:URL,target:URL):boolean {
+ return from.hostname.replace(/^www\./i,'')===target.hostname.replace(/^www\./i,'') &&
+  !from.port&&!target.port&&!from.username&&!from.password&&!target.username&&!target.password &&
+  ['http:','https:'].includes(from.protocol)&&['http:','https:'].includes(target.protocol)&&
+  (from.protocol!=='https:'||target.protocol==='https:');
+}
 export function validatePublicWebsiteUrl(raw:string):URL{
  if(typeof raw!=='string'||raw.length>2048)throw new Error('Website URL is too long.');
  let value=raw.trim();
