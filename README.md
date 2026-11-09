@@ -1,4 +1,6 @@
-> **Current v0.9.14.** Product-bound galleries, selected-color photo checks, a clearer Business Brain, onboarding Guide and optional review drawers. Apply `db/migrate-v0.9.14.sql` after its v0.9.13 prerequisite, then deploy and resync. See [UPGRADE-v0.9.14.md](UPGRADE-v0.9.14.md) and [VERIFICATION-v0.9.14.md](VERIFICATION-v0.9.14.md).
+> **Current v0.9.21.** Each selected feature now illuminates its own stable area in the approved neural brain: Source knowledge, Team answers, or Reviewed updates. A labeled leader, colored nodes and a received-knowledge pulse make the relationship visible. Scene playback is shorter: five seconds instead of 10.2, with source reading starting after 800 ms. Scroll still selects whole scenes and each scene plays itself. Hero/story, backend and model are unchanged. No new dependency, migration or environment variable. See [UPGRADE-v0.9.21.md](UPGRADE-v0.9.21.md) and [VERIFICATION-v0.9.21.md](VERIFICATION-v0.9.21.md).
+
+> **v0.9.14.** Product-bound galleries, selected-color photo checks, a clearer Business Brain, onboarding Guide and optional review drawers. Apply `db/migrate-v0.9.14.sql` after its v0.9.13 prerequisite, then deploy and resync. See [UPGRADE-v0.9.14.md](UPGRADE-v0.9.14.md) and [VERIFICATION-v0.9.14.md](VERIFICATION-v0.9.14.md).
 
 > **v0.9.13.** Bounded product and variant galleries, on-demand photo browsing, photo coverage reports, and smaller database results for chats and sync polls. Apply `db/migrate-v0.9.13.sql` before deployment, then resync and publish. See [UPGRADE-v0.9.13.md](UPGRADE-v0.9.13.md).
 
@@ -76,7 +78,7 @@ Copy-Item .env.example .env.local
 
 Keep your own existing `.env.local` if it already exists. Add credentials there; never put them in browser code or share them in screenshots.
 
-For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.13 requires `db/migrate-v0.9.14.sql`. Older installations must first install the missing prerequisites below. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
+For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.14 through v0.9.17 to v0.9.18 requires no new migration. Upgrading from v0.9.13 requires `db/migrate-v0.9.14.sql`. Older installations must first install the missing prerequisites below. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
 
 For a completely empty disposable database, use this order:
 
@@ -125,6 +127,6 @@ JavaScript-only sites, robots exclusions, login walls, unavailable IPv4, blocked
 
 ## Verification and remaining launch work
 
-See `VERIFICATION-v0.9.14.md` for current automated and desktop/mobile fixture checks. `DEVELOPMENT-REPORT.md` retains the earlier development history. The external OpenAI/Neon/mail services were not exercised with live credentials in this update; production end-to-end validation remains necessary.
+See `VERIFICATION-v0.9.18.md` for the current landing-page and interaction checks, and `VERIFICATION-v0.9.14.md` for the previous catalog/owner-workspace changes. `DEVELOPMENT-REPORT.md` retains earlier history. External OpenAI/Neon/mail services were not exercised with live credentials in this update; production end-to-end validation remains necessary.
 
 The pricing amounts remain the approved illustrative marketing display. They are not active billing rates. The privacy page remains marked as an incomplete policy template.

@@ -1,0 +1,67 @@
+:is(.visual, :global(#hd-marketing) .visual){position:relative;min-width:0;color:#7d5f97}
+:is(.visual, :global(#hd-marketing) .visual) .diagram{display:block;width:100%;height:auto;overflow:visible}
+:is(.visual, :global(#hd-marketing) .visual) .nodeLabel{font-family:inherit;font-size:13px;font-weight:500;fill:#7a648c;letter-spacing:.1px}
+:is(.visual, :global(#hd-marketing) .visual) .changeTag text{font-family:inherit;font-size:7px;letter-spacing:1px;fill:#835da1;font-weight:650}
+:is(.visual, :global(#hd-marketing) .visual) .sourceFan{animation:sourceArrive .85s cubic-bezier(.22,1,.36,1) both}
+:is(.visual, :global(#hd-marketing) .visual) .packet, :is(.visual, :global(#hd-marketing) .visual) .cycleSignal{stroke-dasharray:.13 .87;stroke-dashoffset:1;animation:packetTravel 2.2s linear infinite;animation-play-state:paused}
+:is(.visual, :global(#hd-marketing) .visual) .sourceScan{animation:sourceSweep 2.1s ease-in-out infinite;animation-play-state:paused}
+:is(.visual, :global(#hd-marketing) .visual)[data-running=true] :is(.packet,.cycleSignal,.sourceScan){animation-play-state:running}
+:is(.visual, :global(#hd-marketing) .visual) .clock{opacity:.65;transition:opacity .6s}
+:is(.visual, :global(#hd-marketing) .visual) .clock[data-active=true]{opacity:1}
+:is(.visual, :global(#hd-marketing) .visual) .hubHalo{transform-box:fill-box;transform-origin:center;transition:opacity .5s,transform .7s;opacity:.4}
+:is(.visual, :global(#hd-marketing) .visual) .reviewHub[data-active=true] .hubHalo{opacity:1;transform:scale(1.16)}
+:is(.visual, :global(#hd-marketing) .visual) .reviewHub[data-done=true] .hubHalo{opacity:.65;stroke:#b09ac8}
+:is(.visual, :global(#hd-marketing) .visual) .knowledgeStack{opacity:.6;transition:opacity .6s}
+:is(.visual, :global(#hd-marketing) .visual) .knowledgeStack[data-filled=true]{opacity:1}
+:is(.visual, :global(#hd-marketing) .visual) .memoryCell{transition:opacity .7s}
+:is(.visual, :global(#hd-marketing) .visual) .knowledgeStack[data-filled=true] .memoryCell[data-new=true]{animation:cellLight .8s ease both}
+:is(.visual, :global(#hd-marketing) .visual) .newSourceFact{transition:opacity .8s}
+:is(.visual, :global(#hd-marketing) .visual)[data-beat="3"] .newSourceFact{opacity:.62}
+:is(.visual, :global(#hd-marketing) .visual) .syncCaption{display:flex;align-items:center;justify-content:center;gap:8px;min-height:24px;margin-top:6px;animation:captionIn .5s ease both}
+:is(.visual, :global(#hd-marketing) .visual) .syncCaption i{width:5px;height:5px;border-radius:50%;background:#a481c4;box-shadow:0 0 0 4px #eadff64d}
+:is(.visual, :global(#hd-marketing) .visual) .syncCaption i[data-done=true]{background:#7aaf8b;box-shadow:0 0 0 4px #e3f0e54d}
+:is(.visual, :global(#hd-marketing) .visual) .syncCaption strong{font-size:11px;font-weight:500;color:#7f5c92;line-height:1.8}
+:is(.visual, :global(#hd-marketing) .visual) .schedule{display:flex;align-items:center;gap:8px;margin-top:25px;padding-top:15px;border-top:1px solid #dfd2eb;color:#7a648c;font-size:10px}
+:is(.visual, :global(#hd-marketing) .visual) .schedule>svg{width:16px;height:16px;flex:none;color:#7b6093}
+:is(.visual, :global(#hd-marketing) .visual) .schedule>select{margin-left:auto;font:inherit;font-size:10px;background:transparent;border:0;border-bottom:1px solid #cdb6df;color:#835c9d;padding:5px 14px 5px 4px;max-width:145px;min-width:0;cursor:pointer}
+:is(.visual, :global(#hd-marketing) .visual) .schedule>select:focus-visible{outline:2px solid #a482ca;outline-offset:4px}
+:is(.visual, :global(#hd-marketing) .visual) .knownEdge{stroke:#c1abdb;stroke-width:1.2;transition:stroke .8s}
+:is(.visual, :global(#hd-marketing) .visual) .gapEdge{stroke:#d8c4e8;stroke-width:1.4;stroke-dasharray:3 4;transition:stroke .8s}
+:is(.visual, :global(#hd-marketing) .visual) .gapHalo{fill:none;stroke:#d2bce4;stroke-dasharray:2 5;stroke-width:1;opacity:.75;transition:opacity .8s}
+:is(.visual, :global(#hd-marketing) .visual) .gapNode{fill:#f4edfc;stroke:#c4a6dc;stroke-width:1.3;stroke-dasharray:3 3;transition:fill .8s,stroke .8s}
+:is(.visual, :global(#hd-marketing) .visual) .questionMark{fill:#7a6487;font-size:13px;font-family:inherit}
+:is(.visual, :global(#hd-marketing) .visual) .network[data-complete=true] .gapEdge{stroke:#a179ca;stroke-dasharray:none}
+:is(.visual, :global(#hd-marketing) .visual) .network[data-complete=true] .gapNode{fill:#a27cd0;stroke:#8f60c3;stroke-dasharray:none}
+:is(.visual, :global(#hd-marketing) .visual) .network[data-complete=true] .gapHalo{opacity:.3;stroke-dasharray:none}
+:is(.visual, :global(#hd-marketing) .visual) .network[data-complete=true] .knownEdge{stroke:#bda0d6}
+:is(.visual, :global(#hd-marketing) .visual) .cycleNode>circle{fill:#fbf8ff;stroke:#dfcfed;stroke-width:1.1;transition:fill .7s,stroke .7s}
+:is(.visual, :global(#hd-marketing) .visual) .cycleNode[data-active=true]>circle{fill:#eee2fb;stroke:#bb98dc;stroke-width:1.5}
+:is(.visual, :global(#hd-marketing) .visual) .cycleNode[data-done=true]>circle{fill:#f1e8fc}
+:is(.visual, :global(#hd-marketing) .visual) .mapLabel{font-family:inherit;font-size:11px;fill:#786486;letter-spacing:.3px}
+:is(.visual, :global(#hd-marketing) .visual) .factArrives{animation:factArrive .8s cubic-bezier(.22,1,.36,1) both}
+:is(.visual, :global(#hd-marketing) .visual) .cycleCaption{text-align:center;min-height:60px;margin-top:17px;animation:captionIn .5s ease both}
+:is(.visual, :global(#hd-marketing) .visual) .cycleCaption small{display:block;font-size:8px;color:#7b618a;letter-spacing:1.1px;line-height:1.8}
+:is(.visual, :global(#hd-marketing) .visual) .cycleCaption strong{display:block;font-size:13px;font-weight:500;color:#825d93;line-height:1.8;margin-top:9px;letter-spacing:-.1px}
+@keyframes packetTravel{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes sourceSweep{from{transform:translateY(0)}to{transform:translateY(100px)}}
+@keyframes sourceArrive{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes cellLight{from{opacity:.3}to{opacity:1}}
+@keyframes factArrive{from{opacity:0;translate:28px -16px}to{opacity:1;translate:0 0}}
+@keyframes captionIn{from{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}
+@media(max-width:1100px){:is(.visual, :global(#hd-marketing) .visual) .nodeLabel{font-size:14px}:is(.visual, :global(#hd-marketing) .visual) .syncCaption strong{font-size:10px}:is(.visual, :global(#hd-marketing) .visual) .schedule{font-size:9px;gap:7px}:is(.visual, :global(#hd-marketing) .visual) .schedule>select{font-size:9px;max-width:128px}:is(.visual, :global(#hd-marketing) .visual) .cycleCaption strong{font-size:12px}}
+@media(max-width:480px){:is(.visual, :global(#hd-marketing) .visual) .nodeLabel{font-size:18px}:is(.visual, :global(#hd-marketing) .visual) .syncCaption strong{font-size:10px}:is(.visual, :global(#hd-marketing) .visual) .schedule{font-size:9px;margin-top:19px;gap:6px}:is(.visual, :global(#hd-marketing) .visual) .schedule>svg{width:14px;height:14px}:is(.visual, :global(#hd-marketing) .visual) .schedule>select{font-size:9px;max-width:119px}:is(.visual, :global(#hd-marketing) .visual) .cycleCaption{margin-top:16px}:is(.visual, :global(#hd-marketing) .visual) .cycleCaption small{font-size:7px}:is(.visual, :global(#hd-marketing) .visual) .cycleCaption strong{font-size:11px}}
+@media(prefers-reduced-motion:reduce){:is(.visual, :global(#hd-marketing) .visual) *{animation:none!important;transition:none!important}}
+
+:is(.visual, :global(#hd-marketing) .visual) .crystalBody{opacity:.42;transition:opacity .8s}
+:is(.visual, :global(#hd-marketing) .visual) .crystalFacet{opacity:.1;transition:opacity .8s}
+:is(.visual, :global(#hd-marketing) .visual) .network[data-complete=true] .crystalBody{opacity:.78}
+:is(.visual, :global(#hd-marketing) .visual) .network[data-complete=true] .crystalFacet{opacity:.23}
+
+/* The scene clock is five seconds; supporting motion matches the quicker pacing. */
+:is(.visual, :global(#hd-marketing) .visual) :is(.packet,.cycleSignal){animation-duration:1.15s}
+:is(.visual, :global(#hd-marketing) .visual) .sourceScan{animation-duration:1.05s}
+:is(.visual, :global(#hd-marketing) .visual) .sourceFan{animation-duration:.45s}
+:is(.visual, :global(#hd-marketing) .visual) :is(.syncCaption,.cycleCaption){animation-duration:.3s}
+:is(.visual, :global(#hd-marketing) .visual) .factArrives{animation-duration:.45s}
+:is(.visual, :global(#hd-marketing) .visual)[data-beat="0"] .newSourceFact{animation:sourceDetailReady .8s ease-out both}
+@keyframes sourceDetailReady{from{opacity:.35}to{opacity:1}}
