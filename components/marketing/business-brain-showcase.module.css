@@ -182,3 +182,23 @@
 @media(prefers-reduced-motion:reduce){
   :is(.section, :global(#hd-marketing) .section) .knowledgeLights *{animation:none!important;transition:none!important}
 }
+
+/* A distinct camera move on chapter entry. The feature's own five-second clock is separate. */
+:is(.section, :global(#hd-marketing) .section) .sceneLens{position:absolute;inset:0;transform-style:preserve-3d;transform-origin:45% 38%;pointer-events:none}
+:is(.section, :global(#hd-marketing) .section) .sceneLens :is(button,a,select){pointer-events:auto}
+:is(.section, :global(#hd-marketing) .section)[data-mode=scroll][data-art-ready=true][data-moving=true][data-chapter="0"] .sceneLens{animation:dollyBrain .75s cubic-bezier(.18,.78,.2,1) both}
+:is(.section, :global(#hd-marketing) .section)[data-mode=scroll][data-chapter="1"] .sceneLens{animation:dollySync .7s cubic-bezier(.18,.78,.2,1) both}
+:is(.section, :global(#hd-marketing) .section)[data-mode=scroll][data-chapter="2"] .sceneLens{animation:dollyTeam .7s cubic-bezier(.18,.78,.2,1) both}
+:is(.section, :global(#hd-marketing) .section)[data-mode=scroll][data-chapter="3"] .sceneLens{animation:dollyUpdates .7s cubic-bezier(.18,.78,.2,1) both}
+:is(.section, :global(#hd-marketing) .section)[data-moving=false] .sceneLens{animation-play-state:paused!important}
+@keyframes dollyBrain{from{transform:translate3d(0,28px,-210px) scale(.96);opacity:.5}to{transform:translate3d(0,0,0) scale(1);opacity:1}}
+@keyframes dollySync{from{transform:translate3d(32px,16px,-160px) rotateY(-2deg);opacity:.62}to{transform:translate3d(0,0,0) rotateY(0);opacity:1}}
+@keyframes dollyTeam{from{transform:translate3d(-26px,14px,-175px) rotateY(2deg);opacity:.62}to{transform:translate3d(0,0,0) rotateY(0);opacity:1}}
+@keyframes dollyUpdates{from{transform:translate3d(22px,18px,-150px) rotateY(-1.5deg);opacity:.62}to{transform:translate3d(0,0,0) rotateY(0);opacity:1}}
+:is(.section, :global(#hd-marketing) .section)[data-mode=steps] .sceneLens{position:relative;inset:auto;width:100%;transform:none;pointer-events:auto}
+@media(max-width:850px){
+  :is(.section, :global(#hd-marketing) .section)[data-mode=scroll] .sceneLens{transform-origin:50% 28%}
+}
+@media(prefers-reduced-motion:reduce){
+  :is(.section, :global(#hd-marketing) .section) .sceneLens{animation:none!important;transform:none!important;opacity:1!important}
+}

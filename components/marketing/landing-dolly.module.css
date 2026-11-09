@@ -1,0 +1,10 @@
+.viewport{position:relative;perspective:1500px;overflow:clip}
+.surface{position:relative;transform-origin:50% 38%}
+.surface[data-dolly-entered=true]{animation:landingDollyIn .8s cubic-bezier(.18,.75,.22,1) both}
+.surface[data-dolly-from=above]{--entry-y:-34px;--entry-tilt:-2.5deg}
+@keyframes landingDollyIn{from{transform:translate3d(0,var(--entry-y,44px),-130px) rotateX(var(--entry-tilt,3deg));opacity:.7}to{transform:translate3d(0,0,0) rotateX(0);opacity:1}}
+@media(max-width:700px){.viewport{perspective:1800px}.surface[data-dolly-entered=true]{animation-duration:.6s}}
+@media(prefers-reduced-motion:reduce){.surface[data-dolly-entered=true]{animation:none!important;transform:none!important}:global(html:has(#hd-marketing)){scroll-behavior:auto!important}}
+
+/* Lenis owns wheel interpolation; browser touch and reduced motion remain native. */
+:global(html.lenis){scroll-behavior:auto!important}

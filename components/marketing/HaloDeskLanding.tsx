@@ -9,6 +9,9 @@ import PublicKnowledgeReview from './PublicKnowledgeReview';
 import {landingSocialSignIn,type SocialSignInSettings} from '@/lib/social-sign-in';
 import {marketingSections} from '@/lib/marketing-sections';
 import BusinessBrainShowcase from './BusinessBrainShowcase';
+import LandingDollySurface from './LandingDollySurface';
+import {startLandingDolly} from './landing-dolly';
+import 'lenis/dist/lenis.css';
 
 /**
  * Approved HaloDesk v12.6 marketing homepage.
@@ -24,6 +27,7 @@ export default function HaloDeskLanding({googleEnabled=false,facebookEnabled=fal
   const root=useRef<HTMLDivElement>(null);
   const interactionsReady=useRef(false),pendingSubmit=useRef<HTMLFormElement|null>(null);
   useLayoutEffect(()=>{const boot=(window as Window&{__haloDeskMarketingBoot?:MarketingBoot}).__haloDeskMarketingBoot;if(boot)boot.ready=false;if(root.current)return startMarketingMotion(root.current);},[]);
+  useEffect(()=>{if(root.current)return startLandingDolly(root.current);},[]);
   useEffect(() => {
     window.HaloDeskMessageRenderer=renderAssistantMessage;
     let cancelled = false;
@@ -97,8 +101,8 @@ export default function HaloDeskLanding({googleEnabled=false,facebookEnabled=fal
         <main>
           {island(sections.hero)}
           <BusinessBrainShowcase/>
-          {island(sections.story)}
-          {island(sections.closing)}
+          <LandingDollySurface name="story">{island(sections.story)}</LandingDollySurface>
+          <LandingDollySurface name="pricing-and-next-step">{island(sections.closing)}</LandingDollySurface>
         </main>
         {island(sections.footer)}
       </div>

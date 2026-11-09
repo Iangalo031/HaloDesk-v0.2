@@ -1,6 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState,type RefObject} from 'react';
 import {boundBrainChapter,brainChapterAtScroll,brainChapterOffset} from './business-brain-chapters';
+import {scrollLandingTo} from './landing-dolly';
 
 export function useBrainChapters(runway:RefObject<HTMLDivElement|null>,stage:RefObject<HTMLDivElement|null>){
   const [chapter,setChapter]=useState(0),[mode,setMode]=useState<'scroll'|'steps'>('scroll');
@@ -34,7 +35,7 @@ export function useBrainChapters(runway:RefObject<HTMLDivElement|null>,stage:Ref
     if(modeRef.current!=='scroll'||!rail||!screen)return;
     const railRect=rail.getBoundingClientRect(),screenRect=screen.getBoundingClientRect();
     const inset=parseFloat(window.getComputedStyle(screen).top)||0;
-    window.scrollTo({top:window.scrollY+railRect.top-inset+brainChapterOffset(next,railRect.height-screenRect.height),behavior:'instant'});
+    scrollLandingTo(screen,window.scrollY+railRect.top-inset+brainChapterOffset(next,railRect.height-screenRect.height));
   },[runway,stage,select]);
   return {chapter,mode,quiet,visible,goTo};
 }
