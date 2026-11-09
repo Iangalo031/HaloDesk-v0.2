@@ -12,6 +12,7 @@ import {storeMessageMedia,splitMessageMedia} from '@/lib/product-media';
 import type {PreviewProduct} from '@/lib/preview-catalog';
 import {readSyncedBusinessData} from '@/lib/business-sync';
 import {attachCatalogGalleries} from '@/lib/catalog-gallery-server';
+import {productMediaIntegrity} from '@/lib/product-media-integrity';
 
 import {websitePassages} from '@/lib/website-knowledge';
 import {conversationEvidence,conversationGalleries,conversationFormat,parseConversationResponse,renderConversation,answerTrace,withProductSelection} from '@/lib/conversation-answer';
@@ -122,7 +123,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       readSyncedBusinessData(business.id,message,history),
     ]);
     const site=siteImports[0];
-    const catalog:PreviewProduct[]=synced?.catalog?synced.products:Array.isArray(site?.products)?site.products:[];
+    const catalog:PreviewProduct[]=(synced?.catalog?synced.products:Array.isArray(site?.products)?site.products:[]).map(productMediaIntegrity);
     const productCards=catalog.length>0&&!channel;
     const passages=websitePassages(synced?.knowledge??site?.knowledge??[],message,history.map(turn=>turn.content));
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));

@@ -1,0 +1,11 @@
+.backdrop{position:fixed;inset:0;z-index:1000;background:rgba(26,21,49,.3);display:flex;justify-content:flex-end;backdrop-filter:blur(3px)}
+.panel{width:min(680px,100%);height:100dvh;overflow:auto;background:#fff;box-shadow:-18px 0 70px #30215a24;color:#29223c;display:flex;flex-direction:column;animation:enter .18s ease-out}
+.header{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:27px 28px 21px;background:rgba(255,255,255,.97);border-bottom:1px solid #ebe6f3}
+.eyebrow{display:block;color:#795ad5;font-size:10px;font-weight:800;letter-spacing:1.5px;margin-bottom:9px}
+.header h2{margin:0;font-size:25px;letter-spacing:-.8px;line-height:1.2}.header p{color:#6c647c;line-height:1.55;font-size:13px;margin:10px 0 0;max-width:460px}
+.close{width:36px;height:36px;flex-shrink:0;border:1px solid #e8e2f2;background:#f8f5fe;border-radius:10px;color:#625574;font-size:24px;cursor:pointer}
+.content{padding:24px 28px 36px;min-width:0}.content input:not([type=checkbox]):not([type=radio]),.content textarea,.content select{max-width:100%;box-sizing:border-box}
+.panel :is(a,button,input,select,textarea,summary):focus-visible{outline:2px solid #7954d5;outline-offset:3px}
+@keyframes enter{from{transform:translateX(24px);opacity:.5}to{transform:translateX(0);opacity:1}}
+@media(max-width:600px){.header{padding:21px 18px 17px}.content{padding:20px 18px 28px}.header h2{font-size:23px}}
+@media(prefers-reduced-motion:reduce){.panel{animation:none}}

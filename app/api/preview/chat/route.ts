@@ -12,6 +12,7 @@ import {apiError,noStore} from '@/lib/api-errors';
 import {messageForConversation} from '@/lib/chat-message';
 import {storeMessageMedia} from '@/lib/product-media';
 import {attachCatalogGalleries} from '@/lib/catalog-gallery-server';
+import {productMediaIntegrity} from '@/lib/product-media-integrity';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request){
  let lease:{id:string;turn:number;budgetReserved:boolean}|undefined;
@@ -39,7 +40,7 @@ export async function POST(req:Request){
   lease.budgetReserved=true;
   const facts=verifiedFacts(session.draft);
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
-  const catalog=session.draft.products??[];
+  const catalog=(session.draft.products??[]).map(productMediaIntegrity);
   const productCards=catalog.length>0;
   const websiteFacts=session.draft.websiteFacts;
   const history=session.messages.slice(-8).map(({role,content})=>({role,content:role==='assistant'?messageForConversation(content):content}));

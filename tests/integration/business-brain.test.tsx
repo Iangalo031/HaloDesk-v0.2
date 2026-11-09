@@ -5,6 +5,9 @@ import {createRoot,type Root} from 'react-dom/client';
 import SmartImport from '@/components/SmartImport';
 import BusinessSettings from '@/components/BusinessSettings';
 import PublicKnowledgeReview from '@/components/marketing/PublicKnowledgeReview';
+import BusinessBrainHub from '@/components/BusinessBrainHub';
+import SidePanel from '@/components/SidePanel';
+import BusinessDataSync from '@/components/BusinessDataSync';
 import {validateImport} from '@/lib/import-draft';
 
 const refresh=vi.hoisted(()=>vi.fn());
@@ -17,47 +20,105 @@ afterEach(()=>{
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   refresh.mockClear();
+  window.history.replaceState(null,'',window.location.pathname);
 });
 
-it('shows one question, hides the review form by default, and publishes only after explicit approval',async()=>{
+it('loads catalog data only when its Brain tab is opened and preserves the section while opening a product',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const fetcher=vi.fn(async(_url:string)=>Response.json({total:1,page:1,partial:false,publishedAt:null,products:[{
+    name:'Studio Set',url:'https://example.org/products/set',category:'Apparel',description:'Training wear.',details:{sizes:['M'],colors:['White']},
+  }]}));
+  vi.stubGlobal('fetch',fetcher);
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
+  await act(async()=>root?.render(<BusinessBrainHub slug="test-shop" timezone="Asia/Manila" informational={[]} syncEnabled summary={{
+    products:1,services:0,answers:0,pages:0,pending:0,pendingImports:0,pendingSync:0,suggestions:0,channels:0,
+    partial:false,publishedAt:null,website:null,media:null,facts:[],sourcePages:[],
+  }}/>));
+  expect(fetcher).not.toHaveBeenCalled();
+  const tab=[...mount.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(button=>button.textContent==='Products & services')!;
+  await act(async()=>tab.click());
+  expect(fetcher).toHaveBeenCalledOnce();expect(String(fetcher.mock.calls[0][0])).toContain('/api/owner/catalog?slug=test-shop');
+  expect(tab.getAttribute('aria-selected')).toBe('true');
+  const item=[...mount.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('Studio Set'))!;
+  item.focus();await act(async()=>item.click());
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('Listed colorsWhite');
+  expect(mount.hasAttribute('inert')).toBe(true);
+  await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+  expect(document.querySelector('[role=dialog]')).toBeNull();expect(document.activeElement).toBe(item);
+  expect(mount.hasAttribute('inert')).toBe(false);expect(tab.getAttribute('aria-selected')).toBe('true');
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it('configures a new website before starting its scan through the primary action',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const actions:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(_url:string,request:RequestInit={})=>{
+    const body=request.body?JSON.parse(String(request.body)):null;
+    if(body)actions.push(body.action);
+    return Response.json({settings:body?{website_url:'https://example.org/',frequency:'manual',approved:false}:null,
+      run:body?.action==='start'?{status:'queued',source:'website',checked:0,discovered:0,product_count:0}:null,
+      published:{product_count:0,website_at:null,catalog_at:null,limited:false},review:null,local_worker:false});
+  }));
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
+  await act(async()=>root?.render(<BusinessDataSync slug="test-shop" timezone="Asia/Manila"/>));
+  const input=mount.querySelector<HTMLInputElement>('input')!;
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'https://example.org/');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await act(async()=>mount.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  expect(actions).toEqual(['configure','start']);
+  expect(mount.textContent).toContain('Queued');expect(mount.querySelector<HTMLInputElement>('input')?.disabled).toBe(true);
+});
+
+it('keeps keyboard focus inside review panels and restores the trigger when they close',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
+  let opened=true;
+  const render=()=>root?.render(<><button id="trigger">Open guide</button><SidePanel open={opened} title="Guide" onClose={()=>{opened=false;render();}}>
+    <a id="last" href="https://example.org/">Product page</a></SidePanel></>);
+  // Render the trigger first so focus restoration has a real connected target.
+  opened=false;await act(async()=>render());mount.querySelector<HTMLButtonElement>('#trigger')!.focus();
+  opened=true;await act(async()=>render());
+  const close=document.querySelector<HTMLButtonElement>('[aria-label="Close Guide"]')!,last=document.querySelector<HTMLAnchorElement>('#last')!;
+  expect(document.activeElement).toBe(close);
+  await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true})));
+  expect(document.activeElement).toBe(last);
+  await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true})));
+  expect(document.activeElement).toBe(close);
+  await act(async()=>close.click());expect(document.activeElement?.id).toBe('trigger');expect(document.body.style.overflow).not.toBe('hidden');
+});
+
+it('keeps drafts in a review drawer, supports closing and resuming, and publishes only after approval',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const requests:{method?:string;body?:BodyInit|null}[]=[];
   vi.stubGlobal('fetch',vi.fn(async (_url:string,request:RequestInit={})=>{
     requests.push(request);
     if(!request.method)return Response.json({jobs:[]});
-    if(request.method==='POST')return Response.json({
-      job_id:'test-import',revision:1,status:'review',filename:'menu.csv',
-      questions:[
-        {id:'first',kind:'clarify',question:'Is the consultation price fixed?'},
-        {id:'second',kind:'clarify',question:'What is the Tuesday schedule?'},
-      ],
-    });
+    if(request.method==='POST')return Response.json({job_id:'test-import',revision:1,status:'review',filename:'menu.csv',
+      questions:[{id:'first',kind:'clarify',question:'Is the consultation price fixed?'},{id:'second',kind:'clarify',question:'What is the Tuesday schedule?'}]});
     return Response.json({job_id:'test-import',status:'applied',filename:'menu.csv',message:'Saved the approved details.'});
   }));
-  const mount=document.createElement('div');
-  document.body.append(mount);
-  root=createRoot(mount);
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
   await act(async()=>root?.render(<SmartImport slug="test-shop"/>));
-  expect(mount.textContent).toContain('Add business information');
-  expect(mount.textContent).toContain('Setup Copilot');
+  expect(mount.textContent).not.toContain('Setup Copilot');expect(document.querySelector('[role=dialog]')).toBeNull();
   const input=mount.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input,'files',{value:[new File(['Service,Price'],'menu.csv',{type:'text/csv'})]});
   await act(async()=>input.dispatchEvent(new Event('change',{bubbles:true})));
   await act(async()=>mount.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
   expect(requests.find(r=>r.method==='POST')?.body).toBeInstanceOf(FormData);
-  expect(mount.textContent).toContain('Is the consultation price fixed?');
-  expect(mount.textContent).not.toContain('What is the Tuesday schedule?');
-  const review=[...mount.querySelectorAll<HTMLDetailsElement>('details')].find(el=>el.querySelector('summary')?.textContent==='Review and approve details')!;
-  expect(review.open).toBe(false);
-  review.open=true;
-  const publish=[...review.querySelectorAll('button')].find(el=>el.textContent==='Publish verified details')!;
+  let panel=document.querySelector<HTMLElement>('[role=dialog]')!;
+  expect(panel.textContent).toContain('Is the consultation price fixed?');
+  await act(async()=>panel.querySelector<HTMLButtonElement>('[aria-label="Close Review imported details"]')!.click());
+  expect(document.querySelector('[role=dialog]')).toBeNull();expect(mount.textContent).toContain('Your draft is saved');
+  await act(async()=>[...mount.querySelectorAll('button')].find(button=>button.textContent==='Review draft →')!.click());
+  panel=document.querySelector<HTMLElement>('[role=dialog]')!;
+  const publish=[...panel.querySelectorAll('button')].find(button=>button.textContent==='Publish business details →')!;
   expect(publish.disabled).toBe(true);
-  await act(async()=>review.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
-  expect(publish.disabled).toBe(false);
+  await act(async()=>panel.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());expect(publish.disabled).toBe(false);
   await act(async()=>publish.click());
   expect(JSON.parse(String(requests.find(r=>r.method==='PATCH')?.body))).toMatchObject({action:'finish',confirmed:true,revision:1});
-  expect(mount.textContent).toContain('Import published');
-  expect(refresh).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role=dialog]')).toBeNull();expect(mount.textContent).toContain('Details published');expect(refresh).toHaveBeenCalledOnce();
 });
 
 it('shows the preset for an existing custom category and saves it independently of hours',async()=>{

@@ -4,6 +4,7 @@ export const productGalleryLimit = 24;
 export const productGalleryPageSize = 4;
 export type ProductGalleryPhoto = GalleryPhoto & {colors?: string[]; skus?: string[]};
 export type ProductGallery = {
+  ownerUrl?: string;
   photos: ProductGalleryPhoto[];
   source: {url: string; checkedAt: string};
   limited: boolean;
@@ -11,6 +12,7 @@ export type ProductGallery = {
 export type ProductGallerySummary = {count: number; limited: boolean};
 export type ProductGalleryPage = ProductGallerySummary & {
   photos: ProductGalleryPhoto[]; next: number | null; checkedAt?: string;
+  schema?: 2; product?: {name:string;url:string}; focusMatched?: boolean; focusUrl?:string|null;
 };
 
 const labels = (value: unknown, max: number): string[] => Array.isArray(value)
@@ -18,7 +20,7 @@ const labels = (value: unknown, max: number): string[] => Array.isArray(value)
     .map(v => v.replace(/[\p{Cc}<>]/gu, ' ').trim().slice(0, max)).filter(Boolean))].slice(0, 24) : [];
 
 /** Metadata only. Never fetch images, guess CDN transforms, or remove variant/version query parameters. */
-export function productGallery(value: unknown, source: ProductGallery['source'], limited = false): ProductGallery | undefined {
+export function productGallery(value: unknown, source: ProductGallery['source'], limited = false, ownerUrl?: string): ProductGallery | undefined {
   if (!Array.isArray(value)) return;
   const photos: ProductGalleryPhoto[] = [];
   let capped = limited || value.length > 256;
@@ -40,7 +42,7 @@ export function productGallery(value: unknown, source: ProductGallery['source'],
     const alt = typeof raw.alt === 'string' ? raw.alt.replace(/[\p{Cc}<>]/gu, ' ').trim().slice(0, 160) : '';
     photos.push({...asset, ...(alt ? {alt} : {}), ...(colors.length ? {colors} : {}), ...(skus.length ? {skus} : {})});
   }
-  return photos.length ? {photos, source, limited: capped} : undefined;
+  return photos.length ? {photos, source, limited: capped, ...(ownerUrl?{ownerUrl}:{})} : undefined;
 }
 
 export function gallerySummary(product: {gallery?: ProductGallery; gallerySummary?: ProductGallerySummary; photo?: ProductPhotoAsset}): ProductGallerySummary {
@@ -52,9 +54,11 @@ export function galleryEndpoint(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 2_500 || !/^\/api\/(?:preview\/photos|public\/business\/[a-z0-9][a-z0-9-]{0,99}\/photos)\?product=/i.test(value)) return;
   try {
     const url = new URL(value, 'https://halodesk.invalid');
-    if (url.hash || [...url.searchParams.keys()].some(key => key !== 'product') || url.searchParams.getAll('product').length !== 1) return;
+    if (url.hash || [...url.searchParams.keys()].some(key => !['product','schema'].includes(key)) || url.searchParams.getAll('product').length !== 1 ||
+        (url.searchParams.has('schema') && (url.searchParams.getAll('schema').length!==1 || url.searchParams.get('schema')!=='2'))) return;
     const product = url.searchParams.get('product');
     if (!product || product.length > 1_024 || !/^https?:\/\//i.test(product)) return;
+    url.searchParams.set('schema','2');
     return url.pathname + url.search;
   } catch {return;}
 }

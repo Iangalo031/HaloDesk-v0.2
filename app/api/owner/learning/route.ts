@@ -12,7 +12,7 @@ export async function GET(req:Request){
  const candidates=await sql`SELECT id,topic_key,question,answer,risk,status,confidence,evidence_count,updated_at
    FROM learning_candidates WHERE business_id=${access.business.id} ORDER BY updated_at DESC LIMIT 35`;
  const audit=await sql`SELECT action,actor,detail,created_at FROM learning_audit WHERE business_id=${access.business.id} ORDER BY id DESC LIMIT 20`;
- return NextResponse.json({enabled:settings[0]?.enabled||false,enabled_at:settings[0]?.enabled_at||null,candidates,audit},{headers:{'Cache-Control':'no-store'}});
+ return NextResponse.json({enabled:settings[0]?.enabled||false,auto_approve:process.env.HALODESK_LEARNING_AUTO_APPROVE==='true',enabled_at:settings[0]?.enabled_at||null,candidates,audit},{headers:{'Cache-Control':'no-store'}});
 }
 export async function POST(req:Request){
  if(!sameOrigin(req))return NextResponse.json({error:'Invalid origin.'},{status:403});
@@ -36,9 +36,9 @@ export async function POST(req:Request){
    const question=typeof body.question==='string'?body.question.trim():'';
    const answer=typeof body.answer==='string'?body.answer.trim():'';
    if(question.length<4||question.length>250||answer.length<2||answer.length>1500)return NextResponse.json({error:'Question or answer is invalid.'},{status:400});
-   if(item.status==='approved')return NextResponse.json({error:'Edit the approved FAQ through business settings instead.'},{status:409});
+   if(item.status==='approved')return NextResponse.json({error:'Edit the approved FAQ in Business Brain → Saved answers instead.'},{status:409});
    const matches=await sql`SELECT id FROM business_faqs WHERE business_id=${access.business.id} AND lower(question)=lower(${question}) LIMIT 1`;
-   if(matches.length)return NextResponse.json({error:'An FAQ with this question already exists. Review it in business settings.'},{status:409});
+   if(matches.length)return NextResponse.json({error:'An FAQ with this question already exists. Review it in Business Brain → Saved answers.'},{status:409});
    await sql.transaction([
     sql`UPDATE learning_candidates SET question=${question},answer=${answer},status='approved',updated_at=now() WHERE id=${id} AND business_id=${access.business.id}`,
     sql`INSERT INTO business_faqs(business_id,question,answer) VALUES(${access.business.id},${question},${answer}) ON CONFLICT(business_id,question) DO NOTHING`

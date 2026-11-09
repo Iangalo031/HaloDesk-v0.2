@@ -3,6 +3,8 @@
 import {useEffect,useId,useState,type FormEvent} from 'react';
 import {syncCsvHeaders,syncCsvLimitBytes,syncFrequencies,syncReviewPageSize,type SyncFrequency,type SyncState} from '@/lib/business-sync-model';
 import styles from './business-brain.module.css';
+import SidePanel from './SidePanel';
+import {useRouter} from 'next/navigation';
 
 const active = (state: SyncState | null) => state?.run?.status==='queued'||state?.run?.status==='running';
 const labels:Record<NonNullable<SyncState['run']>['status'],string> = {
@@ -19,11 +21,13 @@ const actionRequest = (action:string,values:Record<string,unknown>={}) => ({
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...values}),
 });
 
-export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:string}) {
+export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{slug:string;timezone:string;sourceMode?:'website'|'csv'}) {
+  const router=useRouter();
   const id=useId(),endpoint='/api/owner/business-sync?slug='+encodeURIComponent(slug);
   const [state,setState]=useState<SyncState|null>(null),[url,setUrl]=useState(''),[frequency,setFrequency]=useState<SyncFrequency>('manual');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[confirmed,setConfirmed]=useState(false);
   const [page,setPage]=useState(1),[csv,setCsv]=useState<File|null>(null);
+  const [reviewOpen,setReviewOpen]=useState(false);
   const scanning=active(state),local=state?.local_worker;
   const run=state?.run,review=state?.review;
   const locked=busy||!state||scanning||run?.status==='review';
@@ -47,6 +51,7 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         const next=await requestSync(endpoint,{...(local?actionRequest('advance'):{}),signal:controller.signal});
         if(controller.signal.aborted)return;
         setState(next);setError('');
+        if(next.run?.status==='published')router.refresh();
         if(active(next))timer=setTimeout(()=>void poll(),5_000);
       } catch (reason) {
         if(controller.signal.aborted)return;
@@ -63,6 +68,7 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
     try {
       const next=await requestSync(endpoint,init);
       setState(next);setPage(1);setConfirmed(false);
+      if(next.run?.status==='published'||next.run?.status==='discarded'){setReviewOpen(false);router.refresh();}
       return next;
     } catch (reason) {
       setError(reason instanceof Error?reason.message:'The sync action failed.');
@@ -72,6 +78,18 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
     event.preventDefault();
     const next=await mutate(actionRequest('configure',{url:url.trim(),frequency}));
     if(next?.settings){setUrl(next.settings.website_url);setFrequency(next.settings.frequency);}
+  }
+  async function scan(event:FormEvent) {
+    event.preventDefault();setBusy(true);setError('');
+    try {
+      if(dirty){
+        const next=await requestSync(endpoint,actionRequest('configure',{url:url.trim(),frequency}));
+        setState(next);
+      }
+      const started=await requestSync(endpoint,actionRequest('start'));
+      setState(started);setPage(1);setConfirmed(false);
+    }catch(reason){setError(reason instanceof Error?reason.message:'Could not start the website scan.');}
+    finally{setBusy(false);}
   }
   async function upload(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,22 +111,21 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
   const date=(value:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:timezone}).format(new Date(value));
 
   return <section className={styles.card} aria-labelledby={id+'-title'}>
-    <h2 id={id+'-title'}>Sync Business Data</h2>
-    <p className={styles.muted}>Refresh public website details and product listings. Review the first sync, then choose when HaloDesk should refresh that source.</p>
-    <form className={styles.form} onSubmit={save}>
+    <h2 id={id+'-title'}>{sourceMode==='csv'?'Import a product catalog':'Website & catalog sync'}</h2>
+    <p className={styles.muted}>{sourceMode==='csv'?'Use a catalog export to supply exact product names, variants and photo links.':'Scan your public site, review the captured details, then choose when to refresh them.'}</p>
+    {sourceMode==='website'&&<form className={styles.form} onSubmit={scan}>
       <label htmlFor={id+'-website'}>Public website homepage</label>
       <input id={id+'-website'} placeholder="https://yourbusiness.com" maxLength={2048} value={url}
         onChange={event=>setUrl(event.target.value)} disabled={locked} required/>
-      <label htmlFor={id+'-frequency'}>Sync frequency</label>
+      <label htmlFor={id+'-frequency'}>Refresh schedule</label>
       <select id={id+'-frequency'} value={frequency} onChange={event=>setFrequency(event.target.value as SyncFrequency)} disabled={locked}>
         {Object.entries(syncFrequencies).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select>
       <div className={styles.syncActions}>
-        <button className="btn btn-secondary" disabled={locked||!dirty||!url.trim()}>Save sync settings</button>
-        <button className="btn" type="button" disabled={locked||dirty||!state?.settings}
-          onClick={()=>void mutate(actionRequest('start'))}>Sync now</button>
+        <button className="btn" type="submit" disabled={locked||!url.trim()}>{busy?'Starting…':state?.settings?'Sync now →':'Scan website →'}</button>
+        <button className="btn btn-secondary" type="button" disabled={locked||!dirty||!url.trim()} onClick={event=>void save(event)}>Save schedule only</button>
       </div>
-    </form>
+    </form>}
     <div className={styles.syncStatus} role="status">
       {!state&&!error&&<p>Loading sync status…</p>}
       {state?.settings?.next_run_at&&<p>Next scheduled sync {date(state.settings.next_run_at)} ({timezone})</p>}
@@ -127,13 +144,15 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         {run.media.capped>0&&<> · {run.media.capped.toLocaleString()} galleries reached a scan limit</>}.
         {' '}Gallery metadata: {(run.media.metadata_bytes/1024).toFixed(1)} KB. Image files stay on the source website/CDN.
       </p>}
-      {run&&Number(run.colors_checked)>0&&<p className={styles.fine}>
+      {run&&Number(run.colors_checked)>0&&<details className={styles.optional}><summary>Color analysis & usage</summary><p className={styles.fine}>
         Color details checked: {run.colors_checked?.toLocaleString()} products · {run.color_requests??0} photo analyses · {run.color_cache_hits??0} reused results.
-        {' '}{run.color_fetches??0} bounded image checks · {((run.color_image_bytes??0)/1_000_000).toFixed(2)} MB of image payload read this run.
-      </p>}
+        {' '}{run.color_fetches??0} bounded image checks · {((run.color_image_bytes??0)/1_000_000).toFixed(2)} MB of successfully processed image payloads this run.
+      </p></details>}
     </div>
     {error&&<p className="v4-warning" role="alert">{error}</p>}
-    {review&&run&&<div className={styles.review}>
+    {review&&run&&<div className={styles.reviewNotice} role="status"><div><strong>Your {run.source==='csv'?'catalog import':'website scan'} is ready to review</strong><p>{run.product_count} products · Changes are not live yet.</p></div><button type="button" onClick={()=>setReviewOpen(true)}>Review draft →</button></div>}
+    <SidePanel open={reviewOpen&&!!review} onClose={()=>setReviewOpen(false)} title="Review your catalog & source" description="Check captured details and coverage before publishing. Closing this panel keeps the draft.">
+      {review&&run&&<div className={styles.reviewContent}>
       <h3>Review before publishing</h3>
       <p className={styles.muted}>{run.source==='csv'
         ?'This CSV supplies the catalog. A later website sync with products can refresh it.'
@@ -185,12 +204,13 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         <button className="btn btn-secondary" type="button" disabled={busy} onClick={()=>void mutate(actionRequest('discard',{run_id:run.id}))}>Discard review</button>
       </div>
     </div>}
+    </SidePanel>
     <details className={styles.optional}>
       <summary>How color matching works</summary>
       <p className={styles.fine}>Website sync reads color names first and analyzes photos only when a label is unclear and a suitable product/variant photo is available. Photo results are estimates, not confirmed stock or exact shades. Unchanged results are reused. Each website sync allows up to 12 new photo analyses and each business up to 40 per day (UTC); remaining unclear colors stay unconfirmed. CSV imports use their supplied color names without photo analysis.</p>
     </details>
-    <details className={styles.optional}>
-      <summary>Upload a catalog CSV</summary>
+    <div className={styles.optional} hidden={sourceMode!=='csv'}>
+      <h3>Catalog CSV</h3>
       <p className={styles.fine}>Use one row per option with a product name and public product URL. Stock values are in_stock, out_of_stock, preorder, or backorder.</p>
       <p>Optional gallery_image_urls: separate public HTTPS photo links with |. Each row's photos belong to that row's color/SKU when supplied. Up to 24 unique photos per product.</p>
       <p><a href={'data:text/csv;charset=utf-8,'+encodeURIComponent(syncCsvHeaders+'\n')} download="halodesk-catalog.csv">Download CSV template</a></p>
@@ -199,6 +219,6 @@ export default function BusinessDataSync({slug,timezone}:{slug:string;timezone:s
         <input id={id+'-csv'} type="file" accept=".csv,text/csv" disabled={locked} onChange={event=>setCsv(event.target.files?.[0]??null)}/>
         <button className="btn btn-secondary" disabled={locked||!csv}>Review CSV</button>
       </form>
-    </details>
+    </div>
   </section>;
 }

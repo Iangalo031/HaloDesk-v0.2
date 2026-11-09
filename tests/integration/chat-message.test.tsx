@@ -9,6 +9,7 @@ import Chat from '@/components/Chat';
 import {messageLink,messagePlainText,messagePresentation,renderAssistantMessage} from '@/lib/chat-message';
 import {conversationEvidence,renderConversation,type Evidence} from '@/lib/conversation-answer';
 import type {GalleryCard,ProductCard} from '@/lib/product-media';
+import {mountProductPhotos} from '@/lib/product-gallery-view';
 
 const url='https://example.org/products/studio-short';
 const photo={url:'https://media.example.org/studio-short.jpg',thumbnailUrl:'https://media.example.org/studio-short-small.jpg'};
@@ -29,7 +30,7 @@ afterEach(()=>{document.body.replaceChildren();vi.unstubAllGlobals();});
 it('opens the landing gallery on demand and mounts just the current photo while paging metadata',async()=>{
   const fetcher=vi.fn(async(input:string)=>{
     const offset=Number(new URL(input,'https://halodesk.example.org').searchParams.get('offset'));
-    return {ok:true,json:async()=>({count:8,limited:false,next:offset?null:4,
+    return {ok:true,json:async()=>({schema:2,product:{name:'Court Shorts',url},focusUrl:photo.url,focusMatched:true,count:8,limited:false,next:offset?null:4,
       photos:Array.from({length:4},(_,n)=>({url:`https://media.example.org/angle-${offset+n}.jpg`,colors:['Moon Mist']}))})};
   });
   vi.stubGlobal('fetch',fetcher);
@@ -52,7 +53,7 @@ it('opens the landing gallery on demand and mounts just the current photo while 
 
 it('uses the same on-demand gallery in the live React assistant message',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
-  const fetcher=vi.fn(async()=>({ok:true,json:async()=>({count:8,limited:false,
+  const fetcher=vi.fn(async()=>({ok:true,json:async()=>({schema:2,product:{name:'Court Shorts',url},focusUrl:photo.url,focusMatched:true,count:8,limited:false,
     photos:[{url:'https://media.example.org/live-gallery.jpg'}]})}));
   vi.stubGlobal('fetch',fetcher);
   const mount=document.createElement('div');document.body.append(mount);const root=createRoot(mount);
@@ -63,6 +64,31 @@ it('uses the same on-demand gallery in the live React assistant message',async()
     expect(fetcher).toHaveBeenCalledTimes(1);expect(mount.querySelectorAll('img')).toHaveLength(1);
     expect(mount.querySelector('img')?.getAttribute('src')).toBe('https://media.example.org/live-gallery.jpg');
   }finally{await act(async()=>root.unmount());}
+});
+
+it.each(['identity','schema','color'])('rejects mismatched %s gallery responses before mounting an image',async(kind)=>{
+  const data={schema:2,product:{url,name:'Court Shorts'},focusUrl:photo.url,focusMatched:true,count:2,photos:[{url:'https://media.example.org/wrong-item.jpg'}]};
+  if(kind==='identity')data.product.url='https://example.org/products/other';
+  if(kind==='schema')data.schema=1;
+  if(kind==='color')data.focusUrl='https://media.example.org/other-color.jpg';
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>data})));
+  const mount=document.createElement('div');document.body.append(mount);
+  renderAssistantMessage(mount,'Court Shorts.',[],[withGallery]);
+  mount.querySelector<HTMLButtonElement>('.hd-photo-toggle')!.click();
+  await vi.waitFor(()=>expect(mount.querySelector('[role=status]')?.textContent).toMatch(/match|changed/));
+  expect(mount.querySelector('.hd-product-photos img')).toBeNull();
+  expect(mount.querySelector<HTMLAnchorElement>('.hd-product-card>a')?.href??mount.querySelector('a')?.href).toBe(url);
+});
+
+it('ignores a late gallery response after the selected product is closed',async()=>{
+  let finish!:(value:any)=>void;
+  vi.stubGlobal('fetch',vi.fn(()=>new Promise(resolve=>{finish=resolve;})));
+  const mount=document.createElement('div');document.body.append(mount);
+  const close=mountProductPhotos(mount,withGallery.photoGallery!.href,'Court Shorts',{productUrl:url});
+  close();
+  finish({ok:true,json:async()=>({schema:2,product:{url,name:'Court Shorts'},focusMatched:true,count:1,photos:[photo]})});
+  await Promise.resolve();await Promise.resolve();await Promise.resolve();
+  expect(mount.querySelector('img')).toBeNull();
 });
 
 describe('product names become evidence-bound links without rewriting the answer',()=>{
@@ -136,6 +162,19 @@ describe('product names become evidence-bound links without rewriting the answer
   expect(dom.querySelector('img')?.src).toBe(photo.thumbnailUrl);
   expect(dom.querySelector('img')?.closest('a')?.href).toBe(url);
   expect(dom.textContent).toContain('Heto ang Court Shorts.');
+ });
+ it('keeps the grounded color photo on an ambiguous follow-up without altering the natural answer',()=>{
+  const own='https://example.org/products/baruray',source={url:own,checkedAt:'2026-11-09T00:00:00Z'};
+  const white='https://media.example.org/dalia-dirty-white.jpg';
+  const item={name:'dalia body suit',url:own,category:'Apparel',description:'A one-piece.',
+    details:{source,sizes:['M'],colors:['White','Dirty White','Black']},photo:{url:'https://media.example.org/dalia-black.jpg',source},
+    colorPhotos:[{label:'White',photo:{url:'https://media.example.org/dalia-white.jpg'},source},
+      {label:'Dirty White',photo:{url:white},source}]};
+  const evidence=conversationEvidence([],[],[],[item]);
+  const text='Mayroon pang dalia body suit na listed sa kulay Dirty White—hindi purong white.';
+  const result=renderConversation({parts:[part(text,['P0'])],product_ids:['P0']},evidence,[item],{question:'Ano pa ang iba?'});
+  expect(result.product_cards?.[0]).toEqual({name:'dalia body suit',url:own,photo:{url:white}});
+  expect(messagePlainText(result.reply)).toBe(text);
  });
  it.each([url,null])('does not refer to a nonexistent photo card with product URL %s',productUrl=>{
   const catalog=[{name:'Court Shorts',category:'Apparel',description:'Mid-thigh shorts.',url:productUrl}];

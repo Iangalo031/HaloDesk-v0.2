@@ -132,7 +132,7 @@ export function websiteProductData(nodes: unknown[], page: URL, checkedAt: strin
           }))),
         ] : [];
         const gallery = productGallery(images, source, asList(item.image).length > 128 ||
-          (group && asList(item.hasVariant).length > 24) || entries.some(variant => asList(variant.image).length > 128));
+          (group && asList(item.hasVariant).length > 24) || entries.some(variant => asList(variant.image).length > 128),url.href);
         const photo = gallery?.photos[0];
         const sku = text(item.sku,64);
         products.push({
@@ -297,7 +297,7 @@ export function websiteProductPage($: CheerioAPI, page: URL, checkedAt: string, 
       const alt = text(image.attr('alt'),160), paired=pairedColors(node);
       return [{...asset, ...(alt ? {alt} : {}), ...(paired.length ? {colors:paired} : {})}];
     }),
-  ], {url:url.href,checkedAt}, structuredProduct?.gallery?.limited || state.limited || mediaScope.find('img').length > 256);
+  ], {url:url.href,checkedAt}, structuredProduct?.gallery?.limited || state.limited || mediaScope.find('img').length > 256,url.href);
   for(const color of colors) {
     if(colorPhotos.some(item=>catalogKey(item.label)===catalogKey(color)))continue;
     const asset=gallery?.photos.find(image=>image.colors?.some(label=>catalogKey(label)===catalogKey(color)));

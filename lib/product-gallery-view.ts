@@ -1,7 +1,7 @@
 import {productGallery,type ProductGalleryPage} from './product-gallery';
 
 /** Shared by landing preview and React chat. Only the current image is mounted. */
-export function mountProductPhotos(root:HTMLElement,href:string,name:string) {
+export function mountProductPhotos(root:HTMLElement,href:string,name:string,identity:{productUrl:string;focusUrl?:string}) {
   root.replaceChildren();
   const doc=root.ownerDocument,controller=new AbortController(),pages=new Map<number,ProductGalleryPage>();
   let offset=0,index=0,page:ProductGalleryPage|undefined,busy=false,closed=false;
@@ -37,7 +37,7 @@ export function mountProductPhotos(root:HTMLElement,href:string,name:string) {
     }
     if(photo.colors?.length){caption.textContent='Listed color: '+photo.colors.join(' / ');caption.hidden=false;}
     position.textContent=`${offset+index+1} / ${page.count}${page.limited?' captured':''}`;
-    note.textContent='Captured website photos'+(page.limited?' · More may be available on the product page.':'.');
+    note.textContent='Catalog photos'+(page.limited?' · More may be available on the product page.':'.');
   }
   async function read(target:number,back=false) {
     if(busy||closed)return;
@@ -45,12 +45,14 @@ export function mountProductPhotos(root:HTMLElement,href:string,name:string) {
     try {
       let data=pages.get(target);
       if(!data){
-        const response=await fetch(href+'&offset='+target,{signal:controller.signal});
+        const response=await fetch(href+'&offset='+target+(identity.focusUrl?'&focus='+encodeURIComponent(identity.focusUrl):''),{signal:controller.signal});
         const raw=await response.json();
         if(!response.ok)throw new Error('Could not load the captured photos.');
+        if(raw?.schema!==2||raw?.product?.url!==identity.productUrl)throw new Error('These photos do not match this product. Please open its product page.');
+        if(identity.focusUrl&&(raw.focusMatched!==true||raw.focusUrl!==identity.focusUrl))throw new Error('The selected photo has changed. Please open the product page for its current photos.');
         const gallery=productGallery(raw.photos,{url:'',checkedAt:''});
         if(!gallery?.photos.length||!Number.isInteger(raw.count)||raw.count<1||raw.count>24)throw new Error('No captured photos are available.');
-        data={count:raw.count,limited:raw.limited===true,photos:gallery.photos.slice(0,4),next:null};pages.set(target,data);
+        data={schema:2,product:raw.product,count:raw.count,limited:raw.limited===true,photos:gallery.photos.slice(0,4),next:null};pages.set(target,data);
       }
       if(closed)return;
       offset=target;index=back?data.photos.length-1:0;page=data;status.hidden=true;

@@ -8,7 +8,7 @@ import type {WebsiteBusinessFact} from './website-business';
 import {catalogKey,type PreviewProduct} from './preview-catalog';
 import {maxGalleryPhotos, maxProductCards, normalizeGalleryCards, normalizeGalleryPhotos, normalizeProductCards, normalizeProductPhoto, type GalleryCard, type MessageMedia, type ProductCard} from './product-media';
 import {messageLink,withoutListOrdinals} from './chat-message';
-import {matchesRequestedColor,photoForColorRequest,productColors,requestedColorFamilies} from './catalog-colors';
+import {matchesRequestedColor,photoForColorRequest,photoForProductReply,productColors,requestedColorFamilies} from './catalog-colors';
 export type Evidence={id:string;text:string;url?:string;label?:string;serviceName?:string};
 export const conversationSchema={type:'object',additionalProperties:false,required:['parts'],properties:{parts:{type:'array',items:{type:'object',additionalProperties:false,required:['text','kind','evidence_ids'],properties:{text:{type:'string'},kind:{type:'string',enum:['supported','uncertain','conversation']},evidence_ids:{type:'array',items:{type:'string'}}}}}}} as const;
 export const conversationFormat={type:'json_schema',name:'grounded_conversation',strict:true,schema:conversationSchema} as const;
@@ -237,7 +237,7 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
    if(!requested.has(mention.id))continue;
    const product=citedCatalogProduct(byId.get(mention.id)!,catalog);
    if(!product||product.url!==mention.url)continue;
-   selectedCards.push({name:product.name,url:mention.url,photo:photoForColorRequest(product,question)});
+   selectedCards.push({name:product.name,url:mention.url,photo:photoForProductReply(product,question,text)});
   }
   let linked=text;
   for(const mention of mentions.reverse()){
@@ -258,7 +258,7 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
  // request if the model omitted its optional card selection.
  if(photoCandidates.size===1&&!selectedCards.length&&!galleryCards.length){
   const [id,product]=[...photoCandidates][0];
-  const photo=photoForColorRequest(product,question);
+  const photo=photoForProductReply(product,question,texts.join('\n'));
   const url=product.url;
   if(photo&&url&&productTargets.get(product.name.trim().toLocaleLowerCase())?.size===1&&(!requested.size||requested.has(id))){
    selectedCards.push({name:product.name,url,photo});

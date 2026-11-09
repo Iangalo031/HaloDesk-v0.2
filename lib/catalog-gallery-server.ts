@@ -1,17 +1,19 @@
 import {db} from './db';
 import {gallerySummary, productGallery, productGalleryPageSize, type ProductGalleryPage} from './product-gallery';
-import {normalizeProductCards, type ProductCard} from './product-media';
+import {normalizeProductCards, productPhotoUrl, type ProductCard} from './product-media';
 import {RequestError} from './request-security';
 import type {PreviewProduct} from './preview-catalog';
 
 export function galleryRequest(request: Request) {
   const query = new URL(request.url).searchParams;
   const product = query.get('product') ?? '', rawOffset = query.get('offset') ?? '0';
+  const focus=query.get('focus');
   if (!product || product.length > 1_024 || !/^https?:\/\//i.test(product) ||
-      !/^(?:0|[1-9]\d?)$/.test(rawOffset) || Number(rawOffset) > 20 || Number(rawOffset) % productGalleryPageSize) {
+      !/^(?:0|[1-9]\d?)$/.test(rawOffset) || Number(rawOffset) > 20 || Number(rawOffset) % productGalleryPageSize ||
+      (focus!==null&&!productPhotoUrl(focus))) {
     throw new RequestError('Choose a captured product photo page.',400);
   }
-  return {product, offset:Number(rawOffset)};
+  return {product, offset:Number(rawOffset),focus:focus?productPhotoUrl(focus):null};
 }
 
 /** The selection has already been grounded; the model never authors gallery endpoints. */
@@ -25,24 +27,25 @@ export function attachCatalogGalleries<T extends {reply:string;product_cards?: P
   }))};
 }
 
-export function safeGalleryPage(raw: unknown): ProductGalleryPage {
+export function safeGalleryPage(raw: unknown,expectedProduct:string,focus:string|null=null): ProductGalleryPage {
   const value = raw as ProductGalleryPage | null;
-  if (!value || !Number.isInteger(value.count) || value.count < 0 || value.count > 24) throw new RequestError('Photos are unavailable.',404);
+  if (!value || value.schema!==2 || value.product?.url!==expectedProduct || (focus!==null&&value.focusUrl!==focus) || !Number.isInteger(value.count) || value.count < 0 || value.count > 24) throw new RequestError('These photos do not match the requested product. Open its product page instead.',409);
   const normalized = productGallery(value.photos, {url:'',checkedAt:''});
-  return {count:value.count, limited:value.limited === true, photos:normalized?.photos.slice(0,4) ?? [],
+  return {schema:2,product:{url:expectedProduct,name:typeof value.product.name==='string'?value.product.name.slice(0,90):''},
+    focusUrl:focus,focusMatched:value.focusMatched===true,count:value.count, limited:value.limited === true, photos:normalized?.photos.slice(0,4) ?? [],
     next:Number.isInteger(value.next) && value.next! > 0 && value.next! <= 20 && value.next! % 4 === 0 ? value.next : null,
     ...(typeof value.checkedAt === 'string' && Number.isFinite(Date.parse(value.checkedAt)) ? {checkedAt:value.checkedAt} : {})};
 }
 
-export async function publishedGallery(slug: string, product: string, offset: number) {
-  const [row] = await db()`SELECT halodesk_catalog_gallery(p.product,${offset}) AS gallery
+export async function publishedGallery(slug: string, product: string, offset: number,focus:string|null=null) {
+  const [row] = await db()`SELECT halodesk_catalog_gallery_focus(p.product,${offset},${focus}) AS gallery
     FROM businesses b JOIN business_sync_runs j ON j.business_id=b.id AND j.catalog_live AND j.status='published'
     JOIN business_sync_products p ON p.business_id=b.id AND p.run_id=j.id
     WHERE b.slug=${slug} AND b.active=true AND p.product->>'url'=${product} LIMIT 1`;
-  if (row) return safeGalleryPage(row.gallery);
+  if (row) return safeGalleryPage(row.gallery,product,focus);
   // A business may have reviewed a quick import before enabling full catalog sync.
   // Once a catalog is live, never resurrect removed images from an old import.
-  const [imported] = await db()`SELECT halodesk_catalog_gallery(p,${offset}) AS gallery FROM (
+  const [imported] = await db()`SELECT halodesk_catalog_gallery_focus(p,${offset},${focus}) AS gallery FROM (
       SELECT i.draft FROM import_jobs i JOIN businesses b ON b.id=i.business_id
       WHERE b.slug=${slug} AND b.active=true AND i.status='applied'
         AND (jsonb_typeof(i.draft->'websiteKnowledge')='array' OR jsonb_typeof(i.draft->'products')='array' OR jsonb_typeof(i.draft->'websiteFacts')='array')
@@ -51,5 +54,5 @@ export async function publishedGallery(slug: string, product: string, offset: nu
     ) latest CROSS JOIN LATERAL jsonb_array_elements(coalesce(latest.draft->'products','[]'::jsonb)) p
     WHERE p->>'url'=${product} LIMIT 1`;
   if (!imported) throw new RequestError('This product has no published photos.',404);
-  return safeGalleryPage(imported.gallery);
+  return safeGalleryPage(imported.gallery,product,focus);
 }

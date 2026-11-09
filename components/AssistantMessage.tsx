@@ -22,9 +22,9 @@ function ProductItem({card,single,number}:{card:ProductCard;single:boolean;numbe
     <span className="hd-product-title">{single?card.name:`${number}. ${card.name}`}<small>View product ↗</small></span>
   </a>{card.photoGallery&&<>
     <button className="hd-photo-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      {open?'Close photos':`View ${card.photoGallery.count} captured photos`}
+      {open?'Close photos':`View ${card.photoGallery.count} photos`}
     </button>
-    {open&&<ProductPhotos href={card.photoGallery.href} name={card.name}/>}
+    {open&&<ProductPhotos key={card.url+'|'+card.photoGallery.href+'|'+source} href={card.photoGallery.href} name={card.name} productUrl={card.url} focusUrl={card.photo?.url}/>}
   </>}</li>;
 }
 

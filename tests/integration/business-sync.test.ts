@@ -45,6 +45,8 @@ import {readSyncedBusinessData} from '@/lib/business-sync';
 import {runBusinessSync} from '@/lib/business-sync-worker';
 import {GET as productPhotos} from '@/app/api/public/business/[slug]/photos/route';
 import syncFunction from '../../netlify/functions/business-sync';
+import {readBrainSummary,readBrainCatalog} from '@/lib/business-brain';
+import {GET as ownerCatalog} from '@/app/api/owner/catalog/route';
 
 const host='https://studio-one.com', productUrl=host+'/products/legacy-code';
 const productPhoto=host+'/media/moonlight.jpg';
@@ -112,7 +114,7 @@ beforeAll(async()=>{
   process.env.OPENAI_API_KEY='test-only';
   process.env.REMINDER_CRON_SECRET='test-background-worker-secret-for-sync-only';
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql']) {
+  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql']) {
     await pg.exec(readFileSync('db/'+name,'utf8'));
   }
   const query=(strings:TemplateStringsArray,...values:any[])=>{
@@ -157,6 +159,47 @@ beforeEach(async()=>{
 });
 
 describe('owner business data sync',()=>{
+  it('pages a large owner catalog in groups of twenty without returning gallery arrays',async()=>{
+    const published=await firstPublished(),sql=fixture.sql;
+    const entries=Array.from({length:25},(_,index)=>{
+      const name='Studio-Set '+String(index).padStart(2,'0'),url=host+'/products/extra-'+index;
+      return {name,category:'Apparel',description:'Training set.',url,photo:{url:host+'/media/extra-'+index+'.jpg',source:{url}},
+        gallery:{ownerUrl:url,source:{url},photos:Array.from({length:24},(_,n)=>({url:host+'/media/'+index+'-'+n+'.jpg'}))}};
+    });
+    await sql`INSERT INTO business_sync_products(business_id,run_id,product_key,name_key,confidence,product)
+      SELECT ${businessId},${published.run!.id},p->>'url',lower(replace(p->>'name','-',' ')),100,p
+      FROM jsonb_array_elements(${JSON.stringify(entries)}::jsonb) p`;
+    const first=await readBrainCatalog(businessId,1,'Studio set'),last=await readBrainCatalog(businessId,2,'Studio set');
+    expect(first.total).toBe(25);expect(first.products).toHaveLength(20);expect(last.products).toHaveLength(5);
+    expect(first.products[0].gallerySummary).toEqual({count:24,limited:false});
+    expect(first.products.every(product=>!product.gallery)).toBe(true);
+    expect(new Set([...first.products,...last.products].map(product=>product.url)).size).toBe(25);
+    expect((await readBrainCatalog(otherId)).total).toBe(0);
+  });
+
+  it('shows only published owner-scoped catalog details and projects full galleries out before database transfer',async()=>{
+    const unpublished=await readBrainCatalog(businessId);
+    expect(unpublished.total).toBe(0);
+    const published=await firstPublished(),sql=fixture.sql;
+    const [owner]=await sql`SELECT owner_user_id AS id FROM business_memberships WHERE business_id=${businessId}`;
+    const summary=await readBrainSummary(businessId,owner.id);
+    expect(summary).toMatchObject({products:9,pending:0,channels:0,partial:false,website:host+'/'});
+    expect(summary.sourcePages.some(page=>page.url===host+'/contact')).toBe(true);
+    expect(summary.facts.some(fact=>fact.kind==='email'&&fact.value==='sales@studio-one.com')).toBe(true);
+    const selected=await readBrainCatalog(businessId,1,'Moonlight');
+    expect(selected.total).toBe(1);expect(selected.products[0].url).toBe(productUrl);
+    const response=await ownerCatalog(new Request(app+'/api/owner/catalog?slug=sync-store&q=Moonlight'));
+    expect(response.status).toBe(200);expect(response.headers.get('cache-control')).toContain('no-store');
+    const result=await response.json();
+    expect(result.products[0].card).toMatchObject({name:'Moonlight Bodysuit',url:productUrl});
+    expect(result.products[0].gallery).toBeUndefined();
+    expect((await ownerCatalog(new Request(app+'/api/owner/catalog?slug=other-store'))).status).toBe(403);
+    for(const page of ['0','-1','1001','1e2'])expect((await ownerCatalog(new Request(app+'/api/owner/catalog?slug=sync-store&page='+page))).status).toBe(400);
+    await sql`UPDATE business_sync_runs SET status='review',catalog_live=false WHERE id=${published.run!.id}`;
+    expect((await readBrainCatalog(businessId)).total).toBe(0);
+    expect((await readBrainSummary(businessId,owner.id)).pendingSync).toBe(1);
+  });
+
   it('publishes multiple product photos, reports missing coverage and serves a compact chat gallery without image downloads',async()=>{
     fixture.pages.set('/products/legacy-code',{body:item('Moonlight Bodysuit').replace('</main>',
       `<div data-product-gallery><img src="${productPhoto}" alt="Moonlight Bodysuit in Black">

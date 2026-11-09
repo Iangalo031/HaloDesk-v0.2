@@ -47,7 +47,7 @@ async function loggedIn(intent:'login'|'pages'|'link'='pages',owner:OwnerUser|nu
 async function imported(){const login=await loggedIn();const response=await pageImport(json('/api/owner/facebook/import',{pageId:'111',consent:true}));expect(response.status).toBe(200);return {...login,preview:await response.json(),previewToken:response.cookies.get(PREVIEW_COOKIE)!.value};}
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=sqlOp;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
  localOwner=(await sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES('existing@example.com','Existing Owner','test-unused-password-hash',false) RETURNING *`)[0];
 },30000);

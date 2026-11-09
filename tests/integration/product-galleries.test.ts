@@ -10,11 +10,12 @@ import {normalizeProductCards,splitMessageMedia,storeMessageMedia} from '@/lib/p
 import {reviewedWebsiteFields} from '@/lib/website-review';
 import {validateImport} from '@/lib/import-draft';
 import {readSyncCsv} from '@/lib/business-sync-csv';
+import {productMediaIntegrity} from '@/lib/product-media-integrity';
 
 const fixture=vi.hoisted(()=>({sql:null as any,owner:null as any}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql}));
 vi.mock('@/lib/owner-auth',()=>({getOwner:async()=>fixture.owner}));
-import {attachCatalogGalleries,publishedGallery,galleryRequest} from '@/lib/catalog-gallery-server';
+import {attachCatalogGalleries,publishedGallery,galleryRequest,safeGalleryPage} from '@/lib/catalog-gallery-server';
 import {GET as publicPhotos} from '@/app/api/public/business/[slug]/photos/route';
 import {GET as previewPhotos} from '@/app/api/preview/photos/route';
 import {hashToken} from '@/lib/request-security';
@@ -87,6 +88,25 @@ describe('bounded product gallery discovery',()=>{
     expect(splitMessageMedia(saved).cards[0].photoGallery?.count).toBe(24);
     expect(normalizeProductCards([{name:'Studio',url:site.href,photoGallery:{href:'https://evil.org/photos',count:24}}])[0].photoGallery).toBeUndefined();
   });
+  it('drops another item’s gallery and photo while preserving the correct product name and link',()=>{
+    const wrong='https://shop.example.org/products/other';
+    const cards=normalizeProductCards([{name:'Studio',url:site.href,photo:product.photo,
+      photoGallery:{href:'/api/preview/photos?product='+encodeURIComponent(wrong),count:3}}]);
+    expect(cards).toEqual([{name:'Studio',url:site.href}]);
+    const mixed=productMediaIntegrity({...product,gallery:{...product.gallery!,ownerUrl:wrong}});
+    expect(mixed.name).toBe('Studio');expect(mixed.url).toBe(site.href);
+    expect(mixed.gallery).toBeUndefined();expect(mixed.photo).toBeUndefined();
+    const legacy=productMediaIntegrity({...product,gallery:{...product.gallery!,source:{...source,url:wrong}}});
+    expect(legacy.gallery).toBeUndefined();expect(legacy.photo).toBeUndefined();
+    expect(productMediaIntegrity(product).gallery?.photos).toHaveLength(24);
+  });
+  it('rejects a cached response for a different product, schema or selected photo',()=>{
+    const value={schema:2,product:{url:site.href,name:'Studio'},focusUrl:image(2),focusMatched:true,count:2,photos:[{url:image(2)}]};
+    expect(safeGalleryPage(value,site.href,image(2)).photos[0].url).toBe(image(2));
+    for(const wrong of [{...value,product:{url:'https://shop.example.org/products/other'}},
+      {...value,schema:1},{...value,focusUrl:image(0)}])expect(()=>safeGalleryPage(wrong,site.href,image(2))).toThrow(/match/);
+    expect(()=>galleryRequest(new Request('https://halodesk.example.org/photos?product='+encodeURIComponent(site.href)+'&focus='+encodeURIComponent('http://127.0.0.1/private.jpg')))).toThrow();
+  });
 });
 
 let pg:PGlite,business:string,other:string,run:string;
@@ -99,6 +119,8 @@ beforeAll(async()=>{
     CREATE TABLE preview_sessions(id uuid,token_hash text,draft jsonb,owner_user_id text,reviewed boolean,revision int,expires_at timestamptz);`);
   await pg.exec(readFileSync('db/migrate-v0.9.13.sql','utf8'));
   await pg.exec(readFileSync('db/migrate-v0.9.13.sql','utf8')); // An interrupted deployment can safely reapply it.
+  await pg.exec(readFileSync('db/migrate-v0.9.14.sql','utf8'));
+  await pg.exec(readFileSync('db/migrate-v0.9.14.sql','utf8'));
   fixture.sql=async(strings:TemplateStringsArray,...values:unknown[])=>(await pg.query(strings.reduce((s,p,i)=>s+(i?'$'+i:'')+p,''),values)).rows;
   business=randomUUID();other=randomUUID();run=randomUUID();
   await fixture.sql`INSERT INTO businesses VALUES(${business},'studio',true),(${other},'other',true)`;
@@ -123,6 +145,29 @@ describe('small database results and scoped metadata delivery',()=>{
       expect(last).toMatchObject({count:24,next:null});expect(last.photos[0].url).toContain('/20.jpg');
       expect(fetcher).not.toHaveBeenCalled();
     }finally{vi.unstubAllGlobals();}
+  });
+  it('orders the exact selected color first across stable pages and echoes its product identity',async()=>{
+    const focus=product.gallery!.photos[5].url;
+    const first=await publishedGallery('studio',site.href,0,focus),second=await publishedGallery('studio',site.href,4,focus);
+    expect(first).toMatchObject({schema:2,product:{url:site.href,name:'Studio'},focusUrl:focus,focusMatched:true,next:4});
+    expect(first.photos.map(p=>p.url)).toEqual([focus,...product.gallery!.photos.slice(0,3).map(p=>p.url)]);
+    expect(second.photos.map(p=>p.url)).toEqual([3,4,6,7].map(n=>product.gallery!.photos[n].url));
+    expect((await publishedGallery('studio',site.href,0,image(99))).focusMatched).toBe(false);
+    const response=await publicPhotos(new Request('https://halodesk.example.org/photos?product='+encodeURIComponent(site.href)),{params:Promise.resolve({slug:'studio'})});
+    expect(response.headers.get('netlify-vary')).toBe('query=product|offset|focus|schema');
+  });
+  it('verifies gallery ownership inside SQL, including legacy detail pages and explicitly bound listing photos',async()=>{
+    const otherUrl='https://shop.example.org/products/other';
+    for(const candidate of [
+      {...product,gallery:{...product.gallery!,ownerUrl:otherUrl},photo:{url:image(0),source:{...source,url:otherUrl}}},
+      {...product,gallery:{...product.gallery!,source:{...source,url:otherUrl}},photo:undefined},
+    ]){
+      const [row]=await fixture.sql`SELECT halodesk_catalog_gallery_focus(${JSON.stringify(candidate)}::jsonb,0,NULL) AS gallery`;
+      expect(row.gallery.photos).toEqual([]);expect(row.gallery.product.url).toBe(site.href);
+    }
+    const listing={...product,gallery:{...product.gallery!,ownerUrl:site.href,source:{...source,url:'https://shop.example.org/'}}};
+    const [valid]=await fixture.sql`SELECT halodesk_catalog_gallery_focus(${JSON.stringify(listing)}::jsonb,0,NULL) AS gallery`;
+    expect(valid.gallery.count).toBe(24);
   });
   it('does not expose another business, drafts or arbitrary requested URLs; validates offsets',async()=>{
     await expect(publishedGallery('other',site.href,0)).rejects.toMatchObject({status:404});

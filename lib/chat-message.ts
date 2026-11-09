@@ -164,14 +164,14 @@ function appendProductCards(body: HTMLElement, cards: ProductCard[]) {
       row.append(link);
       if(card.photoGallery){
         const toggle=doc.createElement('button');toggle.type='button';toggle.className='hd-photo-toggle';
-        toggle.textContent=`View ${card.photoGallery.count} captured photos`;toggle.setAttribute('aria-expanded','false');
+        toggle.textContent=`View ${card.photoGallery.count} photos`;toggle.setAttribute('aria-expanded','false');
         let viewer:HTMLElement|undefined,dispose:(()=>void)|undefined;
         toggle.addEventListener('click',()=>{
-          if(viewer){dispose?.();viewer.remove();viewer=undefined;toggle.textContent=`View ${card.photoGallery!.count} captured photos`;
+          if(viewer){dispose?.();viewer.remove();viewer=undefined;toggle.textContent=`View ${card.photoGallery!.count} photos`;
             toggle.setAttribute('aria-expanded','false');link.querySelector('img')?.removeAttribute('hidden');return;}
           link.querySelector('img')?.setAttribute('hidden','');
           viewer=doc.createElement('div');row.append(viewer);toggle.textContent='Close photos';toggle.setAttribute('aria-expanded','true');
-          dispose=mountProductPhotos(viewer,card.photoGallery!.href,card.name);
+          dispose=mountProductPhotos(viewer,card.photoGallery!.href,card.name,{productUrl:card.url,focusUrl:card.photo?.url});
         });
         row.append(toggle);
       }

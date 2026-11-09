@@ -1,4 +1,6 @@
-> **Current v0.9.13.** Bounded product and variant galleries, on-demand photo browsing, photo coverage reports, and smaller database results for chats and sync polls. Apply `db/migrate-v0.9.13.sql` before deployment, then resync and publish. See [UPGRADE-v0.9.13.md](UPGRADE-v0.9.13.md).
+> **Current v0.9.14.** Product-bound galleries, selected-color photo checks, a clearer Business Brain, onboarding Guide and optional review drawers. Apply `db/migrate-v0.9.14.sql` after its v0.9.13 prerequisite, then deploy and resync. See [UPGRADE-v0.9.14.md](UPGRADE-v0.9.14.md) and [VERIFICATION-v0.9.14.md](VERIFICATION-v0.9.14.md).
+
+> **v0.9.13.** Bounded product and variant galleries, on-demand photo browsing, photo coverage reports, and smaller database results for chats and sync polls. Apply `db/migrate-v0.9.13.sql` before deployment, then resync and publish. See [UPGRADE-v0.9.13.md](UPGRADE-v0.9.13.md).
 
 > **v0.9.12.** Website scans support canonical www/apex robots redirects and return safe, specific read failures with a runtime reference. See [UPGRADE-v0.9.12.md](UPGRADE-v0.9.12.md). No new migration; the v0.9.11 schema remains required.
 
@@ -74,7 +76,7 @@ Copy-Item .env.example .env.local
 
 Keep your own existing `.env.local` if it already exists. Add credentials there; never put them in browser code or share them in screenshots.
 
-For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.12 requires `db/migrate-v0.9.13.sql`. Older installations must first install the missing prerequisites below. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
+For an **existing database**, apply only migrations that have not yet been installed, in the order below. Upgrading from v0.9.13 requires `db/migrate-v0.9.14.sql`. Older installations must first install the missing prerequisites below. Do not rerun `schema.sql` on an existing database. No production migration was run during this development work.
 
 For a completely empty disposable database, use this order:
 
@@ -90,6 +92,7 @@ For a completely empty disposable database, use this order:
 10. `db/migrate-v0.9.5.sql`.
 11. `db/migrate-v0.9.11.sql`.
 12. `db/migrate-v0.9.13.sql`.
+13. `db/migrate-v0.9.14.sql`.
 
 Set `DATABASE_URL`, `OPENAI_API_KEY`, `ADMIN_PASSWORD` (at least 12 characters) and a random `ADMIN_SESSION_SECRET` (at least 32 characters). Choose models available in your OpenAI account. Set `HALODESK_PUBLIC_PREVIEW_ENABLED=true` only in the development environment when ready to exercise live previews. It is off in the example configuration.
 
@@ -122,6 +125,6 @@ JavaScript-only sites, robots exclusions, login walls, unavailable IPv4, blocked
 
 ## Verification and remaining launch work
 
-See `DEVELOPMENT-REPORT.md` for the inspected features, fixes, automated checks and limits. The external OpenAI/Neon/mail services were not exercised with live credentials. Browser desktop/mobile visual validation is pending because the available preview launcher supplied incompatible command-line arguments to Next.js. Production approval should follow those checks and the operational work in the report.
+See `VERIFICATION-v0.9.14.md` for current automated and desktop/mobile fixture checks. `DEVELOPMENT-REPORT.md` retains the earlier development history. The external OpenAI/Neon/mail services were not exercised with live credentials in this update; production end-to-end validation remains necessary.
 
 The pricing amounts remain the approved illustrative marketing display. They are not active billing rates. The privacy page remains marked as an incomplete policy template.

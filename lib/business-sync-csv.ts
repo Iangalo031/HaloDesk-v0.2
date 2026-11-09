@@ -70,7 +70,7 @@ export async function readSyncCsv(file: File): Promise<SyncProduct[]> {
         if (!group.product.photo && photo) group.product.photo = {url: photo, source};
         const images = [photo, ...extra].filter((value):value is string => !!value).map(url => ({url,
           ...(color ? {colors:[color]} : {}), ...(sku ? {skus:[sku]} : {})}));
-        const gallery = productGallery([...(group.product.gallery?.photos ?? []), ...images],source,group.product.gallery?.limited);
+        const gallery = productGallery([...(group.product.gallery?.photos ?? []), ...images],source,group.product.gallery?.limited,group.product.url??undefined);
         if (gallery) group.product.gallery = gallery;
         if (size || color || amount || availability || sku) {
           const variantKey = JSON.stringify([catalogKey(size ?? ''),catalogKey(color ?? ''),sku.toLowerCase()]);

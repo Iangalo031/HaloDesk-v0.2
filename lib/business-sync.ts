@@ -6,6 +6,7 @@ import type {SyncObservation} from './business-sync-crawl';
 import {syncReviewPageSize,type SyncFrequency,type SyncProduct,type SyncState} from './business-sync-model';
 import {catalogColorVersion,colorSearchText,productColors,requestedColorFamilies} from './catalog-colors';
 import type {CatalogSnapshot} from './conversation-answer';
+import {productMediaIntegrity} from './product-media-integrity';
 
 export const businessSyncEnabled = () => process.env.HALODESK_BUSINESS_SYNC_ENABLED === 'true';
 const busyStatuses = ['queued', 'running', 'review'];
@@ -73,7 +74,7 @@ export async function reviewSync(businessId: string, runId: string, publish: boo
 }
 
 function normalizeProducts(value: unknown): SyncProduct[] {
-  return Array.isArray(value) ? value.map(product=>({category:'',description:'',...product})) : [];
+  return Array.isArray(value) ? value.map(product=>productMediaIntegrity({category:'',description:'',...product})) : [];
 }
 
 export async function syncState(businessId: string, reviewPage = 1): Promise<SyncState> {

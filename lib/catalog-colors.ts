@@ -112,3 +112,15 @@ export function photoForColorRequest(product: PreviewProduct, question: string) 
   if(matches.length!==1) return;
   return productColorPhoto(product,matches[0].label);
 }
+
+/** A follow-up can name its color in the grounded answer rather than repeating
+ * it in the question. Select only an exact listed label, never a generated URL. */
+export function photoForProductReply(product:PreviewProduct,question:string,reply:string) {
+  const lines=reply.replace(/https?:\/\/\S+/g,'').split('\n');
+  const named=lines.filter(line=>key(line).includes(key(product.name)));
+  const content=' '+key((named.length?named:lines).join(' '))+' ';
+  const labels=productColorLabels(product).filter(label=>content.includes(' '+key(label)+' '));
+  const precise=labels.filter(label=>!labels.some(other=>other!==label&&key(other).includes(key(label))));
+  if(precise.length===1)return productColorPhoto(product,precise[0]);
+  return photoForColorRequest(product,question);
+}

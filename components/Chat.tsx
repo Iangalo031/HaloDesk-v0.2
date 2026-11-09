@@ -3,10 +3,12 @@ import StockAlertForm from './StockAlertForm';
 import { useEffect,useRef,useState } from 'react';
 import AssistantMessage from './AssistantMessage';
 import type {MessageMedia} from '@/lib/product-media';
+import {profileForCategory} from '@/lib/receptionist-style';
 type Entry={role:'assistant'|'user'|'staff',content:string}&MessageMedia;
 type PublicService={name:string;price:string;currency:string;duration_minutes:number};
 export default function Chat({slug,name,category,description,services,embedded=false}:{slug:string;name:string;category:string;description:string;services:PublicService[];embedded?:boolean}){
-  const welcome:Entry={role:'assistant',content:`Hi there! Welcome to ${name}. 👋 I can help with services, questions, and appointments. What can I do for you today?`};
+  const retail=profileForCategory(category)==='retail',clinic=profileForCategory(category)==='clinic';
+  const welcome:Entry={role:'assistant',content:`Hi! Welcome to ${name}. I can help with ${retail?'products, sizes, colors, and shop policies':services.length?'services, business details, and appointments':'services and business details'}. What would you like to know?`};
   const [messages,setMessages]=useState<Entry[]>([welcome]);
   const [input,setInput]=useState(''),[busy,setBusy]=useState(false),[session,setSession]=useState(''),[mode,setMode]=useState<'ai'|'human'>('ai'),[pending,setPending]=useState<{token:string;values:{service_name:string;date:string;start_time:string;customer_name:string;customer_phone:string}}|null>(null);
   const [dismissedStock,setDismissedStock]=useState<string[]>([]);
@@ -53,7 +55,7 @@ export default function Chat({slug,name,category,description,services,embedded=f
       {busy&&<div className="chat-line from-ai"><div className="line-avatar">✳</div><div className="message-bubble"><div className="typing"><i/><i/><i/></div></div></div>}<div ref={bottom}/></div>
     {pending&&mode==='ai'&&<div className="usage-notice"><strong>Review appointment</strong><p>{pending.values.service_name} · {pending.values.date} · {pending.values.start_time}</p><p>{pending.values.customer_name} · {pending.values.customer_phone}</p><button className="btn" disabled={busy} onClick={()=>void send('Confirm the displayed booking',pending.token)}>Confirm booking</button><button className="btn btn-secondary" disabled={busy} onClick={()=>setPending(null)}>Cancel request</button><small>Nothing is booked until confirmation succeeds. This request expires in 5 minutes.</small></div>}
     {stockOffer&&mode==='ai'&&<StockAlertForm key={stockOffer.token} offer={stockOffer} slug={slug} session={session} onDismiss={()=>{setDismissedStock(v=>[...new Set([...v,stockOffer.product])].slice(-10));setStockOffer(null);}}/>}
-    <form className="chat-compose" onSubmit={e=>{e.preventDefault();void send();}}><input aria-label="Message" value={input} onChange={e=>setInput(e.target.value)} placeholder={mode==='human'?'Message the team…':'Ask a question or book an appointment…'} maxLength={1600} disabled={busy}/><button type="submit" disabled={busy||!input.trim()||!session} aria-label="Send message">➤</button></form>
-    <div className="chat-disclaimer">AI can make mistakes. Bookings must be confirmed in the database. Do not share sensitive medical details. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></div>
+    <form className="chat-compose" onSubmit={e=>{e.preventDefault();void send();}}><input aria-label="Message" value={input} onChange={e=>setInput(e.target.value)} placeholder={mode==='human'?'Message the team…':retail?'Ask about products, sizes or colors…':services.length?'Ask a question or book an appointment…':'Ask a question about the business…'} maxLength={1600} disabled={busy}/><button type="submit" disabled={busy||!input.trim()||!session} aria-label="Send message">➤</button></form>
+    <div className="chat-disclaimer">AI can make mistakes. Confirm important details with the business.{clinic?' Avoid sharing sensitive medical details.':''} <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></div>
   </div>;
 }

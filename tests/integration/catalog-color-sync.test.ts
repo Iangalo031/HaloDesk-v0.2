@@ -45,7 +45,7 @@ async function next(run:Job) {
 }
 beforeAll(async()=>{
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+  for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
   const query=(strings:TemplateStringsArray,...values:unknown[])=>{
     const text=strings.reduce((s,p,i)=>s+(i?'$'+i:'')+p,'');
     return {text,values,then:(resolve:any,reject:any)=>pg.query(text,values).then(r=>r.rows).then(resolve,reject),

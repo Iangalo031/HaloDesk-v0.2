@@ -58,6 +58,9 @@ export function normalizeProductCards(value: unknown): ProductCard[] {
     seen.add(url);
     const photo = normalizeProductPhoto(raw.photo);
     const href = galleryEndpoint(raw.photoGallery?.href);
+    if(href&&new URL(href,'https://halodesk.invalid').searchParams.get('product')!==url){
+      cards.push({name,url});continue;
+    }
     const count = raw.photoGallery?.count;
     const photoGallery = href && Number.isInteger(count) && count > 1 && count <= productGalleryLimit
       ? {href, count, limited: raw.photoGallery.limited === true} : undefined;
