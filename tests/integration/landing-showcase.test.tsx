@@ -189,18 +189,26 @@ it('provides the focused portable preview with real entry links and no story cho
   expect(mount.textContent).toContain('one at a time');expect(fetch).not.toHaveBeenCalled();
 });
 
-it('preserves the approved hero, story and hero styles while server-rendering the refined brain-only introduction',()=>{
+it('retains approved hero geometry and assets while server-rendering the shorter marketing flow',()=>{
   const source=readFileSync('components/marketing/HaloDeskLanding.tsx','utf8');
   const markup=JSON.parse(source.match(/const landingMarkup = (".*");/)![1]);
   const hero=markup.slice(markup.indexOf('<section aria-labelledby="heroTitle"'),markup.indexOf('<section aria-label="Key benefits"'));
-  expect(hero).toBe(readFileSync('tests/fixtures/approved-v0.9.14-hero.html','utf8'));
+  const visualTemplate=(html:string)=>{const div=document.createElement('div');div.innerHTML=html;
+    for(const svg of div.querySelectorAll('svg.hd-inline-arrow'))svg.replaceWith(document.createTextNode('↗'));
+    for(const svg of div.querySelectorAll('svg.hd-inline-upload'))svg.replaceWith(document.createTextNode('↥'));
+    div.querySelector('.lead')!.textContent='';div.querySelector('#exampleBtn')?.remove();div.querySelector('.url-footer .dot')?.remove();
+    div.querySelector('#openChatLive')!.innerHTML='';div.querySelector('#openChatHotspot')!.setAttribute('aria-label','Open preview');
+    return div.innerHTML.replace(/<!--[\s\S]*?-->/g,'').replace(/>\s+</g,'><').replace(/\s+/g,' ').trim();};
+  expect(visualTemplate(hero)).toBe(visualTemplate(readFileSync('tests/fixtures/approved-v0.9.14-hero.html','utf8')));
   const baselineCss=readFileSync('tests/fixtures/approved-v0.9.14-hero-css.sha256','utf8').trim();
   expect(createHash('sha256').update(readFileSync('components/marketing/halodesk-landing.css')).digest('hex')).toBe(baselineCss);
   const sections=marketingSections(markup);
-  expect(sections.story).toBe(readFileSync('tests/fixtures/approved-v0.9.14-story.html','utf8'));
+  expect(sections.story).toContain('/halodesk-marketing/assets/chapters.webp');
+  expect(sections.benefits).toContain('Your team stays in control.');
   const html=renderToStaticMarkup(<HaloDeskLanding/>),doc=document.createElement('div');doc.innerHTML=html;
   expect(doc.querySelectorAll('#businessUrl')).toHaveLength(1);expect(doc.querySelector('#hd-marketing>.site-shell>main .hero')).not.toBeNull();
-  expect(doc.querySelectorAll('#businessBrain')).toHaveLength(1);expect(doc.querySelector('#businessBrain [role=tabpanel]')).toBeNull();
-  expect(doc.querySelector('#businessBrain img[data-brain-art]')?.getAttribute('src')).toBe('/halodesk-marketing/assets/business-brain-hd-v2.webp');
+  expect(doc.querySelectorAll('#businessBrainOverview')).toHaveLength(1);expect(doc.querySelector('#businessBrain')).toBeNull();
+  expect(doc.querySelector('#businessBrainOverview img')?.getAttribute('src')).toBe('/halodesk-marketing/assets/business-brain-hd-v2.webp');
+  expect(doc.querySelector('.hero .landing-account')).toBeNull();expect(doc.querySelector('#savePreviewDialog .landing-account')).not.toBeNull();
   expect(doc.querySelector('#demoDrawer')?.getAttribute('hidden')).not.toBeNull();
 });

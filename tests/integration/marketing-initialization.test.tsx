@@ -20,12 +20,14 @@ it('queues an early website submission until both interaction scripts load, then
  expect(submitted).toHaveBeenCalledTimes(1);expect((document.getElementById('businessUrl') as HTMLInputElement).value).toBe('https://facebook.com/Business');
 });
 
-it('shows direct social sign-in on the landing page and permits OAuth before preview scripts load',async()=>{
+it('keeps social sign-in in the save dialog and permits OAuth without making an early preview request',async()=>{
  await act(async()=>root.render(<HaloDeskLanding googleEnabled facebookEnabled signupEnabled/>));
  const nav=document.querySelector('#hd-marketing .nav')!;
  expect(nav.querySelector<HTMLAnchorElement>('.nav-sign-in')?.getAttribute('href')).toBe('/owner/login');
- expect(nav.querySelector<HTMLAnchorElement>('.nav-start-free')?.getAttribute('href')).toBe('/owner/login');
- expect(document.querySelector<HTMLAnchorElement>('#pricing a.plan-button')?.getAttribute('href')).toBe('/owner/login');
+ expect(nav.querySelector<HTMLAnchorElement>('.nav-start-free')?.getAttribute('href')).toBe('#urlCard');
+ expect(document.querySelector('.hero .landing-account')).toBeNull();
+ expect(document.querySelector<HTMLAnchorElement>('#pricing a.btn')?.getAttribute('href')).toBe('#urlCard');
+ expect(document.querySelector('#savePreviewDialog .landing-account')).not.toBeNull();
  expect(document.querySelector('#hd-marketing .landing-account')?.textContent).toContain('No separate registration.');
  for(const provider of ['google','facebook']){
   const form=document.querySelector<HTMLFormElement>(`.landing-account form[action="/api/auth/${provider}/start"]`)!;

@@ -11,6 +11,32 @@ beforeEach(()=>{
  window.eval(script);
 });
 afterEach(()=>{host.haloDeskImportCleanup?.();host.haloDeskAppCleanup?.();vi.unstubAllGlobals();document.body.replaceChildren();document.body.style.overflow='';});
+it('offers saving only after review, opens provider choices, and keeps the reviewed chat on closing',()=>{
+ const dialog=document.querySelector<HTMLDialogElement>('#savePreviewDialog')!;
+ const save=document.querySelector<HTMLButtonElement>('#savePreviewBtn')!;
+ dialog.showModal=()=>dialog.setAttribute('open','');dialog.close=()=>dialog.removeAttribute('open');
+ expect(save.hidden).toBe(true);
+ document.querySelector<HTMLButtonElement>('#exampleBtn')!.click();expect(save.hidden).toBe(true);
+ document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Reviewed studio'}},reviewed:true}}));
+ expect(save.hidden).toBe(false);expect(document.getElementById('demoBusiness')!.textContent).toBe('Reviewed studio');
+ save.click();expect(dialog.open).toBe(true);expect(dialog.textContent).toContain('import your reviewed preview');
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));expect(document.getElementById('demoDrawer')!.hidden).toBe(false);
+ document.querySelector<HTMLButtonElement>('#closeSavePreview')!.click();expect(dialog.open).toBe(false);expect(document.body.style.overflow).toBe('hidden');
+ document.querySelector<HTMLButtonElement>('#closeDrawer')!.click();expect(document.body.style.overflow).toBe('');
+ document.querySelector<HTMLButtonElement>('#exampleBtn')!.click();expect(save.hidden).toBe(true);
+});
+
+it('emits only stage names for optional funnel analytics without sending a tracking request',async()=>{
+ const stages:unknown[]=[];const receive=(event:Event)=>stages.push((event as CustomEvent).detail);
+ document.addEventListener('halodesk:marketing',receive);
+ try{
+  const request=vi.fn(async()=>Response.json({draft:{business:{name:'Reviewed studio'}},reviewed:false}));vi.stubGlobal('fetch',request);
+  await host.HaloDeskPreview.analyze({url:'https://studio-one.com'});
+  document.dispatchEvent(new CustomEvent('halodesk:approved',{detail:{draft:{business:{name:'Reviewed studio'}},reviewed:true}}));
+  expect(stages).toEqual([{stage:'preview_started'},{stage:'preview_reviewed'}]);expect(request).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(stages)).not.toContain('studio');
+ }finally{document.removeEventListener('halodesk:marketing',receive);}
+});
 it('offers an upload action for Facebook access errors without fabricating a preview',async()=>{
  vi.stubGlobal('fetch',vi.fn());
  window.eval(readFileSync('public/halodesk-marketing/file-import.js','utf8'));
