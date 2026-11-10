@@ -11,6 +11,7 @@ const examples=[
 export default function LandingProductDemo({tour}:{tour:ReactNode}){
   const [selected,setSelected]=useState(0),example=examples[selected];
   return <section id="productDemo" className={styles.product} aria-labelledby="productDemoTitle">
+    <div className="landing-content">
     <div className={styles.productGrid}>
       <div className={styles.productCopy}><span className={styles.eyebrow}>SEE THE EXPERIENCE</span>
         <h2 id="productDemoTitle">Helpful answers.<br/><span>Your team in control.</span></h2>
@@ -25,5 +26,6 @@ export default function LandingProductDemo({tour}:{tour:ReactNode}){
       </div>
     </div>
     <details className={styles.productTour}><summary>Explore setup, human takeover and summaries <span aria-hidden="true">+</span></summary>{tour}</details>
+    </div>
   </section>;
 }

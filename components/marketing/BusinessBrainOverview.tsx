@@ -14,6 +14,7 @@ const benefits=[
 export default function BusinessBrainOverview(){
   const [selected,setSelected]=useState(0),[expanded,setExpanded]=useState(false);
   return <section id="businessBrainOverview" className={styles.brain} aria-labelledby="brainOverviewTitle">
+    <div className="landing-content">
     <header className={styles.brainHeader}><span className={styles.eyebrow}>THE HALODESK BUSINESS BRAIN</span><h2 id="brainOverviewTitle">A Business Brain.<br/><span>Built to keep up.</span></h2><p>Your information, connected. Your team, in control.</p></header>
     <div className={styles.brainGrid}>
       <div className={styles.brainFigure}><div className={styles.brainVisual}><img src={showcaseBrainArt.src} width={showcaseBrainArt.width} height={showcaseBrainArt.height} alt="HaloDesk’s connected neural brain" loading="lazy" decoding="async"/><BrainKnowledgeLights active={selected} beat={2}/></div><p className={styles.brainCaption}><i style={{background:benefits[selected].color}}/>{benefits[selected].label}</p></div>
@@ -22,6 +23,7 @@ export default function BusinessBrainOverview(){
       </div>
     </div>
     <p className={styles.brainReview}>You choose what gets published. Staff-answer learning is optional.</p>
+    </div>
     <div id="brainWalkthrough" className={styles.walkthrough}>{expanded&&<Suspense fallback={<p role="status">Loading the walkthrough…</p>}><Walkthrough compact/></Suspense>}</div>
   </section>;
 }

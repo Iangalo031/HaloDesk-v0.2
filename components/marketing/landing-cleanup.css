@@ -1,16 +1,20 @@
 /* Scoped marketing cleanup; the original hero geometry, artwork and grid remain intact. */
 #hd-marketing .nav-actions{gap:22px}
-#hd-marketing .value-strip{margin:15px 0 0;padding-block:24px}
-#hd-marketing .preview-offer{display:grid;grid-template-columns:1.1fr .8fr;gap:12%;align-items:center;padding:75px 0;border-top:1px solid #e2d8ed;scroll-margin-top:30px}
+#hd-marketing{--landing-gutter:clamp(20px,4vw,64px)}
+#hd-marketing .landing-content{width:calc(100% - var(--landing-gutter) - var(--landing-gutter));max-width:1200px;margin-inline:auto;min-width:0}
+#hd-marketing .landing-content-narrow{max-width:790px}
+#hd-marketing .value-strip{width:calc(100% - var(--landing-gutter) - var(--landing-gutter));max-width:1200px;margin:15px auto 0;padding-block:24px}
+#hd-marketing .preview-offer{padding:75px 0;border-top:1px solid #e2d8ed;scroll-margin-top:30px}
+#hd-marketing .preview-offer>.landing-content{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.8fr);gap:clamp(36px,6vw,112px);align-items:center}
 #hd-marketing .preview-offer h2{font-size:clamp(37px,4vw,58px);line-height:1.1;letter-spacing:-2.3px;font-weight:650;margin:20px 0;color:#211a38}
 #hd-marketing .preview-offer h2 span{color:#754bd2}
-#hd-marketing .preview-offer>div>p{max-width:390px;font-size:15px;line-height:1.8;color:#80718f;margin:0 0 25px}
-#hd-marketing .preview-offer-note{border-left:1px solid #dcd0eb;padding:12px 0 12px 40px;max-width:350px}
+#hd-marketing .preview-offer-copy>p{max-width:390px;font-size:15px;line-height:1.8;color:#80718f;margin:0 0 25px}
+#hd-marketing .preview-offer-note{border-left:1px solid #dcd0eb;padding:12px 0 12px 40px;max-width:350px;justify-self:end}
 #hd-marketing .offer-mark{display:block;color:#9670d2;font-size:36px;margin-bottom:18px}
 #hd-marketing .preview-offer-note strong{font-size:18px;color:#6a507f;font-weight:600;letter-spacing:-.3px}
 #hd-marketing .preview-offer-note p{font-size:13px;line-height:1.8;color:#927d9f;margin:10px 0 22px}
 #hd-marketing .preview-offer-note small{display:block;font-size:10px;line-height:1.8;color:#887195}
-#hd-marketing .landing-faq{max-width:790px;margin:0 auto;padding:65px 0 40px}
+#hd-marketing .landing-faq{padding:65px 0 40px}
 #hd-marketing .landing-faq h2{font-size:40px;font-weight:600;letter-spacing:-1.5px;color:#2b203e;margin:15px 0 32px}
 #hd-marketing .landing-faq details{border-bottom:1px solid #e4daee}
 #hd-marketing .landing-faq summary{font-size:14px;font-weight:550;color:#695479;line-height:1.7;padding:19px 28px 19px 0;position:relative;list-style:none;cursor:pointer}
@@ -20,6 +24,8 @@
 #hd-marketing .landing-faq details>p{max-width:650px;font-size:13px;line-height:1.85;color:#8e7d9b;margin:0 0 22px}
 #hd-marketing .final-cta{padding:75px 0 65px}
 #hd-marketing .final-cta small{font-size:11px}
+#hd-marketing .final-cta .eyebrow{display:block;text-align:center}
+#hd-marketing .final-cta h2{max-width:850px;margin-inline:auto}
 #hd-marketing .hd-portal-footer{gap:20px;align-items:center;flex-wrap:wrap;padding-block:28px}
 #hd-marketing .hd-portal-footer>.replay-intro{position:static!important;inset:auto;transform:none;display:inline-flex;gap:5px;align-items:center;border:0;background:transparent;box-shadow:none;padding:7px 0;color:#887195;font-size:10px;order:3;border-radius:0;min-height:32px}
 #hd-marketing .save-preview-button{display:block;border:1px solid #ded0f0;background:#f5efff;color:#7650b4;border-radius:12px;width:100%;padding:10px 15px;font:inherit;font-size:11px;font-weight:600;text-align:center;min-height:38px;margin-top:9px}
@@ -35,9 +41,12 @@
 #hd-marketing .save-preview-dialog .landing-social-buttons{grid-template-columns:1fr}
 #hd-marketing .save-preview-dialog .landing-social-button{min-height:43px}
 #hd-marketing .landing-faq summary:focus-visible,#hd-marketing .save-preview-button:focus-visible{outline:2px solid #a37bd4;outline-offset:4px}
-@media(max-width:700px){#hd-marketing .preview-offer{grid-template-columns:1fr;gap:35px;padding:55px 0}#hd-marketing .preview-offer h2{font-size:38px;letter-spacing:-1.5px}#hd-marketing .preview-offer>div>p{font-size:13px}#hd-marketing .preview-offer-note{border-left:0;border-top:1px solid #ded2e9;padding:25px 0 0;max-width:none}#hd-marketing .offer-mark{font-size:26px;margin-bottom:13px}#hd-marketing .preview-offer-note strong{font-size:16px}#hd-marketing .preview-offer-note p{font-size:12px;max-width:290px;margin-bottom:15px}#hd-marketing .landing-faq{padding-top:45px}#hd-marketing .landing-faq h2{font-size:33px}#hd-marketing .landing-faq summary{font-size:12px;padding-block:17px}#hd-marketing .landing-faq details>p{font-size:12px}#hd-marketing .value-strip{margin-top:0}#hd-marketing .save-preview-dialog{padding:30px 25px}#hd-marketing .save-preview-dialog h2{font-size:30px}#hd-marketing .hd-portal-footer{display:flex;flex-direction:column;align-items:flex-start;gap:13px}#hd-marketing .nav-actions{gap:14px}}
+@media(max-width:700px){#hd-marketing .preview-offer{padding:55px 0}#hd-marketing .preview-offer>.landing-content{grid-template-columns:1fr;gap:35px}#hd-marketing .preview-offer h2{font-size:38px;letter-spacing:-1.5px}#hd-marketing .preview-offer-copy>p{font-size:13px}#hd-marketing .preview-offer-note{border-left:0;border-top:1px solid #ded2e9;padding:25px 0 0;max-width:none;justify-self:stretch}#hd-marketing .offer-mark{font-size:26px;margin-bottom:13px}#hd-marketing .preview-offer-note strong{font-size:16px}#hd-marketing .preview-offer-note p{font-size:12px;max-width:290px;margin-bottom:15px}#hd-marketing .landing-faq{padding-top:45px}#hd-marketing .landing-faq h2{font-size:33px}#hd-marketing .landing-faq summary{font-size:12px;padding-block:17px}#hd-marketing .landing-faq details>p{font-size:12px}#hd-marketing .value-strip{margin-top:0}#hd-marketing .save-preview-dialog{padding:30px 25px}#hd-marketing .save-preview-dialog h2{font-size:30px}#hd-marketing .hd-portal-footer{display:flex;flex-direction:column;align-items:flex-start;gap:13px}#hd-marketing .nav-actions{gap:14px}}
 @media(prefers-reduced-motion:reduce){#hd-marketing .save-preview-dialog::backdrop{backdrop-filter:none}}
 
 #hd-marketing .brand-icon>svg{width:24px;height:24px;display:block}#hd-marketing .hd-inline-arrow,#hd-marketing .hd-inline-upload{display:inline-block;width:.9em;height:.9em;vertical-align:-.1em;flex:none}#hd-marketing .save-preview-mark>svg{height:27px;width:27px}
 
 #hd-marketing .save-preview-dialog #landingAccountTitle{display:none}
+
+#hd-marketing .offer-mark>svg{display:block;width:32px;height:32px}
+@media(max-width:700px){#hd-marketing .offer-mark>svg{width:26px;height:26px}}
