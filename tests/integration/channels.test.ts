@@ -197,10 +197,11 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   await sql`INSERT INTO import_jobs(business_id,owner_user_id,filename,status,draft,applied_at)
     VALUES(${id},${fixture.owner.id},'Reviewed gallery','applied',${JSON.stringify(draft)}::jsonb,now())`;
   await webhook.POST(signed(meta('messenger','111','greeting','boss')));
-  await webhook.POST(signed(meta('messenger','111','samples','do you have samples?')));
+  await webhook.POST(signed(meta('messenger','111','samples','hi may samples ba kayo ng services nyo?')));
   await runChannelWorker();
   expect(sends()).toHaveLength(3);
   expect(sends()[0].message.text).toBe('Hi po! 👋 Anong maitutulong namin?');
+  expect(sends()[1].message.text).toContain('Oo, heto ang ilang sample ng work namin.');
   expect(sends()[1].message.text).toContain(galleryUrl);
   const payload=sends()[2].message.attachment.payload;
   expect(payload).toMatchObject({template_type:'generic',image_aspect_ratio:'square'});
@@ -242,6 +243,39 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
     {title:'Poppy Top',image_url:thumbnailUrl,buttons:[{type:'web_url',title:'View product',url:productUrl}]},
   ]);
  });
+ it('answers from published website services while keeping booking tools off until the calendar is configured',async()=>{
+  vi.stubEnv('HALODESK_BUSINESS_SYNC_ENABLED','true');
+  await directChannel();
+  const sql=fixture.sql,id=fixture.business.id,site='https://studio-one.com/';
+  await sql`UPDATE businesses SET category='Makeup artist',timezone='America/Los_Angeles',
+    open_days='{1,2,3,4,5,6,7}',hours_verified=true,open_time='09:00',close_time='17:00' WHERE id=${id}`;
+  const knowledge=[{url:site+'services',title:'Services',text:'Bridal Makeup includes hair styling and a trial consultation.'}];
+  await sql`INSERT INTO business_sync_runs(business_id,source,website_url,status,published_at,knowledge)
+    VALUES(${id},'website',${site},'published',now(),${JSON.stringify(knowledge)}::jsonb)`;
+  const calendar=async()=>(await (await channelAPI.GET(new Request('https://halodesk.test/api/owner/channels?slug='+fixture.business.slug))).json()).messengerCalendar;
+  const inquiry=async(id:string)=>{
+   await webhook.POST(signed(meta('messenger','111',id,'pwede bakong mag pa book bukas?')));
+   await runChannelWorker();
+  };
+  fixture.aiResponder=request=>{
+   const context=JSON.parse(request.input[1].content);
+   expect(request.input[0].content).toContain('verified way to check times with this business');
+   expect(request.input[0].content).not.toContain('Mode: preview');
+   expect(context.evidence.some((fact:any)=>fact.text.includes('trial consultation'))).toBe(true);
+   expect(context.bookable_services).toEqual([]);
+   expect(request.tools.some((tool:any)=>tool.name==='get_available_slots'||tool.name==='create_appointment')).toBe(false);
+   return aiReply('Puwedeng mag-inquire sa studio para sa available na oras bukas.');
+  };
+  expect(await calendar()).toEqual({hours:true,service:false,staff:false});
+  await inquiry('no-bookable-service');
+  await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes) VALUES(${id},'Bridal Makeup',350,'USD',90)`;
+  await sql`INSERT INTO staff_members(business_id,name) VALUES(${id},'Test stylist')`;
+  expect(await calendar()).toEqual({hours:true,service:true,staff:false});
+  await inquiry('no-staff-hours');
+  expect(fixture.aiCalls).toBe(2);
+  expect(sends().map(send=>send.message.text)).toEqual(Array(2).fill('Puwedeng mag-inquire sa studio para sa available na oras bukas.'));
+  expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toHaveLength(0);
+ });
  it('asks for the service, checks actual slots and confirms at most one booking in the original conversation',async()=>{
   await directChannel();
   const sql=fixture.sql,id=fixture.business.id,zone='America/Los_Angeles';
@@ -253,13 +287,14 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const date=tomorrow.toISODate()!;
   fixture.aiResponder=request=>{
    expect(request.tools.some((tool:any)=>tool.name==='create_appointment')).toBe(true);
+   expect(request.input[0].content).toContain('Use the current calendar capability');
+   expect(request.input[0].content).not.toMatch(/Mode: preview|Preview has no live calendar/);
    const input=request.input.at(-1);
    if(input.type==='function_call_output'){
     const availability=JSON.parse(input.output);
     expect(availability.available_times).toContain('10:30');
     return {status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Bridal Makeup is available at 10:30. What time would you prefer?',kind:'supported',evidence_ids:[availability.evidence_id]}]})};
    }
-   if(input.content==='can i schedule for tomorrow?')return aiReply('Yes, which service would you like to book for tomorrow?');
    if(input.content==='Bridal Makeup')return aiTool('get_available_slots',{service_name:'Bridal Makeup',date,staff_name:null});
    return aiTool('create_appointment',{service_name:'Bridal Makeup',date,start_time:'10:30',
     customer_name:'Test Guest',customer_phone:'+1 650 555 0100',customer_email:null,staff_name:null});
@@ -268,8 +303,11 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
    const response=await webhook.POST(signed(meta('messenger','111',mid,text,sender)));
    expect(response.status).toBe(200);await runChannelWorker();
   };
+  await message('ask-tomorrow-fil','Hi pwede bakong mag pa book bukas?','555');
+  expect(sends().at(-1).message.text).toBe('Anong service ang gusto mong i-book para bukas? Iche-check ko ang available na oras.');
   await message('ask-tomorrow','can i schedule for tomorrow?');
-  expect(sends().at(-1).message.text).toContain('which service');
+  expect(sends().at(-1).message.text).toContain('Which service');
+  expect(fixture.aiCalls).toBe(0);
   await message('choose-service','Bridal Makeup');
   expect(sends().at(-1).message.text).toContain('10:30');
   await message('review-booking','10:30 for Test Guest, +1 650 555 0100');

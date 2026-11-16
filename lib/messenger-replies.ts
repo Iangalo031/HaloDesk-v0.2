@@ -3,8 +3,14 @@ import {normalizeGalleryCards,productCardPhoto,splitMessageMedia,type GalleryCar
 import type {WebsiteKnowledgePage} from './website-knowledge';
 import {websiteGalleryPage} from './website-gallery';
 import {messengerBookingLanguage} from './messenger-booking';
+import {catalogKey} from './preview-catalog';
 
-const sampleQuestion=/^(?:(?:do you have|can i see|could i see|can you show me|may|meron ba kayong|patingin ng) (?:any |some |mga )?)?(?:(?:(?:work|makeup) )?samples?(?: (?:photos?|pictures?))?|(?:your )?portfolio)(?: ba(?: kayo)?)?(?: po)?$/i;
+const sampleQuestion=/^(?:(?:do you have|can i see|could i see|can you show me|may|meron ba kayong|patingin ng) (?:any |some |mga )?)?(?:(?:(?:work|makeup) )?samples?(?: (?:photos?|pictures?))?|(?:your )?portfolio)(?: ba(?: kayo)?)?(?: ng (?:mga )?services?(?: (?:nyo|niyo|ninyo))?| of (?:your )?(?:work|services?))?(?: po)?$/i;
+const bookingQuestion=/^(?:((?:can|could|may) i (?:book|schedule)(?: an appointment)?)|(?:pwede|puwede)(?: ba(?:ng|kong| kong| ako(?:ng)?)?| ako(?:ng)?) (?:mag(?: *pa)?[ -]*)?book)(?: (?:for )?(today|tomorrow|ngayon|bukas))?(?: po)?$/i;
+
+function messengerQuestion(question:string) {
+  return question.trim().replace(/^(?:hi|hello|hey)(?: po)?[,.! ]+\s*/i,'').replace(/[!.?]+$/u,'').trim();
+}
 
 export function messengerGreeting(question:string):string|null {
   const salutation=question.trim().replace(/[!.?👋\s]+$/u,'');
@@ -13,7 +19,7 @@ export function messengerGreeting(question:string):string|null {
 }
 
 export function messengerSamples(question:string,galleries:GalleryCard[],pages:WebsiteKnowledgePage[]){
-  const clean=question.trim().replace(/[!.?]+$/u,'').trim();
+  const clean=messengerQuestion(question);
   if(!sampleQuestion.test(clean))return null;
   const fil=messengerBookingLanguage(clean)==='fil';
   const seen=new Set<string>();
@@ -33,6 +39,18 @@ export function messengerSamples(question:string,galleries:GalleryCard[],pages:W
   if(!portfolio.length)return null;
   const linkText=portfolio.map(page=>messageLink(page.title.split(/\s+\|\s+/)[0]||'Portfolio',page.url)).join('\n');
   return {text:(fil?'Makikita ang samples sa portfolio namin.':'You can see our work in these galleries.')+'\n\n'+linkText,galleries:[]};
+}
+
+/** Clarify a service for a simple request before using the calendar or the model. */
+export function messengerBookingStart(question:string,serviceNames:string[],history:{role:string;content:string}[]):string|null {
+  const clean=messengerQuestion(question),match=bookingQuestion.exec(clean);
+  if(!match)return null;
+  const recent=history.filter(turn=>turn.role==='user').slice(-4).map(turn=>' '+catalogKey(turn.content)+' ');
+  if(serviceNames.some(name=>recent.some(turn=>turn.includes(' '+catalogKey(name)+' '))))return null;
+  const day=match[2]?.toLowerCase(),fil=!match[1]||messengerBookingLanguage(clean)==='fil';
+  const tomorrow=day==='tomorrow'||day==='bukas',today=day==='today'||day==='ngayon';
+  if(fil)return 'Anong service ang gusto mong i-book'+(tomorrow?' para bukas':today?' ngayong araw':'')+'? Iche-check ko ang available na oras.';
+  return 'Which service would you like to book'+(tomorrow?' for tomorrow':today?' for today':'')+'? I can check the available times.';
 }
 
 export function messengerPhotoTemplate(content:string) {

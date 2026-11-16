@@ -399,6 +399,7 @@ describe('guest website preview',()=>{
   const response=await previewChat(json('/api/preview/chat',{message:'Hi!'},'POST',cookie));
   expect(response.status).toBe(200);
   expect(fixture.lastAI.instructions).toContain('Receptionist preset: Retail & e-commerce');
+  expect(fixture.lastAI.instructions).toContain('Mode: preview. No tools, staff messages, or bookings are available.');
   expect(fixture.lastAI.tools).toBeUndefined();
   const [live]=await fixture.sql`SELECT category FROM businesses WHERE id=${business.id}`;
   expect(live.category).toBe('Dental Clinic');

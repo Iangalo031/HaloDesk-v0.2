@@ -3,6 +3,17 @@ import { db, type Business, type Service, getServices } from './db';
 import { notifyBooking } from './notifications';
 import { notifyOwners } from './owner-notifications';
 
+export async function readBookingCalendar(businessId:string) {
+  const [calendar]=await db()`SELECT (b.hours_verified AND cardinality(b.open_days)>0 AND b.open_time<b.close_time) AS hours,
+    EXISTS(SELECT 1 FROM services s WHERE s.business_id=b.id AND s.active) AS service,
+    EXISTS(SELECT 1 FROM staff_members s JOIN staff_hours h ON h.staff_id=s.id AND h.business_id=s.business_id
+      WHERE s.business_id=b.id AND s.active AND h.weekday=ANY(b.open_days)
+      AND GREATEST(h.start_time,b.open_time)<LEAST(h.end_time,b.close_time)) AS staff,
+    ARRAY(SELECT s.name FROM staff_members s WHERE s.business_id=b.id AND s.active ORDER BY s.name LIMIT 30) AS staff_names
+    FROM businesses b WHERE b.id=${businessId}`;
+  return calendar as {hours:boolean;service:boolean;staff:boolean;staff_names:string[]}|undefined;
+}
+
 export function getSlot(business: Business, day: string, time: string, duration: number) {
   if(business.hours_verified===false)return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return null;

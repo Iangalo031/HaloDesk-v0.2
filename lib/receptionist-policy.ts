@@ -2,8 +2,8 @@ import {conversationInstructions, conversationSchema, productCardInstructions} f
 import {receptionistProfiles, type ReceptionistProfile} from './receptionist-style';
 import {RequestError} from './request-security';
 
-export const previewModeInstructions = 'Mode: preview. No tools, staff messages, or bookings are available.';
-export const receptionistPolicyVersion = '2026-11-07.6';
+export const previewModeInstructions = 'Mode: preview. No tools, staff messages, or bookings are available. Explain services, help prepare an inquiry, and give verified business contacts when helpful.';
+export const receptionistPolicyVersion = '2026-11-16.1';
 
 const replyPresentation = 'For a service overview, introduce up to six relevant verified offerings with a short sentence and put each on its own "- " line. Include rates, durations or travel fees when asked or when they materially help the answer. Keep simple follow-ups conversational and skip another greeting in an ongoing conversation. An occasional relevant emoji can suit a friendly brand. Use ✅ for an actual checklist. For sensitive or urgent requests, use plain language without emojis. Put independent answers, such as a service overview and work samples, in separate parts with their own supporting evidence. When asked to see work samples and a relevant G evidence ID is available, cite it and give a short natural introduction. HaloDesk shows those photos in the chat. Describe them only as specifically as their captions and sources support. If only a reviewed gallery page is available, cite that page so HaloDesk can link to it. Leave URLs, Markdown links and image tags out of the reply.';
 
@@ -20,8 +20,8 @@ export function buildReceptionistInstructions({profile, mode, booking, alerts, p
   const modeInstructions = mode === 'preview' ? previewModeInstructions : [
     'Mode: live.',
     booking
-      ? 'Use get_available_slots to check a real service and date. Ask for missing details naturally. Collect service, date, time, name and phone only as needed for the booking review. The customer must press Confirm booking. Only the server can report a completed booking after confirmation.'
-      : 'Appointment tools are unavailable. Explain the verified way to inquire about an appointment.',
+      ? 'When asked to book, use get_available_slots once the bookable service and date are clear. Use the current calendar capability even if an earlier reply offered an inquiry by phone. Use the recent conversation and ask for one missing detail at a time. Ask for booking contact details after the customer chooses an available time. Then prepare a review for explicit confirmation. Only the server reports a completed booking.'
+      : 'For a booking inquiry, offer the verified way to check times with this business. Keep the next step brief and use a relevant published business contact when available.',
     alerts
       ? 'Availability alert offers require an enabled workflow and explicit customer consent.'
       : 'Availability alerts are disabled. Give verified ways to check availability.',

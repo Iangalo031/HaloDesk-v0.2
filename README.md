@@ -1,4 +1,6 @@
-> **Current v0.9.29.** Website sync finds portfolio pages and shows the captured work samples in Business Brain. Published photos can appear in Messenger. See [UPGRADE-v0.9.29.md](UPGRADE-v0.9.29.md) for deployment and rescan steps.
+> **Current v0.9.30.** Messenger recognizes more ways to ask for photo samples and checks the workspace calendar setup before opening a booking conversation. See [UPGRADE-v0.9.30.md](UPGRADE-v0.9.30.md).
+
+> **v0.9.29.** Website sync finds portfolio pages and shows the captured work samples in Business Brain. Published photos can appear in Messenger. See [UPGRADE-v0.9.29.md](UPGRADE-v0.9.29.md) for deployment and rescan steps.
 
 > **v0.9.28.** Messenger can send reviewed sample and product photos, check appointment times, and confirm bookings in the original conversation. Separate worker slots reduce waits between independent chats. Apply [db/migrate-v0.9.28.sql](db/migrate-v0.9.28.sql) before deployment if pending. See [UPGRADE-v0.9.28.md](UPGRADE-v0.9.28.md).
 

@@ -22,12 +22,12 @@ import {buildReceptionistInstructions,clinicConversationFormat,clinicDecision,cl
 import {profileForCategory} from '@/lib/receptionist-style';
 import { DateTime } from 'luxon';
 import { db, findBusiness, getServices } from '@/lib/db';
-import { availableSlots, createBooking } from '@/lib/booking';
+import { availableSlots, createBooking, readBookingCalendar } from '@/lib/booking';
 import { modelForTier } from '@/lib/ai-model';
 import {stockAlertsAvailable,stockAlertTool,stockAlertPolicy,offerStockAlert,saveMessengerStockOffer,type PendingStockAlert} from '@/lib/stock-alerts';
 import { notifyFirstConversation } from '@/lib/owner-notifications';
 import {handleMessengerBookingCommand,messengerBookingLanguage,messengerBookingReviewText,messengerReviewDetails,type MessengerBookingReview} from '@/lib/messenger-booking';
-import {messengerGreeting,messengerSamples} from '@/lib/messenger-replies';
+import {messengerBookingStart,messengerGreeting,messengerSamples} from '@/lib/messenger-replies';
 
 const maxMessage = 1600;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -164,33 +164,39 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const history=storedHistory.map(row=>({role:String(row.role),content:row.role==='assistant'?messageForConversation(String(row.content)):String(row.content)}));
     await saveUser();
     await notifyConversation();
-    const [services,faqs,informational,roster,siteImports,synced]=await Promise.all([
+    const [services,faqs,informational,roster,siteImports,synced,calendar]=await Promise.all([
       getServices(business.id),
       sql`SELECT question,answer FROM business_faqs WHERE business_id=${business.id}
         ORDER BY ts_rank(to_tsvector('simple',question || ' ' || answer),plainto_tsquery('simple',${message})) DESC, question LIMIT 12`,
       sql`SELECT name,description,price_mode,price_text,duration_mode,duration_text FROM service_import_notes WHERE business_id=${business.id} ORDER BY name LIMIT 80`,
-      sql`SELECT name FROM staff_members WHERE business_id=${business.id} AND active=true ORDER BY name LIMIT 30`,
+      messenger?[]:sql`SELECT name FROM staff_members WHERE business_id=${business.id} AND active=true ORDER BY name LIMIT 30`,
       sql`SELECT draft->'websiteKnowledge' AS knowledge, draft->'websiteFacts' AS profile,
         halodesk_catalog_draft(draft)->'products' AS products FROM import_jobs
         WHERE business_id=${business.id} AND status='applied' AND
           (jsonb_typeof(draft->'websiteKnowledge')='array' OR jsonb_typeof(draft->'products')='array' OR jsonb_typeof(draft->'websiteFacts')='array')
         ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1`,
       readSyncedBusinessData(business.id,message,history),
+      messenger?readBookingCalendar(business.id):null,
     ]);
     const site=siteImports[0];
     const catalog:PreviewProduct[]=(synced?.catalog?synced.products:Array.isArray(site?.products)?site.products:[]).map(productMediaIntegrity);
     const knowledge=synced?.knowledge??site?.knowledge??[];
     const productCards=catalog.length>0&&(!channel||messenger);
     const passages=websitePassages(knowledge,message,history.map(turn=>turn.content),messenger?9_000:undefined);
-    const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff:roster,faqs}));
+    const staff=messenger?(calendar?.staff_names??[]).map(name=>({name})):roster;
+    const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
     const galleries=conversationGalleries(messenger?knowledge:passages);
     const profile=profileForCategory(business.category);
-    if(messenger&&profile!=='retail'&&profile!=='clinic'){
-      const samples=messengerSamples(message,galleries,knowledge);
-      if(samples){
-        await saveChannelAnswer(business,session,channel.eventId,storeMessageMedia(samples.text,{gallery_cards:samples.galleries}));
-        return NextResponse.json({reply:samples.text,gallery_cards:samples.galleries,mode:'ai'},{headers:{'Cache-Control':'no-store'}});
+    const serviceNames=services.map(service=>service.name);
+    const bookingEnabled=services.length>0&&(!channel||(messenger&&!!calendar?.hours&&calendar.service&&calendar.staff));
+    if(messenger&&profile!=='clinic'){
+      const samples=profile==='retail'?null:messengerSamples(message,galleries,knowledge);
+      const reply=samples?.text??(bookingEnabled?messengerBookingStart(message,serviceNames,history):null);
+      if(reply){
+        const media=samples?{gallery_cards:samples.galleries}:undefined;
+        await saveChannelAnswer(business,session,channel.eventId,storeMessageMedia(reply,media));
+        return NextResponse.json({reply,...media,mode:'ai'},{headers:{'Cache-Control':'no-store'}});
       }
     }
     const evidence=conversationEvidence(knownFacts,passages,synced?.facts??site?.profile??[],catalog,{question:message,history},galleries,synced?.catalog??undefined);
@@ -203,14 +209,13 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       requests.forEach((r,i)=>evidence.push({id:`A${i}`,text:JSON.stringify({availability_alert_request:r,note:'Pending means the customer opted in. Sending means staff queued an update. Neither confirms delivery.'})}));
     }
     const dismissed=Array.isArray(body.dismissed_stock_products)?body.dismissed_stock_products.filter((v:unknown)=>typeof v==='string').slice(0,10).map((v:string)=>v.slice(0,120)):[];
-    const bookingEnabled=services.length>0&&(!channel||(messenger&&business.hours_verified!==false));
     const activeTools:OpenAI.Responses.Tool[]=[
       ...(bookingEnabled?bookingTools:channel&&!messenger&&services.length?bookingTools.slice(0,1):[]),
       ...(alertsEnabled?[stockAlertTool]:[]),
     ];
     const policy=buildReceptionistInstructions({profile,mode:'live',booking:bookingEnabled,alerts:alertsEnabled,productCards})+
       (alertsEnabled?'\n\n'+stockAlertPolicy:'')+
-      (messenger?'\n\nMessenger supports concise text replies and reviewed photo cards. Prefer one short answer or a few useful bullets. Match the customer’s language and answer their latest question using the recent conversation. For a specific sample request, cite the matching work gallery evidence when available. HaloDesk sends any available cards. When the customer gives a date but omits the service, ask which service they want. Check the real calendar before asking for booking contact details. HaloDesk shows the booking review and handles explicit confirmation and stock alert opt-in. Answer from reviewed business evidence.':
+      (messenger?'\n\nMessenger supports text replies and reviewed photo cards. Use the service-list formatting above. Match the customer’s language and answer their latest question using the recent conversation. For a specific sample request, cite the matching reviewed work gallery. HaloDesk sends any available cards. Answer from reviewed business evidence.':
         channel?'\n\nThis customer channel supports text replies and verified links. Keep each response under 900 characters. Do not claim to display photos or confirm appointments. Answer from reviewed business evidence. Do not promise subscriptions or future notifications.':'')+
       (synced?.catalog?'\n\nProduct evidence is a search shortlist from the published catalog snapshot. A missing match does not establish store availability. State the scope of the search when needed and distinguish snapshot price and stock from live availability.':'')+
       '\n\nUse only enabled tools and real customer details. Informational services cannot be booked automatically. Request the booking review after the customer agrees. Treat dismissed alert offers as preferences and re-offer only on explicit request.';
@@ -218,7 +223,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       business:{name:business.name,now:localNow,timezone:business.timezone},
       owner_preferences:business.instructions, evidence,
       ...(synced?.catalog?{catalog_snapshot:synced.catalog}:{}),
-      dismissed_alert_offers:dismissed, bookable_services:services.map(service=>service.name),
+      dismissed_alert_offers:dismissed, bookable_services:messenger&&!bookingEnabled?[]:serviceNames,
     });
     const input:any[]=[
       {role:'system',content:policy},
@@ -318,7 +323,8 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const stored=storeMessageMedia(answer,{product_cards,gallery_cards});
     if(channel){
       await saveChannelAnswer(business,session,channel.eventId,stored,messengerReview);
-      if(messenger)console.info('[HaloDesk Messenger timing]',{stage:'model',reference:channel.eventId,modelMs,modelCalls});
+      if(messenger)console.info('[HaloDesk Messenger timing]',{stage:'model',reference:channel.eventId,modelMs,modelCalls,
+        bookingEnabled,calendar:{hours:calendar?.hours===true,service:calendar?.service===true,staff:calendar?.staff===true}});
       if(messenger&&pendingStock)await saveMessengerStockOffer(business,session,pendingStock);
     }
     else {
