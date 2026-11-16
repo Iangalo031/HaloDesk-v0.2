@@ -109,6 +109,20 @@ export async function readPublishedBookingDrafts(businessId:string) {
   return bookingDraftReport(row?.booking);
 }
 
+export async function readPublishedGalleryPages(businessId:string) {
+  const [row]=await db()`WITH source AS (
+    SELECT coalesce(
+      (SELECT knowledge FROM business_sync_runs WHERE ${businessSyncEnabled()} AND business_id=${businessId}
+        AND source='website' AND status='published' ORDER BY published_at DESC,id DESC LIMIT 1),
+      (SELECT draft->'websiteKnowledge' FROM import_jobs WHERE business_id=${businessId} AND status='applied'
+        AND jsonb_typeof(draft->'websiteKnowledge')='array' ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1),
+      '[]'::jsonb
+    ) AS pages
+  ) SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('url',page->'url','title',page->'title',
+    'galleryPhotos',page->'galleryPhotos'))),'[]'::jsonb) AS pages FROM source CROSS JOIN LATERAL jsonb_array_elements(source.pages) AS p(page)`;
+  return row.pages as Pick<WebsiteKnowledgePage,'url'|'title'|'galleryPhotos'>[];
+}
+
 export async function syncState(businessId: string, reviewPage = 1): Promise<SyncState> {
   const [row] = await db()`WITH newest AS (
     SELECT * FROM business_sync_runs WHERE business_id=${businessId}

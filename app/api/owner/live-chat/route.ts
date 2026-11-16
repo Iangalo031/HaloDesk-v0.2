@@ -2,6 +2,8 @@ import {NextResponse} from 'next/server';
 import {apiError, noStore} from '@/lib/api-errors';
 import {db} from '@/lib/db';
 import {conversationRevision} from '@/lib/conversation-revision';
+import {channelReadiness} from '@/lib/channels';
+import {dispatchChannelWorker} from '@/lib/channel-worker';
 import {messageWithMedia} from '@/lib/product-media';
 import {assignLiveChatAgent, listLiveChatAgents, listLiveChats, liveChatAccess, liveChatThread, recordPresence, removeLiveChatAgent} from '@/lib/live-chat';
 import {supportId} from '@/lib/live-chat-model';
@@ -23,17 +25,18 @@ export async function GET(req: Request) {
         : (await conversationRevision(access.business.id, ticket.session_id)).revision;
       if (revision === params.get('revision')) return NextResponse.json({ticket, revision, unchanged: true}, {headers: noStore});
       const messages = await db()`
-        SELECT id, role, content FROM (
+        SELECT recent.*, o.status AS delivery_status, o.error AS delivery_error FROM (
           SELECT m.id, m.role, m.content FROM messages m JOIN live_chat_requests r USING (business_id, session_id)
           WHERE r.business_id = ${access.business.id} AND r.id = ${id}
             AND (${access.role === 'owner'} OR (r.agent_id = ${access.user.id}
               AND (r.status <> 'closed' OR m.id <= r.closed_through_message_id)))
           ORDER BY id DESC LIMIT 100
-        ) recent ORDER BY id
+        ) recent LEFT JOIN channel_outgoing o ON o.message_id=recent.id AND o.business_id=${access.business.id} ORDER BY recent.id
       `;
       return NextResponse.json({
         ticket, revision,
-        messages: messages.map(row => messageWithMedia({id: row.id, role: row.role, content: row.content})),
+        messages: messages.map(row => messageWithMedia({id: row.id, role: row.role, content: row.content,
+          delivery_status: row.delivery_status, delivery_error: row.delivery_error})),
       }, {headers: noStore});
     }
     if (params.get('team') === '1') {
@@ -84,6 +87,15 @@ export async function POST(req: Request) {
     const reply = typeof body.reply_id === 'string' && supportId.test(body.reply_id) ? body.reply_id : null;
     if (action === 'reply' && (!reply || !content || content.length > 1600)) {
       throw new RequestError('Enter a message of up to 1,600 characters.');
+    }
+    if (action === 'reply') {
+      const [result] = await db()`SELECT halodesk_live_chat_send(${access.business.id}::uuid,${ticket}::uuid,
+        ${access.user.id}::uuid,${content},${reply}::uuid,${channelReadiness().configured}) AS delivery`;
+      if (result.delivery === 'channel_unavailable') throw new RequestError('The channel is disconnected or its reply window expired.',409);
+      if (result.delivery === 'too_long') throw new RequestError('Instagram replies support up to 1,000 characters.');
+      if (result.delivery === 'denied') throw new RequestError('This request changed or belongs to another agent. Check your queue.',409);
+      if (result.delivery === 'queued') await dispatchChannelWorker();
+      return NextResponse.json({ok:true,...(result.delivery==='queued'?{delivery:'queued'}:{})},{headers:noStore});
     }
     const [result] = await db()`
       SELECT halodesk_live_chat_action(${access.business.id}::uuid, ${ticket}::uuid,

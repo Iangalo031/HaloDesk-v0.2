@@ -43,7 +43,7 @@ it('reviews a booking with a suggested reserve time and no price or calendar for
  expect(form.textContent).toContain('45–60 minutes');
  expect(form.textContent).toContain('Starting at $150 plus travel fees');
  expect(form.textContent).toContain('You confirm the final price');
- expect(form.querySelectorAll('input')).toHaveLength(0);
+ expect(form.querySelectorAll('input:not([type=checkbox])')).toHaveLength(0);
  expect([...mount.querySelectorAll('details')].every(section=>!section.open)).toBe(true);
  expect(mount.textContent).toContain('Inactive services (1)');
  expect(fetcher).not.toHaveBeenCalled();
@@ -73,4 +73,26 @@ it('collects the local time zone and availability in the same setup for a solo b
  await act(async()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({duration_minutes:60,
   hours:{timezone:'America/Los_Angeles',open_time:'09:00',close_time:'17:00',open_days:[1,2,3,4,5]}});
+});
+
+it('enables multiple website services with a single calendar confirmation',async()=>{
+ const calendar={hours:false,service:false,staff:false,staff_names:[],staff_scheduled:false};
+ await act(async()=>root.render(<BusinessSettings initial={initial} initialServices={[]} apiBase="/api/owner" section="services"
+  websiteServices={drafts} bookingCalendar={calendar}/>));
+ const form=mount.querySelector('form')!;
+ expect(form.textContent).toContain('Enable 2 services');
+ expect(form.textContent).toContain('Basic Daytime Makeup');
+ expect(form.textContent).toContain('Glamour Makeup');
+ const zone=form.querySelector('select')!;
+ await act(async()=>{
+  zone.value='America/Los_Angeles';
+  zone.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ expect(form.checkValidity()).toBe(true);
+ await act(async()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({
+  services:[{service_name:'Basic Daytime Makeup',duration_minutes:60},{service_name:'Glamour Makeup',duration_minutes:60}],
+  hours:{timezone:'America/Los_Angeles',open_time:'09:00',close_time:'17:00',open_days:[1,2,3,4,5]},
+ });
 });

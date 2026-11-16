@@ -65,10 +65,10 @@ export default function BusinessSettings({initial,initialServices,apiBase="/api/
     setMessage('Service added.');setNewService(emptyService);
     router.refresh();
   }catch(e){saveError(e);}finally{setSaving(false);}}
-  function bookingEnabled(name:string){
-    setEnabledNames(names=>[...names,name]);
+  function bookingEnabled(saved:string[]){
+    setEnabledNames(names=>[...names,...saved]);
     setFailed(false);
-    setMessage(`${name} is ready for customer bookings.`);
+    setMessage(saved.length===1?`${saved[0]} is ready for customer bookings.`:`${saved.length} services are ready for customer bookings.`);
     startRefresh(()=>router.refresh());
   }
   function updateService(id:string,changes:Partial<BusinessServiceSettings>){setServices(prev=>prev.map(s=>s.id===id?{...s,...changes}:s));}

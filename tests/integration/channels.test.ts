@@ -31,6 +31,7 @@ import {revokeFacebookSubject} from '@/lib/facebook/accounts';
 import {channelTokenContext,connectFacebookChannel,facebookChannelAssets,createWhatsAppSignup,completeWhatsAppSignup} from '@/lib/channels';
 import {enqueueMetaPayload,metaIncoming} from '@/lib/channel-webhook';
 import {runChannelWorker,queueChannelStaffReply,channelText} from '@/lib/channel-worker';
+import * as liveDesk from '@/app/api/owner/live-chat/route';
 import {messengerSamples} from '@/lib/messenger-replies';
 import * as webhook from '@/app/api/webhooks/meta/route';
 import * as channelAPI from '@/app/api/owner/channels/route';
@@ -66,7 +67,7 @@ async function directChannel(provider='messenger',asset='111',auto=true,business
 }
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
+ for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql','migrate-v0.9.35.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
 },30000);
 afterAll(async()=>{await pg?.close();});
@@ -92,7 +93,7 @@ beforeEach(async()=>{
    if(fixture.sendError)throw Error('network interrupted');
    if(fixture.sendReject)return answer({error:{code:190}},401);
    const sent=JSON.parse(String(init.body));
-   if(fixture.rejectMedia&&sent.message?.attachment)return answer({error:{code:100}},400);
+   if(fixture.rejectMedia&&(sent.message?.attachment||sent.message?.attachments))return answer({error:{code:100}},400);
    return answer(sent.messaging_product==='whatsapp'?{messages:[{id:'sent-'+randomUUID()}]}:{message_id:'sent-'+randomUUID()});
   }
   throw Error('Unexpected request '+path);
@@ -200,7 +201,7 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
       'Patingin po ng sample pics','Meron po kayong sample pictures?','Can I see your work?']){
    expect(messengerSamples(question,gallery,draft.websiteKnowledge)?.galleries).toEqual(gallery);
   }
-  for(const question of ['Can I see bridal samples?','May sample photos kayo at pwede mag-book bukas?',
+  for(const question of ['May sample photos kayo at pwede mag-book bukas?',
       'Can I see a picture of it?','Please do not send sample pictures']){
    expect(messengerSamples(question,gallery,draft.websiteKnowledge)).toBeNull();
   }
@@ -211,11 +212,8 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   await runChannelWorker();
   expect(sends()).toHaveLength(3);
   expect(sends()[0].message.text).toBe('Hi po! 👋 Anong maitutulong namin?');
-  const payload=sends()[1].message.attachment.payload;
   expect(sends()[2].message.text).toBe('Oo, heto ang ilang sample ng work namin.');
-  expect(payload).toMatchObject({template_type:'generic',image_aspect_ratio:'square'});
-  expect(payload.elements.map((item:any)=>item.image_url)).toEqual([photo(1).thumbnailUrl,photo(2).thumbnailUrl,photo(3).thumbnailUrl]);
-  expect(payload.elements.every((item:any)=>item.buttons[0].url===galleryUrl)).toBe(true);
+  expect(sends()[1].message.attachments).toEqual([1,2,3].map(i=>({type:'image',payload:{url:photo(i).thumbnailUrl}})));
   expect(fixture.aiCalls).toBe(0);
   const [session]=await sql`SELECT session_id FROM channel_conversations WHERE business_id=${id}`;
   const url='https://halodesk.test/api/owner/conversations?slug='+slug+'&session_id='+session.session_id;
@@ -227,9 +225,10 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const [last]=await sql`SELECT status,media_status FROM channel_outgoing WHERE business_id=${id} ORDER BY created_at DESC LIMIT 1`;
   expect(last).toEqual({status:'sent',media_status:'failed'});
   await runChannelWorker();
-  expect(sends()).toHaveLength(5);
-  expect(sends()[3].message.attachment).toBeTruthy();
-  expect(sends()[4].message.text).toContain(galleryUrl);
+  expect(sends()).toHaveLength(6);
+  expect(sends()[3].message.attachments).toBeTruthy();
+  expect(sends()[4].message.attachment).toBeTruthy();
+  expect(sends()[5].message.text).toContain(galleryUrl);
   expect(fixture.aiCalls).toBe(0);
  });
  it('uses the specific reviewed product thumbnail in a Messenger photo card',async()=>{
@@ -248,91 +247,78 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   await webhook.POST(signed(meta('messenger','111','item-photo','Can you show a picture of the Poppy Top?')));
   await runChannelWorker();
   expect(sends()).toHaveLength(2);
-  expect(sends()[0].message.text).toContain(productUrl);
-  expect(sends()[1].message.attachment.payload.elements).toEqual([
-    {title:'Poppy Top',image_url:thumbnailUrl,buttons:[{type:'web_url',title:'View product',url:productUrl}]},
-  ]);
+  expect(sends()[0].message.attachment).toEqual({type:'image',payload:{url:thumbnailUrl}});
+  expect(sends()[1].message.text).toBe('Here is the Poppy Top.');
  });
- it('answers from published website services while keeping booking tools off until the calendar is configured',async()=>{
+ it('answers ordinary questions from the website and explains when booking is unfinished',async()=>{
   vi.stubEnv('HALODESK_BUSINESS_SYNC_ENABLED','true');
   await directChannel();
   const sql=fixture.sql,id=fixture.business.id,site='https://studio-one.com/';
-  await sql`UPDATE businesses SET category='Makeup artist',timezone='America/Los_Angeles',
-    open_days='{1,2,3,4,5,6,7}',hours_verified=true,open_time='09:00',close_time='17:00' WHERE id=${id}`;
+  await sql`UPDATE businesses SET category='Makeup artist',hours_verified=false WHERE id=${id}`;
   const knowledge=[{url:site+'services',title:'Services',text:'Bridal Makeup includes hair styling and a trial consultation.'}];
   await sql`INSERT INTO business_sync_runs(business_id,source,website_url,status,published_at,knowledge)
     VALUES(${id},'website',${site},'published',now(),${JSON.stringify(knowledge)}::jsonb)`;
-  const calendar=async()=>(await (await channelAPI.GET(new Request('https://halodesk.test/api/owner/channels?slug='+fixture.business.slug))).json()).messengerCalendar;
-  const inquiry=async(id:string)=>{
-   await webhook.POST(signed(meta('messenger','111',id,'pwede bakong mag pa book bukas?')));
-   await runChannelWorker();
-  };
+  await webhook.POST(signed(meta('messenger','111','unfinished-booking','pwede bakong mag pa book bukas?')));
+  await runChannelWorker();
+  expect(sends().at(-1).message.text).toContain('Kailangan pang kumpirmahin');
+  expect(fixture.aiCalls).toBe(0);
   fixture.aiResponder=request=>{
    const context=JSON.parse(request.input[1].content);
-   expect(request.input[0].content).toContain('verified way to check times with this business');
-   expect(request.input[0].content).not.toContain('Mode: preview');
-   expect(context.evidence.some((fact:any)=>fact.text.includes('trial consultation'))).toBe(true);
+   const fact=context.evidence.find((item:any)=>item.text.includes('trial consultation'));
+   expect(fact).toBeDefined();
    expect(context.bookable_services).toEqual([]);
-   expect(request.tools.some((tool:any)=>tool.name==='get_available_slots'||tool.name==='create_appointment')).toBe(false);
-   return aiReply('Puwedeng mag-inquire sa studio para sa available na oras bukas.');
+   expect(request.tools.some((tool:any)=>tool.name==='create_appointment')).toBe(false);
+   return {status:'completed',output:[],output_text:JSON.stringify({parts:[
+    {text:'Bridal Makeup includes a trial consultation.',kind:'supported',evidence_ids:[fact.id]},
+   ]})};
   };
-  expect(await calendar()).toEqual({hours:true,service:false,staff:false});
-  await inquiry('no-bookable-service');
-  await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes) VALUES(${id},'Bridal Makeup',350,'USD',90)`;
-  await sql`INSERT INTO staff_members(business_id,name) VALUES(${id},'Test stylist')`;
-  expect(await calendar()).toEqual({hours:true,service:true,staff:false});
-  await inquiry('no-staff-hours');
-  expect(fixture.aiCalls).toBe(2);
-  expect(sends().map(send=>send.message.text)).toEqual(Array(2).fill('Puwedeng mag-inquire sa studio para sa available na oras bukas.'));
-  expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toHaveLength(0);
+  await webhook.POST(signed(meta('messenger','111','published-info','Does bridal makeup include a trial?')));
+  await runChannelWorker();
+  expect(sends().at(-1).message.text).toBe('Bridal Makeup includes a trial consultation.');
+  expect(fixture.aiCalls).toBe(1);
  });
- it('asks for the service, checks actual slots and confirms at most one booking in the original conversation',async()=>{
+ it('checks real openings, sends the matching samples and books only after Messenger confirmation',async()=>{
   await directChannel();
   const sql=fixture.sql,id=fixture.business.id,zone='America/Los_Angeles';
   const tomorrow=DateTime.now().setZone(zone).plus({days:1});
   await sql`UPDATE businesses SET category='Makeup artist',timezone=${zone},open_days='{1,2,3,4,5,6,7}',hours_verified=true,open_time='09:00',close_time='17:00' WHERE id=${id}`;
   await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes,price_note,duration_note)
-    VALUES(${id},'Bridal Makeup',NULL,NULL,120,'USD 350–600','90–120 minutes')`;
+    VALUES(${id},'Hairstyle/Updos',NULL,NULL,60,'USD 200–500','45–60 minutes'),
+          (${id},'Extended Bridal Package',500,'USD',180,'','')`;
   const [staff]=await sql`INSERT INTO staff_members(business_id,name) VALUES(${id},'Test stylist') RETURNING id`;
-  await sql`INSERT INTO staff_hours(business_id,staff_id,weekday,start_time,end_time) VALUES(${id},${staff.id},${tomorrow.weekday},'09:00','17:00')`;
-  const date=tomorrow.toISODate()!;
-  fixture.aiResponder=request=>{
-   expect(request.tools.some((tool:any)=>tool.name==='create_appointment')).toBe(true);
-   expect(request.input[0].content).toContain('Use the current calendar capability');
-   expect(request.input[0].content).not.toMatch(/Mode: preview|Preview has no live calendar/);
-   expect(JSON.parse(request.input[1].content).evidence.some((fact:{text:string})=>
-    fact.text.includes('USD 350–600') && fact.text.includes('90–120 minutes'))).toBe(true);
-   const input=request.input.at(-1);
-   if(input.type==='function_call_output'){
-    const availability=JSON.parse(input.output);
-    expect(availability.available_times).toContain('10:30');
-    return {status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Bridal Makeup is available at 10:30. What time would you prefer?',kind:'supported',evidence_ids:[availability.evidence_id]}]})};
-   }
-   if(input.content==='Bridal Makeup')return aiTool('get_available_slots',{service_name:'Bridal Makeup',date,staff_name:null});
-   return aiTool('create_appointment',{service_name:'Bridal Makeup',date,start_time:'10:30',
-    customer_name:'Test Guest',customer_phone:'+1 650 555 0100',customer_email:null,staff_name:null});
-  };
+  await sql`INSERT INTO staff_hours(business_id,staff_id,weekday,start_time,end_time) VALUES(${id},${staff.id},${tomorrow.weekday},'13:30','16:00')`;
+  const photo='https://static.wixstatic.com/media/demo_hair.jpg/v1/fill/w_49,h_62,q_80,enc_avif/demo_hair.jpg';
+  const draft={websiteKnowledge:[{title:'Wedding portfolio',url:'https://studio-one.com/events',text:'Reviewed work samples.',galleryPhotos:[
+   {url:'https://studio-one.com/other.jpg',alt:'Beauty makeup'}, {url:photo,alt:'Suzanne Hairstyle 0425'},
+  ]}]};
+  await sql`INSERT INTO import_jobs(business_id,owner_user_id,filename,status,draft,applied_at)
+    VALUES(${id},${fixture.owner.id},'Reviewed gallery','applied',${JSON.stringify(draft)}::jsonb,now())`;
+
   const message=async(mid:string,text:string,sender='444')=>{
    const response=await webhook.POST(signed(meta('messenger','111',mid,text,sender)));
    expect(response.status).toBe(200);await runChannelWorker();
   };
-  await message('ask-tomorrow-fil','Hi pwede bakong mag pa book bukas?','555');
-  expect(sends().at(-1).message.text).toBe('Anong service ang gusto mong i-book para bukas? Iche-check ko ang available na oras.');
-  await message('ask-tomorrow','can i schedule for tomorrow?');
-  expect(sends().at(-1).message.text).toContain('Which service');
-  expect(fixture.aiCalls).toBe(0);
-  await message('choose-service','Bridal Makeup');
-  expect(sends().at(-1).message.text).toContain('10:30');
-  await message('review-booking','10:30 for Test Guest, +1 650 555 0100');
+  await message('ask-tomorrow','pwede bakong mag pa book para bukas?');
+  expect(sends().at(-1).message.text).toContain('Anong service');
+  await message('available-services','ano ba mga services na available para bukas?');
+  expect(sends().at(-1).message.text).toContain('Hairstyle/Updos');
+  expect(sends().at(-1).message.text).not.toContain('Extended Bridal');
+  await message('choose-time','mag papa book sana ako ng hairstyle bukas 3pm');
+  expect(sends().at(-1).message.text).toMatch(/3:00 PM.*I-send ang pangalan/);
+  await message('hairstyle-photos','pwedeng makita ang mga samples nyo ng hairstyles?');
+  expect(sends().at(-2).message.attachment).toEqual({type:'image',payload:{
+   url:'https://static.wixstatic.com/media/demo_hair.jpg/v1/fit/w_720,h_900/file.jpg',
+  }});
+  expect(sends().at(-1).message.text).toBe('Oo, heto ang ilang sample ng work namin.');
+  await message('review-booking','Test Guest, +1 650 555 0100');
   const reviewMessage=sends().at(-1).message;
   expect(reviewMessage.text).toContain('phone ending 0100');
-  expect(reviewMessage.text).toContain('The business will confirm the final price.');
+  expect(reviewMessage.text).toContain('Kukumpirmahin ng business ang final na presyo.');
   expect(reviewMessage.text).not.toContain('+1 650 555 0100');
   expect(reviewMessage.quick_replies).toHaveLength(2);
   const [review]=await sql`SELECT id,status FROM messenger_booking_reviews WHERE business_id=${id}`;
   expect(review.status).toBe('pending');
   expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toHaveLength(0);
-  const calls=fixture.aiCalls;
   const code=review.id.slice(0,8);
   await message('different-sender','Confirm booking '+code,'555');
   expect(sends().at(-1).message.text).toContain('unavailable');
@@ -340,15 +326,78 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const confirmation=meta('messenger','111','quick-confirm','Confirm booking') as any;
   confirmation.entry[0].messaging[0].message.quick_reply={payload:reviewMessage.quick_replies[0].payload};
   await webhook.POST(signed(confirmation));await runChannelWorker();
-  expect(sends().at(-1)).toMatchObject({recipient:{id:'444'},message:{text:expect.stringContaining('appointment is confirmed')}});
+  expect(sends().at(-1)).toMatchObject({recipient:{id:'444'},message:{text:expect.stringContaining('Confirmed na ang appointment')}});
   const sendCount=sends().length;
   await webhook.POST(signed(confirmation));await runChannelWorker();
   expect(sends()).toHaveLength(sendCount);
   await message('typed-confirm','Confirm booking '+code);
-  expect(sends().at(-1).message.text).toContain('already confirmed');
+  expect(sends().at(-1).message.text).toContain('Confirmed na');
   expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toEqual([{id:review.id}]);
   expect((await sql`SELECT status,details FROM messenger_booking_reviews WHERE id=${review.id}`)[0]).toEqual({status:'confirmed',details:null});
-  expect(fixture.aiCalls).toBe(calls);
+  expect(fixture.aiCalls).toBe(0);
+ });
+ it('routes an explicit request to an available agent and delivers staff replies to the original Messenger sender',async()=>{
+  await directChannel();
+  const slug=fixture.business.slug, endpoint='/api/owner/live-chat', sql=fixture.sql;
+  const desk=(action:string,values:object={})=>liveDesk.POST(json(endpoint,{slug,action,...values}));
+  const message=async(mid:string,text:string,sender='444')=>{
+   await webhook.POST(signed(meta('messenger','111',mid,text,sender)));
+   await runChannelWorker();
+  };
+  await message('agent-offline','pwede bakong kumausap ng tunay na tao?','555');
+  expect(sends().at(-1)).toMatchObject({recipient:{id:'555'},message:{text:expect.stringContaining('Walang online na agent')}});
+  expect(await sql`SELECT status FROM live_chat_requests WHERE business_id=${fixture.business.id}`).toEqual([{status:'offline'}]);
+  await message('still-help','What are your store hours?','555');
+  expect(fixture.aiCalls).toBe(1);
+  expect((await desk('heartbeat',{available:true})).status).toBe(200);
+  await message('agent-online','no gusto ko sana makausap ang isang agents nyo');
+  expect(sends().at(-1)).toMatchObject({recipient:{id:'444'},message:{text:expect.stringContaining('Naipadala ko ang request mo')}});
+  const overview=await (await desk('heartbeat')).json();
+  const ticket=overview.alerts.find((item:any)=>item.status==='offered').id;
+  expect((await desk('accept',{ticket})).status).toBe(200);
+  const before=sends().length;
+  await message('for-staff','I’m looking for an order update.');
+  expect(sends()).toHaveLength(before);
+  const reply={ticket,reply_id:randomUUID(),content:'Hi, I’m here to help with your order.'};
+  expect(await (await desk('reply',reply)).json()).toEqual({ok:true,delivery:'queued'});
+  expect((await desk('reply',reply)).status).toBe(200);
+  await runChannelWorker();
+  expect(sends()).toHaveLength(before+1);
+  expect(sends().at(-1)).toMatchObject({recipient:{id:'444'},message:{text:reply.content}});
+  const thread=await (await liveDesk.GET(new Request('https://halodesk.test'+endpoint+'?slug='+slug+'&ticket='+ticket))).json();
+  expect(thread.ticket.channel).toBe('messenger');
+  expect(thread.messages.at(-1)).toMatchObject({role:'staff',delivery_status:'sent',content:reply.content});
+  const [session]=await sql`SELECT session_id FROM live_chat_requests WHERE id=${ticket}`;
+  await sql`UPDATE channel_conversations SET last_customer_message_at=now()-interval '25 hours' WHERE session_id=${session.session_id}`;
+  expect((await desk('reply',{...reply,reply_id:randomUUID()})).status).toBe(409);
+  expect(await sql`SELECT 1 FROM messages WHERE session_id=${session.session_id} AND role='staff'`).toHaveLength(1);
+  expect(fixture.aiCalls).toBe(1);
+ });
+ it('offers other real times for a full slot at a different kind of business',async()=>{
+  await directChannel();
+  const sql=fixture.sql,id=fixture.business.id,zone='Asia/Manila';
+  const date=DateTime.now().setZone(zone).plus({days:1});
+  await sql`UPDATE businesses SET category='Bicycle repair workshop',timezone=${zone},hours_verified=true,open_days='{1,2,3,4,5,6,7}' WHERE id=${id}`;
+  const [staff]=await sql`INSERT INTO staff_members(business_id,name) VALUES(${id},'Technician') RETURNING id`;
+  await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes) VALUES(${id},'Bike Tune-Up',900,'PHP',60)`;
+  await sql`INSERT INTO staff_hours(business_id,staff_id,weekday,start_time,end_time) VALUES(${id},${staff.id},${date.weekday},'09:00','17:00')`;
+  await sql`INSERT INTO staff_blocks(business_id,staff_id,starts_at,ends_at)
+    VALUES(${id},${staff.id},${date.set({hour:15,minute:0,second:0,millisecond:0}).toISO()},${date.set({hour:16,minute:0,second:0,millisecond:0}).toISO()})`;
+  await webhook.POST(signed(meta('messenger','111','blocked-slot','Can I book a Bike Tune-Up tomorrow at 3pm?')));
+  await runChannelWorker();
+  expect(sends().at(-1).message.text).toContain('3:00 PM is unavailable');
+  expect(sends().at(-1).message.text).toContain('4:00 PM');
+  expect(sends().at(-1).message.text).not.toContain('phone');
+  expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toHaveLength(0);
+  expect(fixture.aiCalls).toBe(0);
+ });
+ it('delivers a short fallback after a model failure without re-queueing the turn',async()=>{
+  await directChannel();fixture.aiError=true;
+  await enqueueMetaPayload(meta());await runChannelWorker();
+  expect(fixture.aiCalls).toBe(1);
+  expect(sends()).toHaveLength(1);
+  expect(sends()[0].message.text).toContain('Which service or detail');
+  expect((await fixture.sql`SELECT status,attempts FROM channel_incoming`)[0]).toEqual({status:'processed',attempts:1});
  });
  it('lets another thread get a reply while keeping sequential delivery within the slower thread',async()=>{
   await directChannel();
@@ -440,6 +489,10 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
  it('preserves the customer message when trial quota is exhausted and blocks sends after the 24-hour window',async()=>{
   await directChannel();await fixture.sql`INSERT INTO business_entitlements(business_id,plan,status,trial_ends_at) VALUES(${fixture.business.id},'free','trial',now()-interval '1 day')`;
   await enqueueMetaPayload(meta());await runChannelWorker();expect(fixture.aiCalls).toBe(0);const [event]=await fixture.sql`SELECT * FROM channel_incoming`;expect(event.status).toBe('failed');expect(await fixture.sql`SELECT 1 FROM messages WHERE business_id=${fixture.business.id} AND session_id=${event.session_id} AND role='user'`).toHaveLength(1);
+  await fixture.sql`UPDATE businesses SET category='Makeup artist' WHERE id=${fixture.business.id}`;
+  await enqueueMetaPayload(meta('messenger','111','expired-booking','Can I book for tomorrow?'));await runChannelWorker();
+  expect((await fixture.sql`SELECT status FROM channel_incoming WHERE external_message_id='expired-booking'`)[0].status).toBe('failed');
+  expect(await fixture.sql`SELECT 1 FROM messenger_booking_progress WHERE business_id=${fixture.business.id}`).toHaveLength(0);
   await fixture.sql`UPDATE channel_conversations SET last_customer_message_at=now()-interval '25 hours'`;
   await expect(queueChannelStaffReply(fixture.business.id,event.session_id,'Late reply')).rejects.toThrow('24-hour');expect(fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/messages'))).toHaveLength(0);
  });

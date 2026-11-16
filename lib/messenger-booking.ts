@@ -8,7 +8,7 @@ const actionPattern=/^(confirm|cancel) booking ([a-f0-9]{8})[.!]?$/i;
 const quickReplyPattern=/^halodesk:booking:(confirm|cancel):([a-f0-9]{8})$/;
 
 export function messengerBookingLanguage(text:string):Language {
-  return /\b(?:po|opo|boss|kamusta|kumusta|ako|gusto|bukas|kayo|pwede|puwede|paki|magkano|saan|patingin|larawan|litrato)\b/i.test(text)?'fil':'en';
+  return /\b(?:po|opo|boss|kamusta|kumusta|ako|gusto|bukas|kayo|(?:pwede|puwede)(?:ng)?|paki|magkano|saan|patingin|larawan|litrato|nyo|niyo|kumausap|anong|serbisyo)\b/i.test(text)?'fil':'en';
 }
 
 /** Only recognized payloads from the signed webhook become booking commands. */

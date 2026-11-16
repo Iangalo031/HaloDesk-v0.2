@@ -9,7 +9,8 @@ const sampleRequest=/^(?:do you have|(?:can|could|may) i (?:see|view)|(?:(?:can|
 const sampleCourtesy=/\b(?:any|some|mga|ba|kayo|kayong|po|please)\b/gi;
 const generalSampleScope=/ (?:ng services?(?: (?:nyo|niyo|ninyo))?|of (?:your )?(?:work|services?))$/i;
 const generalSampleSubject=/^(?:(?:work |makeup )?samples?(?: (?:photos?|pictures?|pics?|larawan|litrato))?|(?:your )?portfolio|your work)$/i;
-const bookingQuestion=/^(?:((?:can|could|may) i (?:book|schedule)(?: an appointment)?)|(?:pwede|puwede)(?: ba(?:ng|kong| kong| ako(?:ng)?)?| ako(?:ng)?) (?:mag(?: *pa)?[ -]*)?book)(?: (?:for )?(today|tomorrow|ngayon|bukas))?(?: po)?$/i;
+const photoRequest = /\b(?:samples?|photos?|pictures?|pics?|images?|larawan|litrato|portfolio)\b/i;
+const galleryWords = /\b(?:do|you|i|your|have|can|could|may|want|a|of|for|to|show|see|view|share|send|me|any|some|sample|samples|work|photos?|pictures?|pics?|images?|larawan|litrato|portfolio|ng|ang|mga|ba|ko|nyo|niyo|ninyo|kayo|meron|mayroon|(?:pwede|puwede)(?:ng)?|makita|patingin|paki\w*|pakita|please|po)\b/gi;
 
 function messengerQuestion(question:string) {
   return question.normalize('NFKC').replace(/\s+/g,' ').trim()
@@ -22,60 +23,81 @@ export function messengerGreeting(question:string):string|null {
   return messengerBookingLanguage(salutation)==='fil'?'Hi po! 👋 Anong maitutulong namin?':'Hi! 👋 How can we help you today?';
 }
 
-export function messengerSamples(question:string,galleries:GalleryCard[],pages:WebsiteKnowledgePage[]){
+function galleryTerms(value:string) {
+  return catalogKey(value).replace(/\b(?:hair styles?|hairstyles?|hairdos?|up\s?dos?|buhok)\b/g,'hairstyle')
+    .split(' ').filter(term=>term.length>2).map(term=>term.replace(/([a-z]{4,})s$/,'$1'));
+}
+
+export function messengerSampleRequest(question:string) {
   const clean=messengerQuestion(question);
-  // Retain subjects and other requests so a specific or compound question reaches the grounded reply.
-  const subject=clean.replace(sampleCourtesy,' ').replace(/\s+/g,' ').trim()
+  if(/\b(?:do not|don't|no need|ayoko|huwag|wag)\b/i.test(clean))return null;
+  const general=clean.replace(sampleCourtesy,' ').replace(/\s+/g,' ').trim()
     .replace(sampleRequest,'').replace(generalSampleScope,'');
-  if(!generalSampleSubject.test(subject))return null;
+  if(generalSampleSubject.test(general))return {terms:[] as string[]};
+  if(!photoRequest.test(clean) || /\b(?:book|booking|mag(?:\s*pa)*\s*book|schedule|price|magkano|cost|where|bakit|when|when's)\b/i.test(clean))return null;
+  const ask=/^(?:do you have|can |could |may |show |send |share |patingin|pakita|paki\w+|pwede|puwede|meron|mga |photos?\b|samples?\b|portfolio\b)/i;
+  if (!ask.test(clean)) return null;
+  const terms=galleryTerms(clean.replace(generalSampleScope,'').replace(galleryWords,' '));
+  if(!terms.length&&/\b(?:it|this|that|these|those|nito|niyan|nyan|iyan|ito)\b/i.test(clean))return null;
+  return {terms};
+}
+
+export function messengerSamples(question:string,galleries:GalleryCard[],pages:Pick<WebsiteKnowledgePage,'title'|'url'>[]){
+  const request=messengerSampleRequest(question);
+  if (!request) return null;
+  const clean=messengerQuestion(question);
   const fil=messengerBookingLanguage(clean)==='fil'||
     /^(?:may (?!i\b)|(?:mayroon|meron|pakita|pakipakita|pakitingin|mga)\b)/i.test(clean);
   const seen=new Set<string>();
-  const preview=normalizeGalleryCards(galleries.length>1?galleries.flatMap(gallery=>{
+  const matches=(label:string) => {
+    const terms=galleryTerms(label);
+    return request.terms.reduce((count,term)=>count+Number(terms.includes(term)),0);
+  };
+  const targeted=request.terms.length?galleries.map(gallery=>({
+    ...gallery,
+    photos:gallery.photos.map(photo=>({photo,score:matches(photo.alt??'')*2+matches(gallery.name)}))
+      .filter(item=>item.score>0).sort((a,b)=>b.score-a.score).map(item=>item.photo),
+  })).filter(gallery=>gallery.photos.length):galleries;
+  const preview=normalizeGalleryCards(targeted.length>1?targeted.flatMap(gallery=>{
     const photo=gallery.photos.find(item=>!seen.has(item.url)&&!seen.has(item.thumbnailUrl??item.url));
     if(!photo)return [];
     seen.add(photo.url);
     if(photo.thumbnailUrl)seen.add(photo.thumbnailUrl);
     return [{...gallery,photos:[photo]}];
-  }):galleries);
+  }):targeted);
   if(preview.length)return {text:fil?'Oo, heto ang ilang sample ng work namin.':'Yes! Here are a few examples of our work.',galleries:preview};
   const portfolio=pages.filter(page=>{
     try {
-      return websiteGalleryPage(page.title,new URL(page.url).pathname);
+      const path=new URL(page.url).pathname;
+      return websiteGalleryPage(page.title,path) && (!request.terms.length||matches(page.title+' '+path)>0);
     } catch {return false;}
   }).slice(0,3);
-  if(!portfolio.length)return null;
+  if(!portfolio.length)return {text:fil?'Wala akong nakitang matching na photo sa gallery. Anong style ang gusto mong makita?':'I couldn’t find a matching photo in the portfolio. What style would you like to see?',galleries:[]};
   const linkText=portfolio.map(page=>messageLink(page.title.split(/\s+\|\s+/)[0]||'Portfolio',page.url)).join('\n');
   return {text:(fil?'Makikita ang samples sa portfolio namin.':'You can see our work in these galleries.')+'\n\n'+linkText,galleries:[]};
 }
 
-/** Clarify a service for a simple request before using the calendar or the model. */
-export function messengerBookingStart(question:string,serviceNames:string[],history:{role:string;content:string}[]):string|null {
-  const clean=messengerQuestion(question),match=bookingQuestion.exec(clean);
-  if(!match)return null;
-  const recent=history.filter(turn=>turn.role==='user').slice(-4).map(turn=>' '+catalogKey(turn.content)+' ');
-  if(serviceNames.some(name=>recent.some(turn=>turn.includes(' '+catalogKey(name)+' '))))return null;
-  const day=match[2]?.toLowerCase(),fil=!match[1]||messengerBookingLanguage(clean)==='fil';
-  const tomorrow=day==='tomorrow'||day==='bukas',today=day==='today'||day==='ngayon';
-  if(fil)return 'Anong service ang gusto mong i-book'+(tomorrow?' para bukas':today?' ngayong araw':'')+'? Iche-check ko ang available na oras.';
-  return 'Which service would you like to book'+(tomorrow?' for tomorrow':today?' for today':'')+'? I can check the available times.';
+function messengerImageUrl(value:string) {
+  const url=new URL(value);
+  const wixAsset=url.hostname==='static.wixstatic.com'
+    ? /^\/media\/([a-z0-9_.~-]+\.(?:png|jpe?g))\/v1\/(?:fill|fit)\//i.exec(url.pathname)?.[1] : undefined;
+  const output = wixAsset?.toLowerCase().endsWith('.png') ? 'file.png' : 'file.jpg';
+  return wixAsset ? `https://static.wixstatic.com/media/${wixAsset}/v1/fit/w_720,h_900/${output}` : url.href;
 }
 
-export function messengerPhotoTemplate(content:string) {
+export function messengerPhotoAttachments(content:string) {
   const saved=splitMessageMedia(content);
   const photos=[
-    ...saved.galleries.flatMap(gallery=>gallery.photos.map(photo=>({title:photo.alt||gallery.name,link:gallery.url,
-      image:photo.thumbnailUrl??photo.url,button:'View gallery'}))),
+    ...saved.galleries.flatMap(gallery=>gallery.photos.map(photo=>({link:gallery.url,image:photo.thumbnailUrl??photo.url}))),
     ...saved.cards.flatMap(card=>{
       const image=productCardPhoto(card,false);
-      return image?[{title:card.name,link:card.url,image,button:'View product'}]:[];
+      return image?[{link:card.url,image}]:[];
     }),
   ];
   const unique=new Map<string,(typeof photos)[number]>();
-  for(const photo of photos)if(!unique.has(photo.image))unique.set(photo.image,photo);
-  const elements=[...unique.values()].slice(0,3).map(photo=>({
-    title:photo.title.slice(0,80),image_url:photo.image,
-    buttons:[{type:'web_url',title:photo.button,url:photo.link}],
-  }));
-  return elements.length?{attachment:{type:'template',payload:{template_type:'generic',image_aspect_ratio:'square',elements}}}:null;
+  for(const photo of photos){
+    const image=messengerImageUrl(photo.image);
+    if(!unique.has(image))unique.set(image,{...photo,image});
+  }
+  return [...unique.values()].slice(0,3).map(photo=>({link:photo.link,attachment:{type:'image',payload:{url:photo.image}}}));
 }

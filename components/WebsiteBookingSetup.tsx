@@ -21,10 +21,11 @@ export default function WebsiteBookingSetup({initial, calendar, services, prefer
   calendar: BookingCalendarStatus;
   services: ImportDraft['services'];
   preferredService?: string;
-  onEnabled: (name: string) => void;
+  onEnabled: (names: string[]) => void;
   refreshing: boolean;
 }) {
   const [serviceName, setServiceName] = useState(preferredService);
+  const [enableTogether,setEnableTogether] = useState(!preferredService);
   const [durationChoice, setDurationChoice] = useState<{name: string; minutes: string}>();
   const [hours, setHours] = useState({open_time: initial.open_time, close_time: initial.close_time, open_days: initial.open_days, timezone: ''});
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
@@ -38,6 +39,11 @@ export default function WebsiteBookingSetup({initial, calendar, services, prefer
   const solo = calendar.staff_names.length <= 1 && !calendar.staff_scheduled;
   const blockedByTeam = !calendar.staff && !solo && (calendar.hours || !calendar.staff_scheduled);
   const confirmHours = !calendar.hours && !blockedByTeam;
+  const ready=services.flatMap(item=>{
+    const minutes=suggestedBookingDuration(item);
+    return minutes ? [{item,minutes}] : [];
+  });
+  const batch=ready.length>1&&enableTogether;
 
   async function enableBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,15 +51,17 @@ export default function WebsiteBookingSetup({initial, calendar, services, prefer
     setSaving(true);
     setError('');
     try {
+      const selected=batch?ready:[{item:service,minutes:Number(duration)}];
+      const values=selected.map(({item,minutes})=>({service_name:item.name,review_key:websiteServiceReviewKey(item),duration_minutes:minutes}));
       const response = await fetch('/api/owner/booking-setup', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({slug: initial.slug, revision: initial.revision ?? 0,
-          service_name: service.name, review_key: websiteServiceReviewKey(service), duration_minutes: Number(duration),
+          ...(batch?{services:values}:values[0]),
           ...(confirmHours ? {hours} : {})}),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not enable booking.');
-      onEnabled(service.name);
+      onEnabled(selected.map(({item})=>item.name));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not enable booking.');
     } finally {
@@ -63,6 +71,15 @@ export default function WebsiteBookingSetup({initial, calendar, services, prefer
 
   return <form onSubmit={enableBooking}>
     <fieldset className={styles.bookingFields} disabled={saving || refreshing}>
+      {ready.length>1&&<label className={styles.check}><input type="checkbox" checked={enableTogether}
+        onChange={event=>{setEnableTogether(event.target.checked);setError('');}}/> Review {ready.length} services together</label>}
+      {batch ? <div className={styles.bookingIntro}>
+        <h3>Ready for booking setup</h3>
+        <ul className={styles.batchServices}>{ready.map(({item,minutes})=><li key={item.name}>
+          <strong>{item.name}</strong><span>{minutes} min reserved · {servicePriceLabel(websiteServicePrice(item))}</span>
+        </li>)}</ul>
+        {ready.length<services.length&&<p className={styles.bookingHelp}>{services.length-ready.length} other {services.length-ready.length===1?'service needs':'services need'} a booking length. You can review those individually.</p>}
+      </div> : <>
       <div className={styles.bookingIntro}>
         <span className={styles.sourceTag}>From your website</span>
         {services.length > 1 ? <label>Service to book
@@ -88,6 +105,7 @@ export default function WebsiteBookingSetup({initial, calendar, services, prefer
           ? `${suggested} minutes suggested from your website. Change it if you need more or less time.`
           : 'How much time should your calendar hold for one customer?'}</p>
       </div>
+      </>}
 
       {confirmHours && <div className={styles.bookingAvailability}>
         <h3>When can you take appointments?</h3>
@@ -122,7 +140,7 @@ export default function WebsiteBookingSetup({initial, calendar, services, prefer
           {(error || confirmHours) && !solo && <a href={`/owner/${initial.slug}/staff`}>Team schedules</a>}
           {error && calendar.hours && <a href={`/owner/${initial.slug}/settings#hours`}>Business hours</a>}
           {confirmHours && !hours.open_days.length && <p className={styles.bookingHelp}>Choose at least one booking day.</p>}
-          <button type="submit" className="btn" disabled={confirmHours && !hours.open_days.length}>{saving || refreshing ? 'Saving…' : 'Enable booking'}</button>
+          <button type="submit" className="btn" disabled={confirmHours && !hours.open_days.length}>{saving || refreshing ? 'Saving…' : batch?`Enable ${ready.length} services`:'Enable booking'}</button>
         </div>}
     </fieldset>
   </form>;

@@ -57,7 +57,7 @@ import syncFunction from '../../netlify/functions/business-sync';
 import {readBrainSummary,readBrainCatalog} from '@/lib/business-brain';
 import {GET as ownerCatalog} from '@/app/api/owner/catalog/route';
 import {conversationGalleries} from '@/lib/conversation-answer';
-import {messengerPhotoTemplate,messengerSamples} from '@/lib/messenger-replies';
+import {messengerPhotoAttachments,messengerSamples} from '@/lib/messenger-replies';
 import {storeMessageMedia} from '@/lib/product-media';
 
 const host='https://studio-one.com', productUrl=host+'/products/legacy-code';
@@ -267,14 +267,13 @@ describe('owner business data sync',()=>{
     const pages=data?.knowledge??[];
     expect(pages.find(page=>page.url===host+'/services')?.text).toContain('Bridal makeup includes a consultation');
     const reply=messengerSamples('Do you have samples?',conversationGalleries(pages),pages)!;
-    const media=messengerPhotoTemplate(storeMessageMedia(reply.text,{gallery_cards:reply.galleries}));
-    const elements=media?.attachment.payload.elements??[];
+    const elements=messengerPhotoAttachments(storeMessageMedia(reply.text,{gallery_cards:reply.galleries}));
     expect(elements).toHaveLength(3);
-    expect(elements.find(element=>element.buttons[0].url===host+'/creative')?.image_url).toBe(host+'/media/creative-2.jpg');
-    expect(new Set(elements.map(element=>element.image_url)).size).toBe(3);
+    expect(elements.find(element=>element.link===host+'/creative')?.attachment.payload.url).toBe(host+'/media/creative-2.jpg');
+    expect(new Set(elements.map(element=>element.attachment.payload.url)).size).toBe(3);
     for(const element of elements){
-      expect(published.published.galleries.find(gallery=>gallery.url===element.buttons[0].url)?.photos.map(photo=>photo.url))
-        .toContain(element.image_url);
+      expect(published.published.galleries.find(gallery=>gallery.url===element.link)?.photos.map(photo=>photo.url))
+        .toContain(element.attachment.payload.url);
     }
     expect(fixture.calls.some(url=>url.includes('/media/'))).toBe(false);
     expect(fixture.vision).toHaveLength(0);

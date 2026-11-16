@@ -9,7 +9,7 @@ import {splitMessageMedia} from './product-media';
 import {RequestError} from './request-security';
 import {messengerStockConsent} from './stock-alerts';
 import {messengerBookingButtons} from './messenger-booking';
-import {messengerPhotoTemplate} from './messenger-replies';
+import {messengerPhotoAttachments} from './messenger-replies';
 
 export async function dispatchChannelWorker(){
  if(!channelReadiness().configured)return;
@@ -127,27 +127,34 @@ async function sendOutgoing(item:any){
   ?messengerBookingButtons(target.review_id,target.review_language==='fil'?'fil':'en'):null;
  const channelEnvelope={recipient,...(messenger?{messaging_type:'RESPONSE'}:{})};
  const stored=String(target.stored_content);
- const media=messenger&&target.role==='assistant'?messengerPhotoTemplate(stored):null;
- const galleryFirst=!!media&&!buttons&&splitMessageMedia(stored).galleries.length>0;
+ const photos=messenger&&target.role==='assistant'?messengerPhotoAttachments(stored):[];
  const replyWindowOpen=()=>new Date(target.last_customer_message_at).getTime()>Date.now()-86400000&&new Date(target.expires_at)>new Date();
- let galleryOutcome:MetaSendResult|undefined;
+ let photoOutcome:MetaSendResult|undefined;
+ let deliveredLinks:ReadonlySet<string>|undefined;
  let content=String(item.content);
- if(media&&galleryFirst&&replyWindowOpen()){
+ if(photos.length&&replyWindowOpen()){
   await sql`UPDATE channel_outgoing SET media_status='sending' WHERE id=${item.id} AND status='sending'`;
-  galleryOutcome=await postChannelMessage(url,token,{...channelEnvelope,message:media});
-  const photoMessageId=galleryOutcome.status==='sent'?galleryOutcome.id:null;
-  await sql`UPDATE channel_outgoing SET media_status=${galleryOutcome.status},provider_message_id=${photoMessageId}
+  const sendImages=(images:typeof photos)=>postChannelMessage(url,token,{...channelEnvelope,message:images.length===1
+    ? {attachment:images[0].attachment} : {attachments:images.map(image=>image.attachment)}});
+  let attempted=photos;
+  photoOutcome=await sendImages(attempted);
+  if(photoOutcome.status==='failed'&&photoOutcome.code===100&&attempted.length>1&&replyWindowOpen()){
+   attempted=photos.slice(0,1);
+   photoOutcome=await sendImages(attempted);
+  }
+  const photoMessageId=photoOutcome.status==='sent'?photoOutcome.id:null;
+  await sql`UPDATE channel_outgoing SET media_status=${photoOutcome.status},provider_message_id=${photoMessageId}
     WHERE id=${item.id} AND status='sending'`;
   if(photoMessageId){
-   const delivered=new Set(media.attachment.payload.elements.flatMap(element=>element.buttons.map(button=>button.url)));
-   content=channelText(stored,'messenger',delivered);
+   deliveredLinks=new Set(attempted.map(image=>image.link));
+   content=channelText(stored,'messenger',deliveredLinks);
   }
  }
  const text={text:content};
  const payload=target.provider==='whatsapp'?{messaging_product:'whatsapp',recipient_type:'individual',to:target.sender_id,type:'text',text:{body:item.content}}:
   {...channelEnvelope,message:buttons?{...text,quick_replies:buttons}:text};
  let result:MetaSendResult;
- if(!content&&galleryOutcome?.status==='sent')result=galleryOutcome;
+ if(!content&&photoOutcome?.status==='sent'&&!buttons)result=photoOutcome;
  else if(!replyWindowOpen())result={status:'failed',error:'The channel reply window or access expired.'};
  else result=await postChannelMessage(url,token,payload);
  if(buttons&&result.status==='failed'&&result.code===100)result=await postChannelMessage(url,token,{...channelEnvelope,message:text});
@@ -155,17 +162,9 @@ async function sendOutgoing(item:any){
   await sql`UPDATE channel_outgoing SET status=${result.status},error=${result.error} WHERE id=${item.id}`;
   return;
  }
- const mediaStatus=galleryOutcome?.status??(media&&!galleryFirst?'sending':null);
- await sql`UPDATE channel_outgoing SET status='sent',provider_message_id=${result.id},sent_at=now(),error='',media_status=${mediaStatus} WHERE id=${item.id}`;
+ await sql`UPDATE channel_outgoing SET status='sent',provider_message_id=${result.id},sent_at=now(),error='',media_status=${photoOutcome?.status??null} WHERE id=${item.id}`;
  if(messenger)console.info('[HaloDesk Messenger timing]',{stage:'delivery',reference:target.channel_event_id??item.id,
   sendQueueMs:Math.max(0,started-new Date(item.created_at).getTime()),sendMs:Date.now()-started});
- if(media&&!galleryFirst){
-  // Link fallback already reached the customer. Record the optional media's
-  // separate outcome so a template error never causes a duplicate text.
-  const outcome=replyWindowOpen()
-    ?await postChannelMessage(url,token,{...channelEnvelope,message:media}):{status:'failed'};
-  await sql`UPDATE channel_outgoing SET media_status=${outcome.status} WHERE id=${item.id} AND media_status='sending'`;
- }
 }
 
 export async function runChannelWorker(){
@@ -183,7 +182,9 @@ export async function runChannelWorker(){
  const notifications:Promise<void>[]=[];
  try{
   if(slot===1){
-   await sql`WITH expired_alerts AS (
+   await sql`WITH expired_progress AS (
+     DELETE FROM messenger_booking_progress WHERE expires_at<=now()
+    ), expired_alerts AS (
      DELETE FROM stock_messenger_offers WHERE expires_at<=now()
     ), expired_reviews AS (
      DELETE FROM messenger_booking_reviews WHERE expires_at<=now()

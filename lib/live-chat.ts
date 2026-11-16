@@ -74,11 +74,14 @@ export async function recordPresence(access: LiveChatAccess, available: boolean 
 export async function listLiveChats(access: LiveChatAccess) {
   return db()`
     SELECT r.id, r.session_id, r.status, r.agent_id = ${access.user.id}::uuid AS mine,
-      u.display_name AS agent_name, r.created_at
+      u.display_name AS agent_name, r.created_at, channel.provider AS channel
     FROM live_chat_requests r LEFT JOIN owner_users u ON u.id = r.agent_id
+    LEFT JOIN channel_conversations v USING (business_id, session_id)
+    LEFT JOIN business_channels channel ON channel.id=v.channel_id AND channel.business_id=v.business_id
     WHERE r.business_id = ${access.business.id}
       AND (r.agent_id = ${access.user.id} OR ${access.role === 'owner'})
-      AND (r.status IN ('waiting', 'offered', 'active') OR (r.status = 'closed' AND r.agent_id IS NOT NULL))
+      AND (r.status IN ('waiting', 'offered', 'active') OR (r.status = 'closed' AND r.agent_id IS NOT NULL)
+        OR (${access.role === 'owner'} AND channel.provider IS NOT NULL AND r.status IN ('offline','timed_out')))
     ORDER BY CASE r.status WHEN 'offered' THEN 0 WHEN 'waiting' THEN 1 WHEN 'active' THEN 2 ELSE 3 END,
       r.created_at DESC LIMIT 60
   `;
@@ -89,8 +92,10 @@ export async function liveChatThread(access: LiveChatAccess, id: string) {
   const sql = db();
   const [ticket] = await sql`
     SELECT r.id, r.session_id, r.status, r.agent_id = ${access.user.id}::uuid AS mine,
-      u.display_name AS agent_name, r.created_at
+      u.display_name AS agent_name, r.created_at, channel.provider AS channel
     FROM live_chat_requests r LEFT JOIN owner_users u ON u.id = r.agent_id
+    LEFT JOIN channel_conversations v USING (business_id, session_id)
+    LEFT JOIN business_channels channel ON channel.id=v.channel_id AND channel.business_id=v.business_id
     WHERE r.business_id = ${access.business.id} AND r.id = ${id} AND (
       ${access.role === 'owner'} OR (r.agent_id = ${access.user.id} AND r.status IN ('offered', 'active', 'closed'))
     )

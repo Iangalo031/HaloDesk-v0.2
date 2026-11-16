@@ -10,7 +10,10 @@ import LiveChatTeam from './LiveChatTeam';
 import {useLiveChatOverview} from './LiveChatProvider';
 import styles from './live-chat.module.css';
 
-type Message = {id: string; role: 'user' | 'assistant' | 'staff'; content: string} & MessageMedia;
+type Message = {id: string; role: 'user' | 'assistant' | 'staff'; content: string; delivery_status?:string; delivery_error?:string} & MessageMedia;
+const channelNames={messenger:'Messenger',instagram:'Instagram',whatsapp:'WhatsApp'};
+const deliveryLabels:Record<string,string>={queued:'Queued for delivery',sending:'Sending',sent:'Accepted by Meta',
+  failed:'Delivery failed',delivery_unknown:'Delivery unconfirmed'};
 
 const labels: Partial<Record<LiveChatStatus, string>> = {
   waiting: 'Waiting for an agent', offered: 'Awaiting acceptance', active: 'In Live Chat',
@@ -150,7 +153,7 @@ export default function LiveChatDesk({slug, selected, owner}: {slug: string; sel
         {tickets.length ? tickets.map(ticket => <Link key={ticket.id} href={base + '?ticket=' + ticket.id}
           aria-current={ticket.id === selected ? 'page' : undefined}>
           <strong>{labels[ticket.status] ?? 'Live Chat'}</strong>
-          <small>{ticket.mine ? 'Assigned to you' : ticket.agent_name ?? 'Awaiting assignment'}</small>
+          <small>{ticket.channel?channelNames[ticket.channel]:'Website'} · {ticket.mine ? 'Assigned to you' : ticket.agent_name ?? 'Unassigned'}</small>
           <time dateTime={ticket.created_at}>{new Date(ticket.created_at).toLocaleString()}</time>
         </Link>) : <div className={styles.panel}><p>Requests from customers who ask to speak with a person will appear here.</p></div>}
       </aside>
@@ -159,6 +162,8 @@ export default function LiveChatDesk({slug, selected, owner}: {slug: string; sel
           <h2>{labels[current.ticket.status] ?? 'Conversation'}</h2>
           <p>{current.ticket.mine ? 'Assigned to you' : current.ticket.agent_name ?? 'Awaiting assignment'}</p>
           <div className={styles.requestActions}>
+            {owner && current.ticket.channel && ['offline','timed_out'].includes(current.ticket.status) &&
+              <Link className="table-link" href={`/owner/${slug}/conversations/${current.ticket.session_id}`}>Open channel conversation →</Link>}
             {current.ticket.mine && current.ticket.status === 'offered' && <>
               <button className="btn" type="button" disabled={busy} onClick={() => void action('accept')}>Accept chat</button>
               <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => void action('decline')}>Decline</button>
@@ -174,6 +179,9 @@ export default function LiveChatDesk({slug, selected, owner}: {slug: string; sel
               {message.role === 'assistant'
                 ? <AssistantMessage content={message.content} products={message.product_cards} galleries={message.gallery_cards}/>
                 : <p>{message.content}</p>}
+              {message.role==='staff'&&message.delivery_status&&<small>
+                {deliveryLabels[message.delivery_status]??message.delivery_status}{message.delivery_error?' · '+message.delivery_error:''}
+              </small>}
             </article>) : <p>The customer requested a live agent.</p>}
           </div>
           {current.ticket.mine && current.ticket.status === 'active' && <form className={styles.reply} onSubmit={send}>

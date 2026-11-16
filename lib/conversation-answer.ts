@@ -146,10 +146,17 @@ function supportedNumbers(text:string,support:string){
  const allowed=new Set(numericTokens(support));
  return numericTokens(withoutPhones).every(n=>allowed.has(n));
 }
+function withoutNamedPhotos(text:string,names:string[]){
+ for(const name of names.filter(name=>/\p{L}/u.test(name)&&/\d/.test(name))){
+  const escaped=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  text=text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`,'giu'),'');
+ }
+ return text;
+}
 type ConversationReply = {reply: string; links: {label: string; url: string}[]} & MessageMedia;
 
 const photoWords=/\b(?:photos?|pictures?|pics?|images?|larawan|litrato)\b/iu;
-const filipinoWords=/\b(?:ano|anong|gusto|magkano|ilan|ilang|kulay|puti|itim|mayroon|kayo|nyo|ninyo|mga|pwede|puwede|po|patingin|kong|walang|larawan|litrato)\b/iu;
+const filipinoWords=/\b(?:ano|anong|gusto|magkano|ilan|ilang|kulay|puti|itim|mayroon|kayo|nyo|ninyo|mga|(?:pwede|puwede)(?:ng)?|po|patingin|kong|walang|larawan|litrato|bukas)\b/iu;
 const productCardAction=/\s*(?:[—–,:;-]\s*)?\b(?:(?:you can|please|puwede mong|pwede mong)\s+)?(?:i[- ]?)?(?:tap|click|pindutin|buksan)\s+(?:on\s+)?(?:(?:the|this|ang|yung|itong)\s+)?product\s+cards?\b[^.!?\n]*[.!?]?/giu;
 
 function citedCatalogProduct(source:Evidence,catalog:PreviewProduct[]) {
@@ -200,7 +207,12 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
    if(!links.has(url)||product)links.set(url,{label:source.label||'Source',url,product});
    if(/^G\d+$/.test(source.id))galleryRefs.add(source.id);
   }catch{}}
-  if(p.kind==='supported'&&!supportedNumbers(withoutListOrdinals(text),support)){
+  const photoNames=(sources as Evidence[]).flatMap(source=>{
+   if(!/^G\d+$/.test(source.id))return [];
+   const gallery=galleries[Number(source.id.slice(1))];
+   return gallery&&gallery.url===source.url ? [gallery.name,...gallery.photos.map(photo=>photo.alt??'')] : [];
+  });
+  if(p.kind==='supported'&&!supportedNumbers(withoutNamedPhotos(withoutListOrdinals(text),photoNames),support)){
    omittedNumbers=true;
    // Keep the independently reviewed service names. Drop the whole statement
    // so a missing number never changes a price, range, or its conditions.
@@ -275,10 +287,15 @@ export function renderConversation(raw:unknown,evidence:Evidence[],catalog:Previ
   const written=` ${catalogKey(texts.join(' '))} `;
   const names=[...serviceNames].filter(name=>!written.includes(` ${catalogKey(name)} `)).slice(0,6);
   if(names.length)texts.unshift((fil?'Heto ang mga serbisyong nakalista.':'Here are the listed services.')+'\n\n'+names.map(name=>'- '+name).join('\n'));
-  texts.push(fil?'Hindi ko makumpirma ang numerong iyon mula sa na-review na impormasyon.':'I couldn’t verify that numerical detail from the reviewed information.');
+  if(!question||/\b(?:how (?:much|many|long|old)|price|prices|cost|magkano|ilan|ilang|bayad|halaga|sukat|measurements?|count|total|quantity|fees?)\b/i.test(question)){
+   texts.push(fil?'Hindi ko makumpirma ang numerong iyon mula sa na-review na impormasyon.':'I couldn’t verify that numerical detail from the reviewed information.');
+  }
  }
  const orderedLinks=[...links.values()].filter(link=>!inlined.has(link.url)).sort((a,b)=>Number(b.product)-Number(a.product)).slice(0,4);
- const reply=texts.join('\n\n')||(galleryCards.length?'Here are some reviewed work samples.':orderedLinks.length?'You can open the reviewed pages below.':'I don’t have a reviewed link to share for that.');
+ const reply=texts.join('\n\n')||(galleryCards.length
+  ?(filipinoWords.test(question)?'Heto ang ilang sample ng work namin.':'Here are a few examples of our work.')
+  :omittedNumbers&&question?(filipinoWords.test(question)?'Anong partikular na detalye ang gusto mong malaman?':'Which detail would you like me to check?')
+  :orderedLinks.length?'You can open the reviewed pages below.':'I don’t have a reviewed link to share for that.');
  if(reply.length>6000)throw new RequestError('The AI reply was too long. Please try again.',502,'INVALID_AI_REPLY');
  const cards=normalizeProductCards(selectedCards);
  return {reply,links:orderedLinks.map(({label,url})=>({label,url})),...(cards.some(card=>card.photo)?{product_cards:cards}:{}),

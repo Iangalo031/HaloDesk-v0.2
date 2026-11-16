@@ -91,6 +91,9 @@
 .actionLink:hover { text-decoration: underline; }
 .bookingFields { border: 0; display: grid; gap: 16px; margin: 0; min-width: 0; padding: 0; }
 .bookingFields h3 { color: var(--ink); font-size: 17px; margin: 0; }
+.batchServices { display: grid; gap: 9px; list-style: none; margin: 0; padding: 0; }
+.batchServices li { display: grid; gap: 3px; }
+.batchServices span { color: #625c76; font-size: 13px; }
 .bookingIntro { background: #f8f6ff; border: 1px solid #e9e2f9; border-radius: 14px; display: grid; gap: 10px; padding: 16px; }
 .sourceTag { color: #5b46b8; font-size: 12px; font-weight: 700; }
 .sourceDetails { display: grid; gap: 12px; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); margin: 0; }

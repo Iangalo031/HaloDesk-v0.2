@@ -1,5 +1,5 @@
 import {customerLiveChat} from './live-chat';
-import {isAgentRequest} from './live-chat-model';
+import {channelHandoffReply,isAgentRequest} from './live-chat-model';
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import {randomUUID} from 'node:crypto';
@@ -12,7 +12,7 @@ import {apiError} from '@/lib/api-errors';
 import {messageLink,messageForConversation} from '@/lib/chat-message';
 import {storeMessageMedia,splitMessageMedia} from '@/lib/product-media';
 import type {PreviewProduct} from '@/lib/preview-catalog';
-import {readSyncedBusinessData} from '@/lib/business-sync';
+import {readPublishedGalleryPages,readSyncedBusinessData} from '@/lib/business-sync';
 import {attachCatalogGalleries} from '@/lib/catalog-gallery-server';
 import {productMediaIntegrity} from '@/lib/product-media-integrity';
 
@@ -27,7 +27,8 @@ import { modelForTier } from '@/lib/ai-model';
 import {stockAlertsAvailable,stockAlertTool,stockAlertPolicy,offerStockAlert,saveMessengerStockOffer,type PendingStockAlert} from '@/lib/stock-alerts';
 import { notifyFirstConversation } from '@/lib/owner-notifications';
 import {handleMessengerBookingCommand,messengerBookingLanguage,messengerBookingReviewText,messengerReviewDetails,type MessengerBookingReview} from '@/lib/messenger-booking';
-import {messengerBookingStart,messengerGreeting,messengerSamples} from '@/lib/messenger-replies';
+import {messengerGreeting,messengerSampleRequest,messengerSamples} from '@/lib/messenger-replies';
+import {messengerBookingRequest,messengerBookingTurn,type BookingProgress} from '@/lib/messenger-booking-flow';
 
 const maxMessage = 1600;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -39,7 +40,7 @@ const bookingTools: OpenAI.Responses.Tool[] = [
 
 export type ChannelChatContext={eventId:string;source:string;provider?:'messenger'|'instagram'|'whatsapp';trackNotification?:(task:Promise<void>)=>void};
 
-async function saveChannelAnswer(business:NonNullable<Awaited<ReturnType<typeof findBusiness>>>,session:string,eventId:string,content:string,review?:MessengerBookingReview){
+async function saveChannelAnswer(business:NonNullable<Awaited<ReturnType<typeof findBusiness>>>,session:string,eventId:string,content:string,review?:MessengerBookingReview,progress?:BookingProgress|null){
   const rows=await db()`WITH current_business AS (
     SELECT b.id FROM businesses b JOIN channel_incoming i ON i.business_id=b.id
     JOIN business_channels c ON c.id=i.channel_id AND c.business_id=b.id
@@ -60,6 +61,15 @@ async function saveChannelAnswer(business:NonNullable<Awaited<ReturnType<typeof 
     FROM saved WHERE ${Boolean(review)}
     ON CONFLICT(business_id,session_id) DO UPDATE SET id=excluded.id,offer_event_id=excluded.offer_event_id,
       brain_revision=excluded.brain_revision,language=excluded.language,details=excluded.details,status='pending',expires_at=excluded.expires_at
+  ), progress AS (
+    INSERT INTO messenger_booking_progress(business_id,session_id,brain_revision,details)
+    SELECT business_id,session_id,${business.brain_revision??0}::int,${progress?JSON.stringify(progress):null}::jsonb
+    FROM saved WHERE ${!!progress}
+    ON CONFLICT(business_id,session_id) DO UPDATE SET brain_revision=excluded.brain_revision,
+      details=excluded.details,expires_at=excluded.expires_at
+  ), cleared AS (
+    DELETE FROM messenger_booking_progress p USING saved
+    WHERE p.business_id=saved.business_id AND p.session_id=saved.session_id AND ${progress===null||!!review}
   ) SELECT id FROM saved`;
   if(!rows.length)throw new RequestError('Conversation access or business information changed. Send a new message.',409);
 }
@@ -100,20 +110,35 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       if(cached.length){const saved=splitMessageMedia(String(cached[0].content));return NextResponse.json({reply:saved.text,product_cards:saved.cards,gallery_cards:saved.galleries,mode:'ai'});}
     }
     const saveUser=()=>channel?sql`INSERT INTO messages(business_id,session_id,role,content,channel_event_id) VALUES(${business.id},${session},'user',${message},${channel.eventId}) ON CONFLICT(business_id,session_id,channel_event_id,role) WHERE channel_event_id IS NOT NULL DO NOTHING`:sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${business.id},${session},'user',${message})`;
+    async function requireConversationAllowance(){
+      if(!await reserveConversation(business!,session))throw new RequestError('AI conversation allowance reached or trial expired. Staff inbox remains available.',429);
+    }
     async function notifyConversation(){
       const task=notifyFirstConversation(business!,session).catch(error=>{console.error('New chat alert failed',error);});
       if(channel?.trackNotification)channel.trackNotification(task);
       else await task;
     }
-    const controls=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
-    const routedToStaff = controls[0]?.mode === 'human' &&
-      (channel || await customerLiveChat(business.id, session, 'status') === 'active');
+    const messenger=channel?.provider==='messenger',profile=profileForCategory(business.category);
+    const [control]=await sql`SELECT (SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}) AS mode,
+      EXISTS(SELECT 1 FROM live_chat_requests WHERE business_id=${business.id} AND session_id=${session} AND status='active') AS managed`;
+    const routedToStaff = control.mode === 'human' &&
+      (channel && !control.managed || await customerLiveChat(business.id, session, 'status') === 'active');
     if (routedToStaff) {
       await saveUser();
       await notifyConversation();
       return NextResponse.json({reply:null,mode:'human',notice:'Your message has been delivered to staff. They can reply here.'});
     }
-    const messenger=channel?.provider==='messenger';
+    if (!body.booking_confirmation && isAgentRequest(message)) {
+      await saveUser();
+      const status = await customerLiveChat(business.id, session, 'request');
+      if (channel && status !== 'active') {
+        const reply=channelHandoffReply(status,messengerBookingLanguage(message)==='fil');
+        await saveChannelAnswer(business,session,channel.eventId,reply);
+        return NextResponse.json({reply,mode:'ai',live_chat_status:status},{headers:{'Cache-Control':'no-store'}});
+      }
+      return NextResponse.json({reply:null,mode:status==='active'?'human':'ai',live_chat_status:status},{headers:{'Cache-Control':'no-store'}});
+    }
+    let bookingServices:Awaited<ReturnType<typeof getServices>>|undefined;
     if(messenger){
       const direct=messengerGreeting(message)??await handleMessengerBookingCommand(business,session,message,channel.trackNotification);
       if(direct){
@@ -122,13 +147,33 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
         await notifyConversation();
         return NextResponse.json({reply:direct,mode:'ai'},{headers:{'Cache-Control':'no-store'}});
       }
-    }
-    if (!channel && !body.booking_confirmation && isAgentRequest(message)) {
-      const status = await customerLiveChat(business.id, session, 'request');
-      await saveUser();
-      return NextResponse.json({reply: null, mode: status === 'active' ? 'human' : 'ai', live_chat_status: status}, {
-        headers: {'Cache-Control': 'no-store'},
-      });
+      if(profile!=='clinic'){
+        if(profile!=='retail'&&messengerSampleRequest(message)){
+          const pages=await readPublishedGalleryPages(business.id);
+          const samples=messengerSamples(message,conversationGalleries(pages),pages);
+          if(samples){
+            await requireConversationAllowance();
+            await saveUser();
+            const media={gallery_cards:samples.galleries};
+            await saveChannelAnswer(business,session,channel.eventId,storeMessageMedia(samples.text,media));
+            await notifyConversation();
+            return NextResponse.json({reply:samples.text,...media,mode:'ai'},{headers:{'Cache-Control':'no-store'}});
+          }
+        }
+        const [progress]=await sql`SELECT details FROM messenger_booking_progress WHERE business_id=${business.id} AND session_id=${session}
+          AND brain_revision=${business.brain_revision??0} AND expires_at>now()`;
+        if(progress || messengerBookingRequest(message)){
+          bookingServices=await getServices(business.id);
+          const turn=await messengerBookingTurn(business,message,bookingServices,progress?.details??null);
+          if(turn){
+            await requireConversationAllowance();
+            await saveUser();
+            await saveChannelAnswer(business,session,channel.eventId,turn.text,turn.review,turn.progress);
+            await notifyConversation();
+            return NextResponse.json({reply:turn.text,mode:'ai'},{headers:{'Cache-Control':'no-store'}});
+          }
+        }
+      }
     }
     if(!channel&&typeof body.booking_confirmation==='string'){
       const values=await confirmedBooking(body.booking_confirmation,business.id,session);
@@ -151,7 +196,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       return NextResponse.json(result,{headers:{'Cache-Control':'no-store'}});
     }
     if(!process.env.OPENAI_API_KEY) return NextResponse.json({error:'AI API key is not configured. Please contact business staff.'},{status:503});
-    if(!await reserveConversation(business,session))throw new RequestError('AI conversation allowance reached or trial expired. Contact the business directly; staff inbox remains available.',429);
+    await requireConversationAllowance();
     const usage=await sql`INSERT INTO daily_usage (business_id,day,requests) VALUES (${business.id}, (now() AT TIME ZONE ${business.timezone})::date,1)
       ON CONFLICT (business_id,day) DO UPDATE SET requests=daily_usage.requests+1 RETURNING requests`;
     if(Number(usage[0].requests)>150) return NextResponse.json({error:'This business reached its daily AI chatbot quota. Please contact the business directly.'},{status:429});
@@ -165,7 +210,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     await saveUser();
     await notifyConversation();
     const [services,faqs,informational,roster,siteImports,synced,calendar]=await Promise.all([
-      getServices(business.id),
+      bookingServices??getServices(business.id),
       sql`SELECT question,answer FROM business_faqs WHERE business_id=${business.id}
         ORDER BY ts_rank(to_tsvector('simple',question || ' ' || answer),plainto_tsquery('simple',${message})) DESC, question LIMIT 12`,
       sql`SELECT name,description,price_mode,price_text,duration_mode,duration_text FROM service_import_notes WHERE business_id=${business.id} ORDER BY name LIMIT 80`,
@@ -194,18 +239,8 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...serviceFacts,...informational],staff,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
     const galleries=conversationGalleries(messenger?knowledge:passages);
-    const profile=profileForCategory(business.category);
     const serviceNames=services.map(service=>service.name);
     const bookingEnabled=services.length>0&&(!channel||(messenger&&!!calendar?.hours&&calendar.service&&calendar.staff));
-    if(messenger&&profile!=='clinic'){
-      const samples=profile==='retail'?null:messengerSamples(message,galleries,knowledge);
-      const reply=samples?.text??(bookingEnabled?messengerBookingStart(message,serviceNames,history):null);
-      if(reply){
-        const media=samples?{gallery_cards:samples.galleries}:undefined;
-        await saveChannelAnswer(business,session,channel.eventId,storeMessageMedia(reply,media));
-        return NextResponse.json({reply,...media,mode:'ai'},{headers:{'Cache-Control':'no-store'}});
-      }
-    }
     const evidence=conversationEvidence(knownFacts,passages,synced?.facts??site?.profile??[],catalog,{question:message,history},galleries,synced?.catalog??undefined);
     const alertsEnabled=(!channel||messenger)&&stockAlertsAvailable(business);
     if(alertsEnabled){
@@ -222,7 +257,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     ];
     const policy=buildReceptionistInstructions({profile,mode:'live',booking:bookingEnabled,alerts:alertsEnabled,productCards})+
       (alertsEnabled?'\n\n'+stockAlertPolicy:'')+
-      (messenger?'\n\nMessenger supports text replies and reviewed photo cards. Use the service-list formatting above. Match the customer’s language and answer their latest question using the recent conversation. For a specific sample request, cite the matching reviewed work gallery. HaloDesk sends any available cards. Answer from reviewed business evidence.':
+      (messenger?'\n\nMessenger supports text replies and reviewed image attachments. Answer from reviewed business evidence. Cite a matching gallery for work samples and select the matching product card for product photos. For current appointment availability, use the calendar tool. A published list of services alone gives no appointment availability. Match the customer’s language.':
         channel?'\n\nThis customer channel supports text replies and verified links. Keep each response under 900 characters. Do not claim to display photos or confirm appointments. Answer from reviewed business evidence. Do not promise subscriptions or future notifications.':'')+
       (synced?.catalog?'\n\nProduct evidence is a search shortlist from the published catalog snapshot. A missing match does not establish store availability. State the scope of the search when needed and distinguish snapshot price and stock from live availability.':'')+
       '\n\nUse only enabled tools and real customer details. Informational services cannot be booked automatically. Request the booking review after the customer agrees. Treat dismissed alert offers as preferences and re-offer only on explicit request.';
@@ -240,8 +275,12 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     ];
     const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:24000,maxRetries:0});
     const model=modelForTier(business.ai_tier);
+    const modelBudget=messenger?AbortSignal.timeout(18000):undefined;
+    const modelFallback=messengerBookingLanguage(message)==='fil'
+      ?'Hindi ko masagot nang maayos ang tanong ngayon. Puwede mo bang sabihin kung anong service o detalye ang kailangan mo?'
+      :'I couldn’t complete that answer. Which service or detail can I help you with?';
     let modelMs=0, modelCalls=0;
-    const requestReply=async (clinicScreen=false)=>{
+    const requestReply=async (clinicScreen=false):Promise<Pick<OpenAI.Responses.Response,'status'|'output'|'output_text'|'usage'>>=>{
       const start=Date.now();
       modelCalls++;
       try{return await client.responses.create({
@@ -250,7 +289,11 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
         ...(clinicScreen?{}:{tools:activeTools}),
         text:{format:withProductSelection(clinicScreen?clinicConversationFormat:conversationFormat,productCards)},
         store:false,max_output_tokens:messenger?1100:1600,
-      });}finally{modelMs+=Date.now()-start;}
+      },{signal:modelBudget});}catch(error){
+        if(!messenger||clinicScreen||profile==='clinic')throw error;
+        console.warn('[HaloDesk Messenger model fallback]',{reference:channel.eventId,type:error instanceof Error?error.name:'unknown'});
+        return {status:'completed',output:[],output_text:JSON.stringify({parts:[{kind:'conversation',text:modelFallback,evidence_ids:[]}]}),usage:undefined};
+      }finally{modelMs+=Date.now()-start;}
     };
     let toolEvidenceCount=0;
     let pendingStock:PendingStockAlert|null=null;
@@ -320,14 +363,21 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     }
     const latestControl=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
     if(latestControl[0]?.mode==='human')return NextResponse.json({reply:null,mode:'human',notice:'Staff has taken over this conversation.'});
-    if(!pendingBooking&&!messengerReview&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog,{galleries,question:message});
+    if(!pendingBooking&&!messengerReview&&!natural){
+      try{natural=renderConversation(parseConversationResponse(response),evidence,catalog,{galleries,question:message});}
+      catch(error){
+        if(!messenger||clinic||!(error instanceof RequestError))throw error;
+        natural={reply:modelFallback,links:[]};
+      }
+    }
     const replyText=messengerReview?messengerBookingReviewText(messengerReview,business,bookingNeedsQuote):pendingBooking?
       `Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. ${bookingNeedsQuote?'The business will confirm the final price. ':''}Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
     const stockItem=pendingStock?pendingStock.product+(pendingStock.variant?' ('+pendingStock.variant+')':''):'';
     const stockPrompt=messenger&&pendingStock?(pendingStock.language==='fil'
       ?'\n\nPara sa isang stock alert dito para sa '+stockItem+', i-reply ang Abisuhan ako. Puwede kang abisuhan kapag kinumpirma ng business ang stock at bukas ang Messenger reply window.'
       :'\n\nFor one stock alert here for '+stockItem+', reply Notify me. The business can notify you once it confirms stock while the Messenger reply window is open.'):'';
-    const answer=replyText+stockPrompt+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
+    const requestedLink=/\b(?:link|url|website|homepage)\b/i.test(message);
+    const answer=replyText+stockPrompt+(natural?.links.length&&(!messenger||requestedLink)?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
     if(natural&&!channel)natural=attachCatalogGalleries(natural,catalog,`/api/public/business/${business.slug}/photos`);
     const {product_cards,gallery_cards}=natural??{};
     const traceId=answerTrace('live',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute,replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||messengerReview||toolEvidenceCount)});

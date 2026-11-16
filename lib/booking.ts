@@ -57,15 +57,14 @@ async function canStaffTake(business:Business,staff:StaffRow,start:DateTime,end:
       AND starts_at < ${finish} AND ends_at > ${begin}) AS blocked`;
   return !conflicts[0].booked && !conflicts[0].blocked;
 }
-export async function availableSlots(business:Business,day:string,serviceName:string,staffName?:string|null){
+export async function availableSlotsForServices(business:Business,day:string,services:Service[],staffName?:string|null){
   if(business.hours_verified===false)return {error:'Business opening hours have not been verified. Please contact staff.'};
-  const service=await serviceNamed(business,serviceName);
-  if(!service) return {error:'Unknown service. Choose one of the listed services.'};
   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)) return {error:'Invalid date: use YYYY-MM-DD.'};
   const requested=DateTime.fromISO(day,{zone:business.timezone});
   if(!requested.isValid||requested.toFormat('yyyy-MM-dd')!==day||requested<DateTime.now().setZone(business.timezone).startOf('day')||requested>DateTime.now().setZone(business.timezone).plus({days:60})) return {error:'That date is invalid or outside the booking window.'};
   const staff=await eligibleStaff(business,requested.weekday,staffName);
-  if(!staff.length) return {date:day,service:service.name,timezone:business.timezone,available_times:[],staff_names:[],error:'No available staff matching this request.'};
+  if(!staff.length) return {offers:services.map(service=>({date:day,service:service.name,timezone:business.timezone,
+    available_times:[] as string[],staff_names:[] as string[],error:'No available staff matching this request.'}))};
   // Batch read one business day instead of querying Neon for every 30-minute slot.
   const sql=db();
   const dayStart=requested.startOf('day').toUTC().toISO() as string;
@@ -76,22 +75,34 @@ export async function availableSlots(business:Business,day:string,serviceName:st
     sql`SELECT staff_id,starts_at,ends_at FROM staff_blocks WHERE business_id=${business.id}
       AND starts_at < ${dayEnd} AND ends_at > ${dayStart}`
   ]);
-  const times:string[]=[];const staffNames=new Set<string>();
-  for(let minute=0;minute<1440;minute+=30){
-    const time=`${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;
-    const slot=getSlot(business,day,time,service.duration_minutes);if(!slot)continue;
-    const begin=slot.start.toMillis(),finish=slot.end.toMillis();
-    for(const member of staff){
-      const open=DateTime.fromISO(`${day}T${String(member.start_time).slice(0,5)}`,{zone:business.timezone});
-      const close=DateTime.fromISO(`${day}T${String(member.end_time).slice(0,5)}`,{zone:business.timezone});
-      if(slot.start<open||slot.end>close)continue;
-      const overlap=(rows:typeof booked)=>rows.some(r=>r.staff_id===member.id &&
-        begin<DateTime.fromJSDate(new Date(r.ends_at)).toMillis() && finish>DateTime.fromJSDate(new Date(r.starts_at)).toMillis());
-      if(overlap(booked)||overlap(blocked))continue;
-      times.push(time);staffNames.add(member.name);break;
+  const memberWindows=staff.map(member=>({...member,
+    open:DateTime.fromISO(`${day}T${String(member.start_time).slice(0,5)}`,{zone:business.timezone}).toMillis(),
+    close:DateTime.fromISO(`${day}T${String(member.end_time).slice(0,5)}`,{zone:business.timezone}).toMillis(),
+    conflicts:[...booked,...blocked].filter(row=>row.staff_id===member.id).map(row=>({
+      start:new Date(row.starts_at).getTime(),end:new Date(row.ends_at).getTime(),
+    })),
+  }));
+  const starts=Array.from({length:48},(_,i)=>`${String(Math.floor(i/2)).padStart(2,'0')}:${i%2?'30':'00'}`);
+  return {offers:services.map(service=>{
+    const times:string[]=[];const staffNames=new Set<string>();
+    for(const time of starts){
+      const slot=getSlot(business,day,time,service.duration_minutes);
+      if(!slot)continue;
+      const begin=slot.start.toMillis(),finish=slot.end.toMillis();
+      const member=memberWindows.find(window=>begin>=window.open&&finish<=window.close&&
+        !window.conflicts.some(conflict=>begin<conflict.end&&finish>conflict.start));
+      if(member){times.push(time);staffNames.add(member.name);}
     }
-  }
-  return {date:day,service:service.name,timezone:business.timezone,available_times:times,staff_names:[...staffNames],requested_staff:staffName||null};
+    return {date:day,service:service.name,timezone:business.timezone,available_times:times,staff_names:[...staffNames],requested_staff:staffName||null};
+  })};
+}
+type SlotOffer={date:string;service:string;timezone:string;available_times:string[];staff_names:string[];requested_staff?:string|null;error?:string};
+export async function availableSlots(business:Business,day:string,serviceName:string,staffName?:string|null):Promise<SlotOffer|{error:string;available_times?:never}>{
+  if(business.hours_verified===false)return {error:'Business opening hours have not been verified. Please contact staff.'};
+  const service=await serviceNamed(business,serviceName);
+  if(!service)return {error:'Unknown service. Choose one of the listed services.'};
+  const result=await availableSlotsForServices(business,day,[service],staffName);
+  return result.offers?.[0]??{error:result.error??'No available times.'};
 }
 export type BookingValues={service_name:string;date:string;start_time:string;customer_name:string;customer_phone:string;customer_email:string|null;staff_name?:string|null};
 type MessengerReview={id:string;session:string;trackNotification?:(task:Promise<void>)=>void};
