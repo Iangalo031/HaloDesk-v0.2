@@ -6,7 +6,7 @@ import {messagePlainText} from '@/lib/chat-message';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function GET(req:Request){
- const url=new URL(req.url),access=await ownerBusiness(url.searchParams.get('slug')||'');
+ const url=new URL(req.url),view=url.searchParams.get('view'),access=await ownerBusiness(url.searchParams.get('slug')||'');
  if(!access)return NextResponse.json({error:'Not authorized.'},{status:403});
  try{
   const sql=db();const rows=await sql`SELECT latest.session_id,latest.id AS last_id,latest.role AS last_role,
@@ -18,6 +18,13 @@ export async function GET(req:Request){
     FROM (SELECT DISTINCT ON(session_id) session_id,id,role,content,created_at FROM messages WHERE business_id=${access.business.id} ORDER BY session_id,id DESC) latest
     LEFT JOIN chat_controls ctrl ON ctrl.business_id=${access.business.id} AND ctrl.session_id=latest.session_id
     LEFT JOIN owner_conversation_reads seen ON seen.business_id=${access.business.id} AND seen.session_id=latest.session_id AND seen.owner_user_id=${access.owner.id}
+    WHERE (${view === 'ai'} = false OR COALESCE(ctrl.mode,'ai') = 'ai')
+      AND (${view === 'manual'} = false OR (
+        (ctrl.mode = 'human' OR EXISTS (SELECT 1 FROM channel_conversations cc
+          WHERE cc.business_id = ${access.business.id} AND cc.session_id = latest.session_id))
+        AND NOT EXISTS (SELECT 1 FROM live_chat_requests r WHERE r.business_id = ${access.business.id}
+          AND r.session_id = latest.session_id AND r.status IN ('waiting', 'offered', 'active'))
+      ))
     ORDER BY latest.id DESC LIMIT 80`;
   return NextResponse.json({sessions:rows.map(row=>({...row,preview:row.last_role==='assistant'?messagePlainText(String(row.preview)):row.preview}))},{headers:{'Cache-Control':'no-store'}});
  }catch(e){console.error('Owner live inbox failed',e);return NextResponse.json({error:'Could not load live inbox.'},{status:503});}

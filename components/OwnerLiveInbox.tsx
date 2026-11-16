@@ -5,15 +5,16 @@ import AssistantMessage from './AssistantMessage';
 import type {MessageMedia} from '@/lib/product-media';
 type Session={session_id:string;last_id:number;last_role:string;preview:string;latest_at:string;last_customer_at:string|null;mode:'ai'|'human';unread_count:number;channel?:string|null};
 type Message={id:string;role:'user'|'assistant'|'staff';content:string;delivery_status?:string;delivery_error?:string}&MessageMedia;
-export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact?:boolean}){
+export default function OwnerLiveInbox({slug,compact=false,view='ai'}:{slug:string;compact?:boolean;view?:'ai'|'manual'}){
  const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[messages,setMessages]=useState<Message[]>([]),[mode,setMode]=useState<'ai'|'human'>('ai'),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[channel,setChannel]=useState<{provider:string;display_name:string}|null>(null);
+ const readOnly = view === 'ai';
  const selectedRef=useRef('');selectedRef.current=selected;
  const transcriptRevision=useRef({key:'',revision:''});
  const refresh=useCallback(async()=>{
-  try{const r=await fetch(`/api/owner/inbox?slug=${encodeURIComponent(slug)}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error);const items:Session[]=j.sessions||[];setSessions(items);
+  try{const r=await fetch(`/api/owner/inbox?slug=${encodeURIComponent(slug)}&view=${view}`,{cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error);const items:Session[]=j.sessions||[];setSessions(items);
    if(!selectedRef.current&&items.length)setSelected(items[0].session_id);
   }catch(e){setNotice(e instanceof Error?e.message:'Could not reach inbox.');}
- },[slug]);
+ },[slug,view]);
  const loadThread=useCallback(async()=>{
   if(!selected)return;
   const key=slug+':'+selected,cursor=transcriptRevision.current.key===key?transcriptRevision.current.revision:'';
@@ -37,7 +38,7 @@ export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact
  const active=sessions.filter(s=>s.last_customer_at&&Date.now()-new Date(s.last_customer_at).getTime()<10*60*1000).length;
  const unread=sessions.reduce((sum,s)=>sum+Number(s.unread_count||0),0);
  return <section className={`settings-card v4-inbox ${compact?'v4-inbox-compact':''}`}>
- <div className="v4-inbox-header"><div><h2>💬 Live customer inbox</h2><p>Automatically refreshes every 4 seconds. Select a chat, take over, then reply.</p></div><div className="v4-inbox-stats"><span>{active} active (10 min)</span><span>{unread} unread</span></div></div>
+ <div className="v4-inbox-header"><div><h2>{readOnly ? 'AI chat history' : 'Manual and channel chats'}</h2><p>{readOnly ? 'Review answers and open any conversation to save a follow-up.' : 'Reply to previous staff conversations or on a connected channel.'}</p></div><div className="v4-inbox-stats"><span>{active} active (10 min)</span><span>{unread} unread</span></div></div>
  <div className={`v4-inbox-layout${compact?'':' v4-inbox-workspace'}`}><aside className="v4-inbox-list" aria-label="Customer conversations">
   {sessions.length? sessions.slice(0,compact?20:80).map(s=><button key={s.session_id} className={`v4-session ${selected===s.session_id?'selected':''}`} onClick={()=>setSelected(s.session_id)} type="button">
    <span className="v4-session-top"><strong>{s.channel?`${s.channel} · `:''}{s.mode==='human'?'👤 Staff chat':'✦ AI chat'}</strong>{s.unread_count>0&&<em>{s.unread_count} new</em>}</span>
@@ -45,11 +46,11 @@ export default function OwnerLiveInbox({slug,compact=false}:{slug:string;compact
   </button>):<p className="v4-empty">No customer conversations yet. Open your public chatbot to start a test.</p>}
  </aside><div className="v4-inbox-chat">
   <header className="v4-inbox-chatbar"><span><strong>{selected?(channel?`${channel.display_name} · ${channel.provider}`:'Selected customer chat'):'Choose a conversation'}</strong><small>Mode: {mode==='human'?'Human receptionist':'AI receptionist'}</small></span>
-   {selected&&<span className="v4-inbox-actions">{mode==='ai'?<button type="button" disabled={busy} className="btn" onClick={()=>void action('takeover')}>Take over</button>:<button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void action('release')}>Return to AI</button>}</span>}
+   {selected&&!readOnly&&<span className="v4-inbox-actions">{mode==='ai'?<button type="button" disabled={busy} className="btn" onClick={()=>void action('takeover')}>Take over</button>:<button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>void action('release')}>Return to AI</button>}</span>}
   </header>
   <div className="v4-messages" aria-live="polite">{messages.map(m=><div key={m.id} className={`v4-msg ${m.role==='user'?'customer':'agent'}`}><small>{m.role==='user'?'Customer':m.role==='staff'?'Your team':'AI receptionist'}</small>{m.role==='assistant'?<AssistantMessage content={m.content} products={m.product_cards} galleries={m.gallery_cards}/>:<p>{m.content}</p>}{m.delivery_status&&<small role="status">Delivery: {m.delivery_status==='sent'?'Accepted by Meta':m.delivery_status.replace(/_/g,' ')}{m.delivery_error?' · '+m.delivery_error:''}</small>}</div>)}{!selected&&<p className="v4-empty">Your incoming customer messages will appear here.</p>}</div>
-  <form className="v4-reply" onSubmit={e=>{e.preventDefault();void action('reply');}}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={selected?'Reply to customer directly…':'Select a customer conversation'} maxLength={1600} disabled={!selected||busy} aria-label="Write your reply"/><button className="btn" disabled={!selected||!draft.trim()||busy}>Send</button></form>
-  <p className="v4-inbox-help">Sending a human reply automatically pauses AI for that conversation. No WebSocket connection required.</p>
+  {!readOnly && <><form className="v4-reply" onSubmit={e=>{e.preventDefault();void action('reply');}}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={selected?'Reply to customer directly…':'Select a customer conversation'} maxLength={1600} disabled={!selected||busy} aria-label="Write your reply"/><button className="btn" disabled={!selected||!draft.trim()||busy}>Send</button></form>
+  <p className="v4-inbox-help">Sending a human reply automatically pauses AI for that conversation.</p></>}
  </div>
  {!compact&&<aside className="v4-inbox-details" aria-label="Conversation details">
   <h3>Conversation details</h3>

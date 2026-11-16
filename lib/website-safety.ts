@@ -1,4 +1,22 @@
 import {BlockList,isIP} from 'node:net';
+import {WebsiteReadError} from './website-errors';
+
+const marketplaceDomains = [
+  'lazada.com', 'lazada.com.ph', 'lazada.sg', 'lazada.com.my', 'lazada.co.th', 'lazada.vn', 'lazada.co.id',
+  'shopee.com', 'shopee.ph', 'shopee.sg', 'shopee.com.my', 'shopee.co.th', 'shopee.vn',
+  'shopee.co.id', 'shopee.tw', 'shopee.com.tw', 'shopee.com.br', 'shope.ee', 'shp.ee',
+];
+
+export function validateWebsiteScanUrl(raw: string): URL {
+  const url = validatePublicWebsiteUrl(raw);
+  if (marketplaceDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) {
+    throw new WebsiteReadError(
+      'MARKETPLACE_CATALOG_REQUIRED',
+      'This is a shared marketplace. Upload a catalog CSV or files for your own seller shop, or enter your independent business website.',
+    );
+  }
+  return url;
+}
 
 // Default-deny URLs that could reach local infrastructure. Hostnames are resolved and
 // pinned to a checked public IPv4 address by website-extract.ts before connecting.

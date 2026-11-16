@@ -7,7 +7,8 @@ export default function WorkspaceGuide({slug,section}:{slug:string;section:strin
   const [open,setOpen]=useState(false),base='/owner/'+slug;
   const tips:Record<string,{title:string;text:string;href:string;label:string}>= {
     brain:{title:'Give your AI useful business information',text:'Start with a website or file. Review the draft, publish it, then test a few customer questions. Saved answers handle details your source does not include.',href:base+'/brain#sources',label:'Add or refresh a source'},
-    inbox:{title:'Answer a customer yourself',text:'Choose a conversation and select Take over. Your team’s messages replace AI replies until you release the conversation.',href:base+'/conversations',label:'Open customer inbox'},
+    inbox:{title:'Review the AI’s answers',text:'Open a transcript to see what the AI told a customer, make a summary or save a follow-up.',href:base+'/conversations',label:'Open AI Chats'},
+    live:{title:'Receive Live Chat requests',text:'Go available to accept a request. HaloDesk brings the existing conversation into Live Chat for the assigned agent.',href:base+'/live-chat',label:'Open Live Chat'},
     channels:{title:'Connect when your answers are ready',text:'Test the web chatbot first, then choose a supported channel. Each account must grant the required permissions before HaloDesk can use it.',href:base+'/channels',label:'Review channel connections'},
     settings:{title:'Set how your receptionist helps',text:'Choose a business category, review the AI instructions and keep contact details, opening hours and bookable services current.',href:base+'/settings#receptionist-instructions',label:'Review AI instructions'},
   };

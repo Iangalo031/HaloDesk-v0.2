@@ -21,6 +21,7 @@ export default function Privacy() {
       <li><strong>Conversations and appointments:</strong> messages, AI or staff replies, session identifiers, timestamps, summaries, and appointment details you provide, such as your name, phone number, and optional email address.</li>
       <li><strong>Website and file imports:</strong> submitted public website content, selected documents or images, extracted information, source excerpts, and draft review decisions.</li>
       <li><strong>Availability alerts:</strong> your email address, requested item or variant, consent time, and request/delivery status when you explicitly save an alert.</li>
+      <li><strong>Quote and support requests:</strong> the description and email or phone number you choose to share, the related conversation, and the status recorded by the business. Its authorized team can use those details to reply to your request.</li>
       <li><strong>Security and operation:</strong> authentication cookies, request metadata, hashed request-source identifiers used for rate limits, and diagnostic or delivery records used to operate and troubleshoot the service.</li>
     </ul>
 

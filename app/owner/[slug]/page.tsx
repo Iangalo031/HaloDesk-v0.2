@@ -21,11 +21,12 @@ export default async function OwnerBusinessPage({params}:{params:Promise<{slug:s
   const today=DateTime.now().setZone(business.timezone).startOf('day');
   const start=today.toUTC().toISO(),end=today.plus({days:1}).toUTC().toISO();
   const [attention,appointments,ai]=await Promise.all([
-    sql`SELECT c.session_id,left(latest.content,110) AS preview,count(*) OVER()::int AS total
+    sql`SELECT c.session_id,r.id AS ticket,left(latest.content,110) AS preview,count(*) OVER()::int AS total
       FROM chat_controls c JOIN LATERAL (
         SELECT role,content,created_at FROM messages
         WHERE business_id=c.business_id AND session_id=c.session_id ORDER BY id DESC LIMIT 1
       ) latest ON latest.role='user'
+      LEFT JOIN live_chat_requests r ON r.business_id = c.business_id AND r.session_id = c.session_id AND r.status = 'active'
       WHERE c.business_id=${business.id} AND c.mode='human'
       ORDER BY latest.created_at DESC LIMIT 4`,
     sql`SELECT a.id,s.name AS service,to_char(a.starts_at AT TIME ZONE ${business.timezone},'FMHH12:MI AM') AS local_time,
@@ -47,8 +48,8 @@ export default async function OwnerBusinessPage({params}:{params:Promise<{slug:s
     </div>
     <div className={styles.panels}>
       <section className={styles.panel}>
-        <div className={styles.panelHeading}><h2>Needs your attention</h2><Link href={base+'/conversations'}>Open inbox →</Link></div>
-        {attention.length?<ul>{attention.map(chat=><li key={chat.session_id}><Link href={base+'/conversations/'+chat.session_id}><strong>Customer waiting for staff</strong></Link><small>{chat.preview}</small></li>)}</ul>:<p className={styles.empty}>No staff chats awaiting a reply.</p>}
+        <div className={styles.panelHeading}><h2>Needs your attention</h2><Link href={base+'/live-chat'}>Open Live Chat →</Link></div>
+        {attention.length?<ul>{attention.map(chat=><li key={chat.session_id}><Link href={chat.ticket ? base+'/live-chat?ticket='+chat.ticket : base+'/conversations/'+chat.session_id}><strong>Customer waiting for staff</strong></Link><small>{chat.preview}</small></li>)}</ul>:<p className={styles.empty}>No staff chats awaiting a reply.</p>}
       </section>
       <section className={styles.panel}>
         <div className={styles.panelHeading}><h2>Today’s schedule</h2><Link href={base+'/bookings'}>View calendar →</Link></div>

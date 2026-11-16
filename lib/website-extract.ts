@@ -8,7 +8,7 @@ import {catalogKey,catalogUrl,isProductUrl,productUrlKey,type WebsiteLink,type W
 import {readProductPhoto,websiteProductData,websiteProductPage} from './website-products';
 import {websiteLinkPriority,type WebsiteBusinessPage} from './website-business';
 import {galleryPageHint,readWebsiteGallery} from './website-gallery';
-import {isPublicIPv4,isRestrictedIPv6,sameBusinessWebsite,validatePublicWebsiteUrl} from './website-safety';
+import {isPublicIPv4,isRestrictedIPv6,sameBusinessWebsite,validatePublicWebsiteUrl,validateWebsiteScanUrl} from './website-safety';
 import {RobotsRestrictedError,WebsiteHttpError,WebsiteReadError} from './website-errors';
 export {RobotsRestrictedError,WebsiteHttpError} from './website-errors';
 
@@ -37,7 +37,7 @@ export type WebsiteCoverage = {
  unreadProductLinks: number;
 };
 export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'sitemap'='html',signal?:AbortSignal,checkRedirect?:(url:URL,from:URL)=>void|Promise<void>):Promise<PageResponse>{
- validatePublicWebsiteUrl(url.toString());
+ validateWebsiteScanUrl(url.toString());
  const ip=await resolvePinnedIPv4(url.hostname);
  const transport=url.protocol==='https:'?https:http;
  const result=await new Promise<{code:number;headers:http.IncomingHttpHeaders;body:Buffer}>((resolve,reject)=>{
@@ -64,7 +64,7 @@ export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'site
  });
  if([301,302,303,307,308].includes(result.code)){
   if(redirects>=MAX_REDIRECTS||!result.headers.location)throw new WebsiteReadError('REDIRECT_LIMIT','The website redirected too many times.');
-  const target=validatePublicWebsiteUrl(new URL(result.headers.location,url).toString());
+  const target=validateWebsiteScanUrl(new URL(result.headers.location,url).toString());
   await checkRedirect?.(target,url);
   return requestPage(target,redirects+1,kind,signal,checkRedirect);
  }
@@ -223,7 +223,7 @@ export function websiteRobots(signal:AbortSignal){
 export async function extractWebsite(urlInput:string,{includeCatalog=false,includeKnowledge=includeCatalog}:{includeCatalog?:boolean;includeKnowledge?:boolean}={}):Promise<{text:string;truncated:boolean;source:string;pages:string[];productLinks:WebsiteLink[];products:WebsiteProductObservation[];businessPages:WebsiteBusinessPage[];coverage:WebsiteCoverage}>{
  const signal=AbortSignal.timeout(20_000);
  const coverage:WebsiteCoverage={checkedAt:new Date().toISOString(),pages:[],unreadProductLinks:0};
- const root=validatePublicWebsiteUrl(urlInput);
+ const root=validateWebsiteScanUrl(urlInput);
  const {permitted}=websiteRobots(signal);
  await permitted(root);
  const first=await requestPage(root,0,'html',signal,permitted);

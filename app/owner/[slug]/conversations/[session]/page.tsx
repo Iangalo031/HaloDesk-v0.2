@@ -10,8 +10,14 @@ export default async function OwnerConversation({params}:{params:Promise<{slug:s
  const owner=await getOwner();if(!owner)redirect('/owner/login');if(owner.force_password_change)redirect('/owner/change-password');
  const {slug,session}=await params,access=await ownerBusiness(slug);if(!access||!uuid.test(session))notFound();
  const sql=db();const exists=await sql`SELECT 1 FROM messages WHERE business_id=${access.business.id} AND session_id=${session} LIMIT 1`;if(!exists.length)notFound();
- return <OwnerWorkspace business={access.business} ownerName={owner.display_name} section="inbox" title="Conversation" description="Review the transcript, take over as staff, or request an AI summary.">
+ const [live] = await sql`SELECT id, status FROM live_chat_requests
+   WHERE business_id = ${access.business.id} AND session_id = ${session} AND status IN ('waiting', 'offered', 'active')`;
+ const [staff] = await sql`SELECT
+   EXISTS (SELECT 1 FROM chat_controls WHERE business_id = ${access.business.id} AND session_id = ${session} AND mode = 'human')
+   OR EXISTS (SELECT 1 FROM channel_conversations WHERE business_id = ${access.business.id} AND session_id = ${session}) AS manual`;
+ return <OwnerWorkspace business={access.business} ownerName={owner.display_name} section="inbox" title="Conversation" description="Review the transcript, summarize the conversation, or save a follow-up.">
   <p><Link href={`/owner/${slug}/conversations`} className="table-link">← All conversations</Link></p>
-  <ConversationManager slug={slug} session={session}/>
+  {live && <p><Link className="table-link" href={`/owner/${slug}/live-chat?ticket=${live.id}`}>Open request in Live Chat →</Link></p>}
+  <ConversationManager slug={slug} session={session} allowStaffReply={!live && staff.manual===true}/>
  </OwnerWorkspace>;
 }

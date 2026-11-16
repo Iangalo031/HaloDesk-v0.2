@@ -21,10 +21,14 @@ it('provides one website form, working section destinations and an optional prod
   expect(mount.querySelector('#businessBrain')).toBeNull();expect(mount.querySelector('#businessBrainOverview')).not.toBeNull();
 });
 
-it('keeps illustrative prices and admin access out of the public page while retaining truthful preview limits',()=>{
+it('labels pilot and planned pricing and gives visitors a working free-preview action',()=>{
   mount.innerHTML=renderToStaticMarkup(<HaloDeskLanding/>);
   expect(mount.querySelector('.price-number')).toBeNull();expect(mount.querySelector('a[href="/login"]')).toBeNull();
-  expect(mount.querySelector('#pricing')?.textContent).toContain('Plans and pricing are being finalized.');
+  const plans = mount.querySelector('#plans')!;
+  expect(plans.textContent).toContain('$19');
+  expect(plans.textContent).toContain('Proposed pilot');
+  expect(plans.textContent).toContain('Separate Sales and Support queues (planned)');
+  expect(plans.querySelector('a')?.getAttribute('href')).toBe('#urlCard');
   expect(mount.querySelectorAll('#faq details')).toHaveLength(5);expect([...mount.querySelectorAll<HTMLDetailsElement>('#faq details')].every(el=>!el.open)).toBe(true);
   expect(mount.querySelector('footer #replayIntro')).not.toBeNull();
   expect(mount.querySelector('.hero #urlHint')?.textContent).toContain('Public info sent for AI analysis');

@@ -1,3 +1,4 @@
+import {WebsiteReadError} from '@/lib/website-errors';
 import {NextResponse} from 'next/server';
 import {ownerBusiness,sameOrigin} from '@/lib/owner-auth';
 import {boundedRequest,boundedJson} from '@/lib/request-security';
@@ -83,6 +84,7 @@ export async function POST(req:Request){
   }
   return await stageImport(access,{filename,text,truncated,photos});
  }catch(e){
+  if(e instanceof WebsiteReadError && e.code==='MARKETPLACE_CATALOG_REQUIRED')return NextResponse.json({error:e.message,code:e.code},{status:422});
   if(e instanceof WebsiteAnalysisTimeoutError)return NextResponse.json({error:e.message},{status:504});
   console.error('Owner import failed',e);
   const message=e instanceof Error?e.message:'Unknown import error';

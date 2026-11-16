@@ -30,6 +30,10 @@ export async function POST(req:Request){
     if(!uuid.test(session)||!['takeover','release','reply'].includes(action))return NextResponse.json({error:'Invalid action.'},{status:400});
     const sql=db();const exists=await sql`SELECT 1 FROM messages WHERE business_id=${access.business.id} AND session_id=${session} LIMIT 1`;
     if(!exists.length)return NextResponse.json({error:'Session not found.'},{status:404});
+    const [managed] = await sql`SELECT id FROM live_chat_requests
+      WHERE business_id = ${access.business.id} AND session_id = ${session}
+        AND status IN ('waiting', 'offered', 'active')`;
+    if (managed) throw new RequestError('Open Live Chat to manage this customer request.', 409, 'MANAGED_LIVE_CHAT');
     if(action==='reply'){
       const content=typeof body.content==='string'?body.content.trim():'';
       if(!content||content.length>1600)return NextResponse.json({error:'Message must be 1-1600 characters.'},{status:400});

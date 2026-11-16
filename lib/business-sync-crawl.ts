@@ -2,7 +2,7 @@ import {load} from 'cheerio';
 import {randomBytes} from 'node:crypto';
 import {catalogUrl, isProductUrl, matchWebsiteProducts, productUrlKey} from './preview-catalog';
 import {requestPage, summarizeHtml, WebsiteHttpError, websiteRobots} from './website-extract';
-import {validatePublicWebsiteUrl} from './website-safety';
+import {validateWebsiteScanUrl} from './website-safety';
 import {websiteLinkPriority, type WebsiteBusinessPage} from './website-business';
 import type {SyncProduct} from './business-sync-model';
 import {WebsiteReadError,websiteReadFailure} from './website-errors';
@@ -29,7 +29,7 @@ const priority = {home: 100, sitemap: 90, business: 84, collection: 80, product:
 const siteHost = (url: URL) => url.hostname.replace(/^www\./i, '');
 
 export function syncWebsiteUrl(value: string) {
-  const url = validatePublicWebsiteUrl(value);
+  const url = validateWebsiteScanUrl(value);
   if (url.pathname !== '/' || url.search) throw new Error('Enter your public website homepage without a page path or query.');
   return url.href;
 }
@@ -51,7 +51,7 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
   }
   function discover(raw: string, from: URL, kind?: SyncPageKind): SyncPage | null {
     try {
-      const url = validatePublicWebsiteUrl(new URL(raw, from).href);
+      const url = validateWebsiteScanUrl(new URL(raw, from).href);
       if (!inScope(url) || /\.(?:pdf|docx?|jpe?g|png|webp|gif|svg|zip)$/i.test(url.pathname)) return null;
       if (kind === 'sitemap') {
         if (nonBusinessSitemap.test(url.pathname)) return null;
@@ -88,7 +88,7 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
     const empty = {url: page.url, links: [], products: []};
     let stage:'robots'|'fetch'|'parse'|'discovery'='robots';
     try {
-      const url = validatePublicWebsiteUrl(page.url);
+      const url = validateWebsiteScanUrl(page.url);
       await check(url);
       stage='fetch';
       const response = await requestPage(url, 0, page.kind === 'sitemap' ? 'sitemap' : 'html', signal, check);

@@ -29,7 +29,7 @@ test('website fetch pins public DNS and limits redirects, pages and bytes',()=>{
  const s=read('lib/website-extract.ts');
  assert.match(s,/resolvePinnedIPv4/);assert.match(s,/lookup:\(_host,_opts,callback\)=>callback\(null,ip,4\)/);
  assert.match(s,/MAX_PAGE_BYTES=750_000/);assert.match(s,/MAX_REDIRECTS=3/);assert.match(s,/MAX_PAGES=4/);
- assert.match(s,/validatePublicWebsiteUrl\(new URL\(result.headers.location,url\)/);
+ assert.match(s,/validateWebsiteScanUrl\(new URL\(result.headers.location,url\)/);
  assert.match(s,/\.origin!==page\.url\.origin/);
 });
 test('owner authorization, conflict workflow and v0.4 compatibility are preserved',()=>{

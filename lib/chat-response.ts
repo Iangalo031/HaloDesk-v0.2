@@ -1,3 +1,5 @@
+import {customerLiveChat} from './live-chat';
+import {isAgentRequest} from './live-chat-model';
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import {randomUUID} from 'node:crypto';
@@ -73,10 +75,19 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     }
     const saveUser=()=>channel?sql`INSERT INTO messages(business_id,session_id,role,content,channel_event_id) VALUES(${business.id},${session},'user',${message},${channel.eventId}) ON CONFLICT(business_id,session_id,channel_event_id,role) WHERE channel_event_id IS NOT NULL DO NOTHING`:sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${business.id},${session},'user',${message})`;
     const controls=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
-    if(controls[0]?.mode==='human'){
+    const routedToStaff = controls[0]?.mode === 'human' &&
+      (channel || await customerLiveChat(business.id, session, 'status') === 'active');
+    if (routedToStaff) {
       await saveUser();
       try{await notifyFirstConversation(business,session);}catch(e){console.error('New chat alert failed',e);}
       return NextResponse.json({reply:null,mode:'human',notice:'Your message has been delivered to staff. They can reply here.'});
+    }
+    if (!channel && !body.booking_confirmation && isAgentRequest(message)) {
+      const status = await customerLiveChat(business.id, session, 'request');
+      await saveUser();
+      return NextResponse.json({reply: null, mode: status === 'active' ? 'human' : 'ai', live_chat_status: status}, {
+        headers: {'Cache-Control': 'no-store'},
+      });
     }
     if(!channel&&typeof body.booking_confirmation==='string'){
       const values=await confirmedBooking(body.booking_confirmation,business.id,session);
@@ -230,7 +241,17 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const traceId=answerTrace('live',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute,replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||toolEvidenceCount)});
     const stored=storeMessageMedia(answer,{product_cards,gallery_cards});
     if(channel)await sql`INSERT INTO messages(business_id,session_id,role,content,channel_event_id) VALUES(${business.id},${session},'assistant',${stored},${channel.eventId}) ON CONFLICT(business_id,session_id,channel_event_id,role) WHERE channel_event_id IS NOT NULL DO NOTHING`;
-    else await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${business.id},${session},'assistant',${stored})`;
+    else {
+      const committed = await sql`WITH control AS (
+        INSERT INTO chat_controls (business_id, session_id, mode) VALUES (${business.id}, ${session}, 'ai')
+        ON CONFLICT (business_id, session_id) DO UPDATE SET mode = chat_controls.mode RETURNING mode
+      )
+      INSERT INTO messages (business_id, session_id, role, content)
+        SELECT ${business.id}::uuid, ${session}::uuid, 'assistant', ${stored} FROM control WHERE mode = 'ai' RETURNING id`;
+      if (!committed.length) {
+        return NextResponse.json({reply: null, mode: 'human', notice: 'Staff has taken over this conversation.'});
+      }
+    }
     return NextResponse.json({reply:answer,links:natural?.links??[],product_cards,gallery_cards,trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});
   }catch(e){
     return apiError(e);

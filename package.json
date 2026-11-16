@@ -1,6 +1,6 @@
 {
   "name": "halodesk-ai",
-  "version": "0.9.24",
+  "version": "0.9.25",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,7 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "diagnose:login": "node --env-file=.env.local scripts/diagnose-local-login.mjs",
-    "test:security": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:security": "node --import tsx --test tests/*.test.mjs",
     "test:integration": "vitest run",
     "test": "npm run test:security && npm run test:integration",
     "diagnose:preview": "node --experimental-strip-types scripts/diagnose-preview.mjs",

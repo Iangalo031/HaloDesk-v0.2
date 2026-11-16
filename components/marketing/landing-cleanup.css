@@ -50,3 +50,20 @@
 
 #hd-marketing .offer-mark>svg{display:block;width:32px;height:32px}
 @media(max-width:700px){#hd-marketing .offer-mark>svg{width:26px;height:26px}}
+
+#hd-marketing .landing-plans {padding: 68px 0 58px; border-top: 1px solid #e2d8ed; scroll-margin-top: 28px;}
+#hd-marketing .landing-plans h2 {margin: 0 0 12px; font-size: clamp(36px, 4vw, 56px); letter-spacing: -.055em; color: #211a38;}
+#hd-marketing .landing-plans p {color: #655772; line-height: 1.6; margin: 0 0 22px;}
+#hd-marketing .landing-plan-grid {display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px;}
+#hd-marketing .landing-plan {border: 1px solid #e6ddef; padding: 24px; border-radius: 19px; background: #ffffffbd; color: #211a38;}
+#hd-marketing .plan-growth {border-color: #bdaafa; background: linear-gradient(140deg,#fff,#f1eaff);}
+#hd-marketing .landing-plan h3 {margin: 0 0 8px; font-size: 19px;}
+#hd-marketing .landing-plan-price {display: block; font-size: 39px; line-height: 1.14; letter-spacing: -.065em;}
+#hd-marketing .landing-plan small {display: block; margin-top: 6px; color: #645575;}
+#hd-marketing .landing-plan ul {padding-left: 16px; margin: 18px 0 0; color: #4a405d; font-size: 14px; line-height: 1.65;}
+#hd-marketing .landing-plans .landing-plan-note {margin: 20px 0 14px; font-size: 13px;}
+@media(max-width: 680px) {
+  #hd-marketing .landing-plans {padding: 48px 0;}
+  #hd-marketing .landing-plan-grid {grid-template-columns: minmax(0,1fr);}
+  #hd-marketing .landing-plan {padding: 18px;}
+}

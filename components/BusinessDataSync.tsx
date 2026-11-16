@@ -115,6 +115,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
     <p className={styles.muted}>{sourceMode==='csv'?'Use a catalog export to supply exact product names, variants and photo links.':'Scan your public site, review the captured details, then choose when to refresh them.'}</p>
     {sourceMode==='website'&&<form className={styles.form} onSubmit={scan}>
       <label htmlFor={id+'-website'}>Public website homepage</label>
+      <p className={styles.muted}>Sell on Lazada or Shopee? Use a catalog CSV with products from your own shop.</p>
       <input id={id+'-website'} placeholder="https://yourbusiness.com" maxLength={2048} value={url}
         onChange={event=>setUrl(event.target.value)} disabled={locked} required/>
       <label htmlFor={id+'-frequency'}>Refresh schedule</label>

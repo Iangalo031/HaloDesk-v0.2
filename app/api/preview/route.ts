@@ -15,7 +15,14 @@ import {readWebsiteBusinessFacts,type WebsiteBusinessPage} from '@/lib/website-b
 import {buildWebsiteKnowledge} from '@/lib/website-knowledge';
 import {reviewedWebsiteFields} from '@/lib/website-review';
 import {isReceptionistProfile, suggestReceptionistProfile} from '@/lib/receptionist-style';
-import {validatePublicWebsiteUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
+import {validateWebsiteScanUrl,FacebookConnectionRequiredError} from '@/lib/website-safety';
+import {WebsiteReadError} from '@/lib/website-errors';
+
+function scanErrorCode(error: unknown) {
+ if (error instanceof FacebookConnectionRequiredError) return 'FACEBOOK_CONNECTION_REQUIRED';
+ if (error instanceof WebsiteReadError && error.code === 'MARKETPLACE_CATALOG_REQUIRED') return error.code;
+ return 'WEBSITE_UNAVAILABLE';
+}
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 function configured(isWebsite:boolean){
  const config=previewConfiguration();
@@ -39,7 +46,7 @@ export async function POST(req:Request){
    const body=await boundedJson(req,8_000);
    if(body.consent!==true||typeof body.url!=='string')throw new RequestError('Confirm that you may submit this business information for AI analysis.');
    testRequested=body.test_mode===true;
-   try{websiteUrl=validatePublicWebsiteUrl(body.url).toString();}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+   try{websiteUrl=validateWebsiteScanUrl(body.url).toString();}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,scanErrorCode(e));}
   }
   const config=configured(isJson);
   if(testRequested&&!ownerPreviewTestEnabled())
@@ -57,7 +64,7 @@ export async function POST(req:Request){
   let text='',photos:Awaited<ReturnType<typeof preparePhotos>>=[],sources:string[]=[],productLinks:WebsiteLink[]=[],products:WebsiteProductObservation[]=[],businessPages:WebsiteBusinessPage[]=[],truncated=false;
   let websiteCoverage:WebsiteCoverage|undefined;
   if(isJson){
-   try{const result=await extractWebsite(websiteUrl,{includeCatalog:true});text=result.text;sources=result.pages;productLinks=result.productLinks??[];products=result.products??[];businessPages=result.businessPages??[];truncated=result.truncated;websiteCoverage=result.coverage;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,e instanceof FacebookConnectionRequiredError?'FACEBOOK_CONNECTION_REQUIRED':'WEBSITE_UNAVAILABLE');}
+   try{const result=await extractWebsite(websiteUrl,{includeCatalog:true});text=result.text;sources=result.pages;productLinks=result.productLinks??[];products=result.products??[];businessPages=result.businessPages??[];truncated=result.truncated;websiteCoverage=result.coverage;}catch(e){throw new RequestError(e instanceof Error?e.message:'Website cannot be read. Upload a document instead.',422,scanErrorCode(e));}
   }else{
    if(!(req.headers.get('content-type')||'').includes('multipart/form-data'))throw new RequestError('Choose a supported file.',415);
    const request=await boundedRequest(req,6_000_000);

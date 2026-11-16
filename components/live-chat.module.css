@@ -1,0 +1,48 @@
+.supportActions {padding: 9px 16px 5px; display: flex; gap: 8px; flex-wrap: wrap; background: #fff;}
+.supportActions button {border: 1px solid #e0d9f9; color: #4d3789; padding: 7px 11px; border-radius: 9px; background: #f8f5ff; cursor: pointer; font-size: 12px; font-weight: 650;}
+.supportActions button:disabled {opacity: .55; cursor: default;}
+.chatNotice {margin: 5px 16px; padding: 10px 12px; background: #f6f2ff; border: 1px solid #e8e0f8; border-radius: 10px; color: #3f335b; font-size: 13px; line-height: 1.45;}
+.followForm {display: grid; gap: 10px; padding: 13px; margin: 6px 0; background: #faf8ff; border: 1px solid #e8e0f8; border-radius: 12px;}
+.chatFormPanel {margin: 0 16px; max-height: min(285px, 42dvh); overflow: auto;}
+.followForm label, .teamForm label {display: grid; gap: 4px; font-size: 13px; color: #372a54; font-weight: 600;}
+.followForm .consent {display: flex; align-items: center; font-weight: 450; gap: 8px;}
+.followForm input:not([type=checkbox]), .followForm textarea, .followForm select, .teamForm input, .statusSelect, .reply input {
+  width: 100%; min-width: 0; padding: 9px; border: 1px solid #dad2ee; border-radius: 8px; font: inherit; font-size: 13px; background: white; color: #252039;
+}
+.formActions, .toolbar, .requestActions {display: flex; gap: 9px; flex-wrap: wrap; align-items: center;}
+.formActions small {flex-basis: 100%;}
+.bell {position: fixed; right: 20px; top: 74px; z-index: 20; display: grid; justify-items: end; gap: 8px; max-width: min(330px, 92vw);}
+.bellButton {background: #fff; color: #493481; cursor: pointer; border: 1px solid #e2d9f8; border-radius: 12px; padding: 9px 13px; font: inherit; font-size: 13px; font-weight: 700; box-shadow: 0 3px 14px #3f256713;}
+.bellButton span {margin-left: 6px; color: #fff; padding: 2px 7px; border-radius: 999px; background: #6844cb;}
+.alertList, .toast {padding: 14px; background: white; border: 1px solid #e5def6; border-radius: 14px; box-shadow: 0 12px 30px #38246620; color: #322750;}
+.alertList {display: grid; gap: 9px; min-width: 220px;}
+.toast {display: flex; gap: 10px; align-items: center; font-size: 13px;}
+.toast button {border: none; margin-left: auto; color: #655d73; background: transparent; cursor: pointer; padding: 4px 5px;}
+.panel {padding: 18px; border: 1px solid #e7dff6; background: white; border-radius: 15px; min-width: 0;}
+.panel h2, .panel h3 {margin: 0 0 9px; color: #2b2142;}
+.panel p {font-size: 13px; line-height: 1.5; color: #554d68;}
+.toolbar {justify-content: space-between; margin-bottom: 14px;}
+.online {color: #166a50; font-weight: 700;}
+.away {color: #65566c; font-weight: 650;}
+.queue {display: grid; grid-template-columns: minmax(175px, .9fr) minmax(0, 2fr); gap: 16px;}
+.queueList {display: grid; align-content: start; gap: 8px;}
+.queueList a {display: grid; gap: 4px; padding: 11px 12px; border-radius: 10px; color: #3e2c6a; border: 1px solid #e8e0f7; background: #fff; font-size: 13px;}
+.queueList a[aria-current] {background: #f0eaff; border-color: #c6b4f3;}
+.queueList small {color: #615674;}
+.thread {display: grid; gap: 8px; max-height: min(500px, 52dvh); overflow-y: auto; padding: 10px 0;}
+.thread article {background: #f7f4ff; padding: 10px 13px; border-radius: 10px; overflow-wrap: anywhere;}
+.thread article p {margin: 4px 0; white-space: pre-wrap;}
+.thread article strong {font-size: 12px;}
+.reply {display: flex; align-items: center; gap: 8px; margin: 12px 0;}
+.team {margin-top: 18px;}
+.team summary {font-weight: 700; cursor: pointer; color: #45346e;}
+.teamForm {display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: 9px;}
+.records {display: grid; gap: 10px; list-style: none; padding: 0;}
+.records li {padding: 11px 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; border: 1px solid #e7dff6; border-radius: 10px; overflow-wrap: anywhere;}
+.records .statusSelect {width: auto;}
+.error {color: #9f2850; font-size: 13px;}
+@media (max-width: 720px) {
+  .bell {top: auto; bottom: 76px; right: 12px;}
+  .queue, .teamForm {grid-template-columns: minmax(0, 1fr);}
+  .panel {padding: 13px;}
+}
