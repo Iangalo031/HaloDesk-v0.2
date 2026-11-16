@@ -1,5 +1,6 @@
 import {notFound,redirect} from 'next/navigation';
 import {db} from '@/lib/db';
+import {readBookingCalendar} from '@/lib/booking';
 import {getOwner,ownerBusiness} from '@/lib/owner-auth';
 import {readPublishedBookingDrafts} from '@/lib/business-sync';
 import OwnerWorkspace from '@/components/OwnerWorkspace';
@@ -17,18 +18,20 @@ export default async function OwnerWorkspaceSettings({params,searchParams}:{
   const access=await ownerBusiness(slug);
   if(!access)notFound();
   const b=access.business,sql=db();
-  const [services,booking,query]=await Promise.all([
-    sql`SELECT id,name,description,duration_minutes,price,currency,active FROM services WHERE business_id=${b.id} ORDER BY name`,
+  const [services,booking,query,calendar]=await Promise.all([
+    sql`SELECT s.id,s.name,s.description,s.duration_minutes,s.price,s.currency,s.active,to_jsonb(s)->>'price_note' AS price_note
+      FROM services s WHERE s.business_id=${b.id} ORDER BY s.name`,
     readPublishedBookingDrafts(b.id),
     searchParams,
+    readBookingCalendar(b.id,true),
   ]);
 
   return <OwnerWorkspace business={b} ownerName={owner.display_name} section="settings" title="Settings" description="Choose what you want to update.">
     <WorkspaceSettings key={b.slug+':'+(b.brain_revision??0)}
       initial={{slug:b.slug,revision:b.brain_revision??0,name:b.name,category:b.category,description:b.description,
         instructions:b.instructions,timezone:b.timezone,open_time:String(b.open_time).slice(0,5),close_time:String(b.close_time).slice(0,5),open_days:b.open_days}}
-      websiteServices={booking?.suggestions??[]} preferredService={typeof query.service==='string'?query.service:undefined}
+      websiteServices={booking?.suggestions??[]} preferredService={typeof query.service==='string'?query.service:undefined} bookingCalendar={calendar}
       services={services.map(s=>({id:s.id,name:s.name,description:s.description,duration_minutes:Number(s.duration_minutes),
-        price:String(s.price),currency:String(s.currency),active:s.active}))}/>
+        price:s.price===null?'':String(s.price),currency:s.currency??'',pricing:s.price===null?'quote':'fixed',price_note:s.price_note??'',active:s.active}))}/>
   </OwnerWorkspace>;
 }

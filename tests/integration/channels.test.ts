@@ -66,7 +66,7 @@ async function directChannel(provider='messenger',asset='111',auto=true,business
 }
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
+ for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
 },30000);
 afterAll(async()=>{await pg?.close();});
@@ -291,7 +291,8 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const sql=fixture.sql,id=fixture.business.id,zone='America/Los_Angeles';
   const tomorrow=DateTime.now().setZone(zone).plus({days:1});
   await sql`UPDATE businesses SET category='Makeup artist',timezone=${zone},open_days='{1,2,3,4,5,6,7}',hours_verified=true,open_time='09:00',close_time='17:00' WHERE id=${id}`;
-  await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes) VALUES(${id},'Bridal Makeup',350,'USD',90)`;
+  await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes,price_note,duration_note)
+    VALUES(${id},'Bridal Makeup',NULL,NULL,120,'USD 350–600','90–120 minutes')`;
   const [staff]=await sql`INSERT INTO staff_members(business_id,name) VALUES(${id},'Test stylist') RETURNING id`;
   await sql`INSERT INTO staff_hours(business_id,staff_id,weekday,start_time,end_time) VALUES(${id},${staff.id},${tomorrow.weekday},'09:00','17:00')`;
   const date=tomorrow.toISODate()!;
@@ -299,6 +300,8 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
    expect(request.tools.some((tool:any)=>tool.name==='create_appointment')).toBe(true);
    expect(request.input[0].content).toContain('Use the current calendar capability');
    expect(request.input[0].content).not.toMatch(/Mode: preview|Preview has no live calendar/);
+   expect(JSON.parse(request.input[1].content).evidence.some((fact:{text:string})=>
+    fact.text.includes('USD 350–600') && fact.text.includes('90–120 minutes'))).toBe(true);
    const input=request.input.at(-1);
    if(input.type==='function_call_output'){
     const availability=JSON.parse(input.output);
@@ -323,6 +326,7 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   await message('review-booking','10:30 for Test Guest, +1 650 555 0100');
   const reviewMessage=sends().at(-1).message;
   expect(reviewMessage.text).toContain('phone ending 0100');
+  expect(reviewMessage.text).toContain('The business will confirm the final price.');
   expect(reviewMessage.text).not.toContain('+1 650 555 0100');
   expect(reviewMessage.quick_replies).toHaveLength(2);
   const [review]=await sql`SELECT id,status FROM messenger_booking_reviews WHERE business_id=${id}`;

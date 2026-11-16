@@ -79,7 +79,7 @@ export async function detectConflicts(business:Business,draft:ImportDraft):Promi
  const add=(id:string,question:string)=>questions.push({id,question,kind:'conflict',options:['update','keep']});
  for(const item of draft.services){const existing=services.find((s:any)=>nameKey(s.name)===nameKey(item.name));
   const bookable=isBookableImport(item);
-  if(existing&&bookable&&(Number(existing.duration_minutes)!==item.duration_minutes||Number(existing.price)!==item.price||String(existing.currency)!==item.currency||String(existing.description||'')!==item.description))add(`service:${nameKey(item.name)}`,`Service "${item.name}" has different bookable details. Update it or keep the existing values?`);
+  if(existing&&bookable&&(Number(existing.duration_minutes)!==item.duration_minutes||existing.price===null||Number(existing.price)!==item.price||String(existing.currency)!==item.currency||String(existing.description||'')!==item.description))add(`service:${nameKey(item.name)}`,`Service "${item.name}" has different bookable details. Update it or keep the existing values?`);
   if(!bookable&&!existing){const old=notes.find((n:any)=>nameKey(n.name)===nameKey(item.name));
    if(old&&(String(old.description)!==item.description||String(old.price_mode)!==item.price_mode||String(old.duration_mode)!==item.duration_mode||String(old.price_text)!==item.price_text||String(old.duration_text)!==item.duration_text))add(`note:${nameKey(item.name)}`,`The informational listing for "${item.name}" is different. Update it or keep it?`);}
  }
@@ -123,7 +123,7 @@ export async function applyImportedDraft(business:Business,draft:ImportDraft,dec
   // Remove superseded informational entry only when this service has verified bookable values.
   queries.push(sql`DELETE FROM service_import_notes WHERE business_id=${business.id} AND lower(name)=lower(${s.name})`);
   if(!current){queries.push(sql`INSERT INTO services(business_id,name,description,duration_minutes,price,currency) VALUES(${business.id},${s.name},${s.description},${s.duration_minutes},${s.price},${s.currency}) ON CONFLICT(business_id,name) DO NOTHING`);report.services_added++;}
-  else if(decision[`service:${nameKey(s.name)}`]==='update'){queries.push(sql`UPDATE services SET description=${s.description},duration_minutes=${s.duration_minutes},price=${s.price},currency=${s.currency} WHERE id=${current.id} AND business_id=${business.id}`);report.services_updated++;}
+  else if(decision[`service:${nameKey(s.name)}`]==='update'){queries.push(sql`UPDATE services SET description=${s.description},duration_minutes=${s.duration_minutes},price=${s.price},currency=${s.currency},price_note='',duration_note='' WHERE id=${current.id} AND business_id=${business.id}`);report.services_updated++;}
  }
  for(const f of draft.faqs){const current=(await sql`SELECT id FROM business_faqs WHERE business_id=${business.id} AND lower(question)=lower(${f.question}) LIMIT 1`)[0];
   if(!current){queries.push(sql`INSERT INTO business_faqs(business_id,question,answer) VALUES(${business.id},${f.question},${f.answer}) ON CONFLICT(business_id,question) DO NOTHING`);report.faqs_added++;}

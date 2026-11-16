@@ -100,7 +100,8 @@ it('shows published service drafts alongside the website sync and links to their
   })));
   const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
   await act(async()=>root?.render(<BusinessDataSync slug="makeup" timezone="America/Los_Angeles"/>));
-  const summary=[...mount.querySelectorAll('summary')].find(node=>node.textContent==='Booking drafts · 1');
+  expect(mount.querySelector('a[href="/owner/makeup/settings#services"]')?.textContent).toBe('Set up bookings ↗');
+  const summary=[...mount.querySelectorAll('summary')].find(node=>node.textContent==='Services found · 1');
   expect(summary?.parentElement?.textContent).toContain('USD 200 · 60 minutes');
   expect(summary?.parentElement?.querySelector('a')?.getAttribute('href'))
    .toBe('/owner/makeup/settings?service=Glamour%20Makeup#services');

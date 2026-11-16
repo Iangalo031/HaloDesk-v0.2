@@ -89,11 +89,45 @@
   text-align: left;
 }
 .actionLink:hover { text-decoration: underline; }
-.serviceImport { background: #f8f6ff; border: 1px solid #e9e2f9; border-radius: 13px; display: grid; gap: 11px; padding: 14px; }
-.serviceImportHeader h3 { margin: 0 0 4px; }
-.serviceImport select { background: #fff; border: 1px solid #e5e3ee; border-radius: 9px; color: var(--ink); display: block; margin-top: 4px; padding: 9px; width: 100%; }
-.sourceServiceDetails { font-size: 12px; }
-.sourceServiceDetails span { display: block; margin-top: 4px; }
+.bookingFields { border: 0; display: grid; gap: 16px; margin: 0; min-width: 0; padding: 0; }
+.bookingFields h3 { color: var(--ink); font-size: 17px; margin: 0; }
+.bookingIntro { background: #f8f6ff; border: 1px solid #e9e2f9; border-radius: 14px; display: grid; gap: 10px; padding: 16px; }
+.sourceTag { color: #5b46b8; font-size: 12px; font-weight: 700; }
+.sourceDetails { display: grid; gap: 12px; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); margin: 0; }
+.sourceDetails dt { color: #655e78; font-size: 12px; margin-bottom: 3px; }
+.sourceDetails dd { color: var(--ink); font-size: 14px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
+.bookingHelp { font-size: 13px; line-height: 1.55; }
+.bookingFields select, .serviceFields select, .serviceEditor select {
+  background: #fff;
+  border: 1px solid #ddd7ed;
+  border-radius: 9px;
+  color: var(--ink);
+  display: block;
+  font: inherit;
+  min-height: 42px;
+  margin-top: 5px;
+  padding: 8px 10px;
+  width: 100%;
+}
+.slotChoice, .bookingAvailability, .bookingSubmit { display: grid; gap: 8px; }
+.bookingAvailability { border-top: 1px solid #eeeaf9; padding-top: 16px; }
+.bookingDays { display: grid; gap: 5px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.bookingDays button {
+  background: #fff;
+  border: 1px solid #e1dcef;
+  border-radius: 8px;
+  color: #51496a;
+  font: inherit;
+  font-size: 12px;
+  min-height: 40px;
+  padding: 6px 0;
+}
+.bookingDays button[aria-pressed='true'] { background: #efeaff; border-color: #c8baf8; color: #4e359e; font-weight: 700; }
+.bookingTimes { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bookingTimes input { min-width: 0; }
+.calendarReady { font-size: 13px; line-height: 1.5; }
+.bookingSubmit :global(.btn) { justify-self: start; }
+.bookingSubmit .formError { color: #a52b44; }
 .serviceFields { border: 0; display: grid; gap: 11px; margin: 0; min-width: 0; padding: 0; }
 .serviceFields :global(.btn) { justify-self: start; }
 .calendarLinks { display: flex; flex-wrap: wrap; gap: 7px 16px; }
@@ -101,6 +135,10 @@
 .inactiveServices { border-top: 1px solid #eeeaf9; padding-top: 12px; }
 .inactiveServices summary { cursor: pointer; }
 .inactiveServices > div { display: grid; gap: 10px; padding-top: 10px; }
+.savedService { background: #faf9fd; border: 1px solid #ebe7f4; border-radius: 10px; padding: 12px; }
+.savedService strong { color: var(--ink); }
+.savedService small { color: #625c76; display: block; font-weight: 400; line-height: 1.55; margin-top: 4px; }
+.savedService :global(.service-editor) { margin-top: 10px; }
 .danger { color: #a32742; }
 .dangerButton { background: #a32742; border-color: #a32742; }
 .dangerButton:hover { background: #852035; }
@@ -144,4 +182,6 @@
 @media (max-width: 540px) {
   .dialogHeader, .dialogBody { padding: 16px; }
   .settingRow { padding-inline: 15px; }
+  .sourceDetails { grid-template-columns: 1fr; }
+  .bookingSubmit :global(.btn) { justify-self: stretch; }
 }

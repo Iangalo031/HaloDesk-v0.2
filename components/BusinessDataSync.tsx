@@ -51,23 +51,24 @@ function SyncBookingDrafts({booking,slug}:{booking:WebsiteBookingDrafts|null|und
   if(booking?.status==='unavailable')return <p className={styles.fine}>Service analysis is temporarily unavailable. Try another website sync to prepare booking drafts.</p>;
   const services=booking?.suggestions??[];
   if(!services.length)return null;
-  return <details className={styles.optional}>
-    <summary>Booking drafts · {services.length}</summary>
-    <p className={styles.fine}>{slug
-      ?'Choose a service and confirm its booking details to let customers schedule it.'
-      :'Publish this sync to make these drafts available for booking setup.'}</p>
-    <ul className={styles.syncServiceList}>
-      {services.map(service=><li key={service.name}><div>
-        <strong>{service.name}</strong>
-        <small>{[
-          service.price_text||(service.price!==null&&service.currency?service.currency+' '+service.price:''),
-          service.duration_text||(service.duration_minutes!==null?service.duration_minutes+' minutes':''),
-        ].filter(Boolean).join(' · ')||'Confirm booking details'}</small>
-      </div>
-      {slug&&<a href={`/owner/${slug}/settings?service=${encodeURIComponent(service.name)}#services`}>Set up booking</a>}
-      </li>)}
-    </ul>
-  </details>;
+  return <div className={styles.bookingFound}>
+    {slug&&<a className="btn btn-secondary" href={`/owner/${slug}/settings#services`}>Set up bookings ↗</a>}
+    <details className={styles.optional}>
+      <summary>Services found · {services.length}</summary>
+      {!slug&&<p className={styles.fine}>Publish this sync to use these services in booking setup.</p>}
+      <ul className={styles.syncServiceList}>
+        {services.map(service=><li key={service.name}><div>
+          <strong>{service.name}</strong>
+          <small>{[
+            service.price_text||(service.price!==null&&service.currency?service.currency+' '+service.price:''),
+            service.duration_text||(service.duration_minutes!==null?service.duration_minutes+' minutes':''),
+          ].filter(Boolean).join(' · ')||'Review booking details'}</small>
+        </div>
+        {slug&&<a href={`/owner/${slug}/settings?service=${encodeURIComponent(service.name)}#services`}>Booking setup</a>}
+        </li>)}
+      </ul>
+    </details>
+  </div>;
 }
 
 export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{slug:string;timezone:string;sourceMode?:'website'|'csv'}) {
@@ -207,7 +208,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
     {error&&<p className="v4-warning" role="alert">{error}</p>}
     {review&&run&&<div className={styles.reviewNotice} role="status"><div>
       <strong>Your {run.source==='csv'?'catalog import':'website scan'} is ready to review</strong>
-      <p>{run.product_count} catalog products{bookingDraftCount>0?' · '+bookingDraftCount+' booking draft'+(bookingDraftCount===1?'':'s'):''}
+      <p>{run.product_count} catalog products{bookingDraftCount>0?' · '+bookingDraftCount+' '+(bookingDraftCount===1?'service':'services')+' found':''}
         {run.source==='website'?' · '+galleryCoverage(reviewGalleries):''}</p>
     </div><button type="button" onClick={()=>setReviewOpen(true)}>Review draft →</button></div>}
     <SidePanel open={reviewOpen&&!!review} onClose={()=>setReviewOpen(false)} title="Review your catalog & source" description="Check captured details and coverage before publishing. Closing this panel keeps the draft.">

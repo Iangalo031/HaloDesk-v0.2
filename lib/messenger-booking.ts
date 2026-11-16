@@ -40,13 +40,13 @@ function bookingTime(date:string,time:string,zone:string) {
   return DateTime.fromISO(date+'T'+time,{zone}).toFormat('ccc, MMM d · h:mm a')+' ('+zone+')';
 }
 
-export function messengerBookingReviewText(review:MessengerBookingReview,business:Business) {
+export function messengerBookingReviewText(review:MessengerBookingReview,business:Business,quote=false) {
   const {values,language,id}=review,code=id.slice(0,8).toUpperCase();
   const summary=values.service_name+'\n'+bookingTime(values.date,values.start_time,business.timezone)+'\n'+values.customer_name+
     ' · phone ending '+values.customer_phone.replace(/\D/g,'').slice(-4)+(values.staff_name?'\n'+values.staff_name:'');
   return language==='fil'
-    ?'Paki-review ang appointment mo.\n\n'+summary+'\n\nI-confirm ang booking sa button o i-reply ang CONFIRM BOOKING '+code+' sa loob ng 10 minuto. Iche-check ulit ang availability.'
-    :'Please review your appointment.\n\n'+summary+'\n\nTap Confirm booking or reply CONFIRM BOOKING '+code+' within 10 minutes. We’ll check the time again.';
+    ?'Paki-review ang appointment mo.\n\n'+summary+(quote?'\nKukumpirmahin ng business ang final na presyo.':'')+'\n\nI-confirm ang booking sa button o i-reply ang CONFIRM BOOKING '+code+' sa loob ng 10 minuto. Iche-check ulit ang availability.'
+    :'Please review your appointment.\n\n'+summary+(quote?'\nThe business will confirm the final price.':'')+'\n\nTap Confirm booking or reply CONFIRM BOOKING '+code+' within 10 minutes. We’ll check the time again.';
 }
 
 export async function handleMessengerBookingCommand(business:Business,session:string,content:string,trackNotification?:(task:Promise<void>)=>void) {

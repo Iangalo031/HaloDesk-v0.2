@@ -184,7 +184,14 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const productCards=catalog.length>0&&(!channel||messenger);
     const passages=websitePassages(knowledge,message,history.map(turn=>turn.content),messenger?9_000:undefined);
     const staff=messenger?(calendar?.staff_names??[]).map(name=>({name})):roster;
-    const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...services.map(s=>({...s,price:Number(s.price),price_mode:'exact',duration_mode:'exact'})),...informational],staff,faqs}));
+    const serviceFacts=services.map(service=>({
+      ...service,
+      price:service.price===null?null:Number(service.price),
+      price_mode:service.price===null?'upon_assessment':'exact',
+      price_text:service.price===null?[service.price_note,'Final price is confirmed by the business.'].filter(Boolean).join(' '):'',
+      duration_mode:service.duration_note?'estimated':'exact',duration_text:service.duration_note,
+    }));
+    const knownFacts=verifiedFacts(validateImport({business:{name:business.name,description:business.description,open_time:business.hours_verified===false?null:String(business.open_time).slice(0,5),close_time:business.hours_verified===false?null:String(business.close_time).slice(0,5),open_days:business.open_days,timezone:business.timezone},services:[...serviceFacts,...informational],staff,faqs}));
     const localNow=DateTime.now().setZone(business.timezone).toISO();
     const galleries=conversationGalleries(messenger?knowledge:passages);
     const profile=profileForCategory(business.category);
@@ -249,6 +256,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     let pendingStock:PendingStockAlert|null=null;
     let pendingBooking:{token:string;values:import('@/lib/booking').BookingValues}|null=null;
     let messengerReview:MessengerBookingReview|undefined;
+    let bookingNeedsQuote=false;
     let natural:ReturnType<typeof renderConversation>|null=null;
     const clinic=profile==='clinic';
     let response=await requestReply(clinic);
@@ -294,6 +302,8 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
               const slots=await availableSlots(business,values.date,values.service_name,values.staff_name);
               if(!('available_times' in slots)||!(slots.available_times as string[]|undefined)?.includes(values.start_time))result={success:false,error:'That time is unavailable. Check actual slots first.'};
               else{
+                const serviceName=values.service_name.trim().toLowerCase();
+                bookingNeedsQuote=services.find(service=>service.name.toLowerCase()===serviceName)?.price===null;
                 if(messenger)messengerReview={id:randomUUID(),values:details.values,
                   language:messengerBookingLanguage([...history.filter(turn=>turn.role==='user').slice(-2).map(turn=>turn.content),message].join(' '))};
                 else pendingBooking={token:await bookingIntent(business.id,session,values),values};
@@ -311,7 +321,8 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const latestControl=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
     if(latestControl[0]?.mode==='human')return NextResponse.json({reply:null,mode:'human',notice:'Staff has taken over this conversation.'});
     if(!pendingBooking&&!messengerReview&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog,{galleries,question:message});
-    const replyText=messengerReview?messengerBookingReviewText(messengerReview,business):pendingBooking?`Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
+    const replyText=messengerReview?messengerBookingReviewText(messengerReview,business,bookingNeedsQuote):pendingBooking?
+      `Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. ${bookingNeedsQuote?'The business will confirm the final price. ':''}Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
     const stockItem=pendingStock?pendingStock.product+(pendingStock.variant?' ('+pendingStock.variant+')':''):'';
     const stockPrompt=messenger&&pendingStock?(pendingStock.language==='fil'
       ?'\n\nPara sa isang stock alert dito para sa '+stockItem+', i-reply ang Abisuhan ako. Puwede kang abisuhan kapag kinumpirma ng business ang stock at bukas ang Messenger reply window.'

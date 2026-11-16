@@ -6,21 +6,22 @@ import OwnerNotificationSettings from './OwnerNotificationSettings';
 import WorkspaceBrainActions from './WorkspaceBrainActions';
 import WorkspaceDialog from './WorkspaceDialog';
 import type {ImportDraft} from '@/lib/import-draft';
+import type {BookingCalendarStatus} from '@/lib/booking';
 import styles from './workspace-settings.module.css';
 
 const settings={
   profile:{title:'Business profile',description:'Name, category, and public description.',anchor:'profile'},
   hours:{title:'Business hours',description:'Opening times, workdays, and time zone.',anchor:'hours'},
   receptionist:{title:'AI receptionist',description:'Review the preset and set instructions for replies.',anchor:'receptionist-instructions'},
-  services:{title:'Bookable services',description:'Service prices, durations, and availability.',anchor:'services'},
+  services:{title:'Booking setup',description:'Choose which services customers can book.',anchor:'services'},
   notifications:{title:'Owner notifications',description:'Choose which workspace events email you.',anchor:'notifications'},
 };
 type Section=BusinessSettingsSection|'notifications';
 const businessSections:Section[]=['profile','hours','receptionist','services'];
 
-export default function WorkspaceSettings({initial,services,websiteServices,preferredService}:{
+export default function WorkspaceSettings({initial,services,websiteServices,preferredService,bookingCalendar}:{
   initial:BusinessSettingsInitial;services:BusinessServiceSettings[];
-  websiteServices:ImportDraft['services'];preferredService?:string;
+  websiteServices:ImportDraft['services'];preferredService?:string;bookingCalendar?:BookingCalendarStatus;
 }){
   const [section,setSection]=useState<Section|null>(null);
   useEffect(()=>{
@@ -59,7 +60,7 @@ export default function WorkspaceSettings({initial,services,websiteServices,pref
     {section&&<WorkspaceDialog key={section} title={settings[section].title} onDismiss={()=>select(null)}>
       {section==='notifications'?<OwnerNotificationSettings slug={initial.slug} inDialog/>:
         <BusinessSettings apiBase="/api/owner" initial={initial} initialServices={services} section={section}
-          websiteServices={websiteServices} preferredService={preferredService}/>}
+          websiteServices={websiteServices} preferredService={preferredService} bookingCalendar={bookingCalendar}/>}
     </WorkspaceDialog>}
   </div>;
 }

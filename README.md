@@ -1,4 +1,6 @@
-> **Current v0.9.33.** Website sync prepares booking drafts alongside the website and portfolio review. Apply [db/migrate-v0.9.33.sql](db/migrate-v0.9.33.sql) and follow [UPGRADE-v0.9.33.md](UPGRADE-v0.9.33.md).
+> **Current v0.9.34.** Enable bookings for website services from one review. Apply [db/migrate-v0.9.34.sql](db/migrate-v0.9.34.sql) and follow [UPGRADE-v0.9.34.md](UPGRADE-v0.9.34.md).
+
+> **v0.9.33.** Website sync prepares booking drafts alongside the website and portfolio review. See [UPGRADE-v0.9.33.md](UPGRADE-v0.9.33.md).
 
 > **v0.9.32.** Messenger sends published work sample photos first. See [UPGRADE-v0.9.32.md](UPGRADE-v0.9.32.md).
 

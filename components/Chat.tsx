@@ -7,7 +7,7 @@ import AssistantMessage from './AssistantMessage';
 import type {MessageMedia} from '@/lib/product-media';
 import {profileForCategory} from '@/lib/receptionist-style';
 type Entry={role:'assistant'|'user'|'staff',content:string}&MessageMedia;
-type PublicService={name:string;price:string;currency:string;duration_minutes:number};
+type PublicService={name:string};
 const chatSessionId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const stockChatKey=(slug:string)=>'halodesk-stock-chat-'+slug;
 function savedStockChat(slug:string):{session:string;expiresAt:number}|null{

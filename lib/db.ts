@@ -13,7 +13,8 @@ export type Business = {
 };
 export type Service = {
   id: string; business_id: string; name: string; description: string;
-  duration_minutes: number; price: string; currency: string; active: boolean;
+  duration_minutes: number; price: string | null; currency: string | null; active: boolean;
+  price_note?: string; duration_note?: string;
 };
 
 export async function findBusiness(slug: string): Promise<Business | null> {
