@@ -31,6 +31,7 @@ import {revokeFacebookSubject} from '@/lib/facebook/accounts';
 import {channelTokenContext,connectFacebookChannel,facebookChannelAssets,createWhatsAppSignup,completeWhatsAppSignup} from '@/lib/channels';
 import {enqueueMetaPayload,metaIncoming} from '@/lib/channel-webhook';
 import {runChannelWorker,queueChannelStaffReply,channelText} from '@/lib/channel-worker';
+import {messengerSamples} from '@/lib/messenger-replies';
 import * as webhook from '@/app/api/webhooks/meta/route';
 import * as channelAPI from '@/app/api/owner/channels/route';
 import {POST as setup} from '@/app/api/owner/setup/route';
@@ -194,10 +195,19 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const photo=(i:number)=>({url:'https://cdn.merchant-shop.com/look'+i+'.jpg',thumbnailUrl:'https://cdn.merchant-shop.com/thumb'+i+'.jpg'});
   const galleryUrl='https://merchant-shop.com/beauty';
   const draft={websiteKnowledge:[{title:'Beauty portfolio',url:galleryUrl,text:'Reviewed beauty portfolio with examples of our makeup looks.',galleryPhotos:[photo(1),photo(2),photo(3)]}]};
+  const gallery=[{url:galleryUrl,name:'Beauty portfolio',photos:[photo(1),photo(2),photo(3)]}];
+  for(const question of ['Do you have samples?','Hi, may samples ba kayo ng services nyo?','May sample pics?',
+      'Patingin po ng sample pics','Meron po kayong sample pictures?','Can I see your work?']){
+   expect(messengerSamples(question,gallery,draft.websiteKnowledge)?.galleries).toEqual(gallery);
+  }
+  for(const question of ['Can I see bridal samples?','May sample photos kayo at pwede mag-book bukas?',
+      'Can I see a picture of it?','Please do not send sample pictures']){
+   expect(messengerSamples(question,gallery,draft.websiteKnowledge)).toBeNull();
+  }
   await sql`INSERT INTO import_jobs(business_id,owner_user_id,filename,status,draft,applied_at)
     VALUES(${id},${fixture.owner.id},'Reviewed gallery','applied',${JSON.stringify(draft)}::jsonb,now())`;
   await webhook.POST(signed(meta('messenger','111','greeting','boss')));
-  await webhook.POST(signed(meta('messenger','111','samples','hi may samples ba kayo ng services nyo?')));
+  await webhook.POST(signed(meta('messenger','111','samples','may sample pictures kayo?')));
   await runChannelWorker();
   expect(sends()).toHaveLength(3);
   expect(sends()[0].message.text).toBe('Hi po! 👋 Anong maitutulong namin?');

@@ -5,11 +5,15 @@ import {websiteGalleryPage} from './website-gallery';
 import {messengerBookingLanguage} from './messenger-booking';
 import {catalogKey} from './preview-catalog';
 
-const sampleQuestion=/^(?:(?:do you have|can i see|could i see|can you show me|may|meron ba kayong|patingin ng) (?:any |some |mga )?)?(?:(?:(?:work|makeup) )?samples?(?: (?:photos?|pictures?))?|(?:your )?portfolio)(?: ba(?: kayo)?)?(?: ng (?:mga )?services?(?: (?:nyo|niyo|ninyo))?| of (?:your )?(?:work|services?))?(?: po)?$/i;
+const sampleRequest=/^(?:do you have|(?:can|could|may) i (?:see|view)|(?:(?:can|could) you )?(?:show|send|share)(?: me)?|may(?:roon)?|meron|patingin(?: ng)?|paki(?:pakita|tingin)(?: ang| ng)?|pakita(?: mo)?(?: ang| ng)?) /i;
+const sampleCourtesy=/\b(?:any|some|mga|ba|kayo|kayong|po|please)\b/gi;
+const generalSampleScope=/ (?:ng services?(?: (?:nyo|niyo|ninyo))?|of (?:your )?(?:work|services?))$/i;
+const generalSampleSubject=/^(?:(?:work |makeup )?samples?(?: (?:photos?|pictures?|pics?|larawan|litrato))?|(?:your )?portfolio|your work)$/i;
 const bookingQuestion=/^(?:((?:can|could|may) i (?:book|schedule)(?: an appointment)?)|(?:pwede|puwede)(?: ba(?:ng|kong| kong| ako(?:ng)?)?| ako(?:ng)?) (?:mag(?: *pa)?[ -]*)?book)(?: (?:for )?(today|tomorrow|ngayon|bukas))?(?: po)?$/i;
 
 function messengerQuestion(question:string) {
-  return question.trim().replace(/^(?:hi|hello|hey)(?: po)?[,.! ]+\s*/i,'').replace(/[!.?]+$/u,'').trim();
+  return question.normalize('NFKC').replace(/\s+/g,' ').trim()
+    .replace(/^(?:hi|hello|hey)(?: po)?[,.! ]+/i,'').replace(/[!.?]+$/u,'').trim();
 }
 
 export function messengerGreeting(question:string):string|null {
@@ -20,8 +24,12 @@ export function messengerGreeting(question:string):string|null {
 
 export function messengerSamples(question:string,galleries:GalleryCard[],pages:WebsiteKnowledgePage[]){
   const clean=messengerQuestion(question);
-  if(!sampleQuestion.test(clean))return null;
-  const fil=messengerBookingLanguage(clean)==='fil';
+  // Retain subjects and other requests so a specific or compound question reaches the grounded reply.
+  const subject=clean.replace(sampleCourtesy,' ').replace(/\s+/g,' ').trim()
+    .replace(sampleRequest,'').replace(generalSampleScope,'');
+  if(!generalSampleSubject.test(subject))return null;
+  const fil=messengerBookingLanguage(clean)==='fil'||
+    /^(?:may (?!i\b)|(?:mayroon|meron|pakita|pakipakita|pakitingin|mga)\b)/i.test(clean);
   const seen=new Set<string>();
   const preview=normalizeGalleryCards(galleries.length>1?galleries.flatMap(gallery=>{
     const photo=gallery.photos.find(item=>!seen.has(item.url)&&!seen.has(item.thumbnailUrl??item.url));
