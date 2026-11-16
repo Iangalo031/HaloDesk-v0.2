@@ -3,7 +3,7 @@ import {db} from './db';
 import {createSyncCrawler, syncStartPages, type PendingSyncPage, type SyncPageResult} from './business-sync-crawl';
 import {syncCatalogLimit, syncPageLimit} from './business-sync-model';
 import {businessSyncEnabled, queueWebsiteSync, reviewSync, syncProductRows} from './business-sync';
-import {buildWebsiteKnowledge} from './website-knowledge';
+import {buildWebsiteKnowledge,syncedGalleryPageLimit,websiteKnowledgePageLimit} from './website-knowledge';
 import {readWebsiteBusinessFacts, type WebsiteBusinessPage} from './website-business';
 import {syncCatalogColors} from './catalog-color-sync';
 
@@ -101,12 +101,25 @@ async function saveBatch(job: Job, token: string, batch: SyncPageResult[]) {
 
 async function finishJob(job: Job, token: string) {
   const sql=db(),{id,business_id:business}=job;
-  const pages=await sql`SELECT kind,business_page FROM business_sync_pages WHERE business_id=${business} AND run_id=${id}
-    AND status='read' AND business_page IS NOT NULL ORDER BY (kind='home') DESC,priority DESC,url LIMIT 7`;
+  const pages=await sql`WITH readable AS (
+    SELECT kind,priority,url,business_page FROM business_sync_pages WHERE business_id=${business} AND run_id=${id}
+      AND status='read' AND business_page IS NOT NULL
+  ), business_pages AS (
+    SELECT * FROM readable ORDER BY (kind='home') DESC,priority DESC,url LIMIT ${websiteKnowledgePageLimit}
+  ), galleries AS (
+    SELECT page.kind,page.priority,page.url,
+      jsonb_build_object('url',business_page->>'url','title',business_page->>'title','text','',
+        'galleryPhotos',business_page->'galleryPhotos') AS business_page
+    FROM readable page WHERE jsonb_typeof(business_page->'galleryPhotos')='array'
+      AND NOT EXISTS(SELECT 1 FROM business_pages original WHERE original.url=page.url)
+    ORDER BY (kind='home') DESC,priority DESC,page.url LIMIT ${syncedGalleryPageLimit}
+  ), selected AS (
+    SELECT * FROM business_pages UNION ALL SELECT * FROM galleries
+  ) SELECT kind,business_page FROM selected ORDER BY (kind='home') DESC,priority DESC,url`;
   const home=pages.find(page=>page.kind==='home')?.business_page as WebsiteBusinessPage | undefined;
   const businessPages=pages.map(page=>page.business_page as WebsiteBusinessPage);
-  const knowledge=home?buildWebsiteKnowledge(businessPages,home.url):[];
-  const facts=home?readWebsiteBusinessFacts(businessPages,[]):[];
+  const knowledge=home?buildWebsiteKnowledge(businessPages,home.url,{includeExtraGalleries:true}):[];
+  const facts=home?readWebsiteBusinessFacts(businessPages.slice(0,websiteKnowledgePageLimit),[]):[];
   const [finished]=await sql`UPDATE business_sync_runs SET knowledge=${JSON.stringify(knowledge)}::jsonb,
       facts=${JSON.stringify(facts)}::jsonb,finished_at=now(),media=halodesk_catalog_media(business_id,id)
     WHERE business_id=${business} AND id=${id} AND status='running' AND worker_token=${token}

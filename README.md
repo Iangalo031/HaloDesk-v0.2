@@ -1,4 +1,6 @@
-> **Current v0.9.28.** Messenger can send reviewed sample and product photos, check appointment times, and confirm bookings in the original conversation. Separate worker slots reduce waits between independent chats. Apply [db/migrate-v0.9.28.sql](db/migrate-v0.9.28.sql) before deployment. See [UPGRADE-v0.9.28.md](UPGRADE-v0.9.28.md).
+> **Current v0.9.29.** Website sync finds portfolio pages and shows the captured work samples in Business Brain. Published photos can appear in Messenger. See [UPGRADE-v0.9.29.md](UPGRADE-v0.9.29.md) for deployment and rescan steps.
+
+> **v0.9.28.** Messenger can send reviewed sample and product photos, check appointment times, and confirm bookings in the original conversation. Separate worker slots reduce waits between independent chats. Apply [db/migrate-v0.9.28.sql](db/migrate-v0.9.28.sql) before deployment if pending. See [UPGRADE-v0.9.28.md](UPGRADE-v0.9.28.md).
 
 > **v0.9.27.** Edit or remove Business Brain information, reuse the same workspace for a different business, and send stock alerts in the customer’s website chat or Messenger thread. Apply [db/migrate-v0.9.27.sql](db/migrate-v0.9.27.sql) before deployment. See [UPGRADE-v0.9.27.md](UPGRADE-v0.9.27.md).
 

@@ -212,12 +212,14 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   expect((await (await ownerConversations.GET(new Request(url))).json()).messages.at(-1)).toMatchObject({delivery_status:'sent',media_status:'sent'});
 
   fixture.rejectMedia=true;
-  await webhook.POST(signed(meta('messenger','111','samples-again','do you have samples?')));
+  await webhook.POST(signed(meta('messenger','111','samples-again','May mga sample photos ba kayo?')));
   await runChannelWorker();
   const [last]=await sql`SELECT status,media_status FROM channel_outgoing WHERE business_id=${id} ORDER BY created_at DESC LIMIT 1`;
   expect(last).toEqual({status:'sent',media_status:'failed'});
   await runChannelWorker();
   expect(sends()).toHaveLength(5);
+  expect(sends()[3].message.text).toContain('Oo, heto ang ilang sample ng work namin.');
+  expect(fixture.aiCalls).toBe(0);
  });
  it('uses the specific reviewed product thumbnail in a Messenger photo card',async()=>{
   await directChannel();

@@ -4,6 +4,7 @@ import {catalogUrl, isProductUrl, matchWebsiteProducts, productUrlKey} from './p
 import {requestPage, summarizeHtml, WebsiteHttpError, websiteRobots} from './website-extract';
 import {validateWebsiteScanUrl} from './website-safety';
 import {websiteLinkPriority, type WebsiteBusinessPage} from './website-business';
+import {websiteGalleryPage} from './website-gallery';
 import type {SyncProduct} from './business-sync-model';
 import {WebsiteReadError,websiteReadFailure} from './website-errors';
 
@@ -25,6 +26,8 @@ const catalogPath = /\/(?:collections?|shop|store|catalog(?:ue)?|product-categor
 const excludedPath = /\/(?:account|cart|checkout|login|logout|register|search|wp-admin|admin|api)(?:\/|$)/i;
 const nonBusinessSitemap = /(?:^|[\/_-])(?:posts?|blogs?|authors?|tags?|news)(?:[._/-]|$)/i;
 const limits = {linksPerPage: 1_200, sitemapEntries: 2_201};
+// Portfolio builders can include substantial gallery state alongside the visible HTML.
+const businessPageBytes = 900_000;
 const priority = {home: 100, sitemap: 90, business: 84, collection: 80, product: 60};
 const siteHost = (url: URL) => url.hostname.replace(/^www\./i, '');
 
@@ -49,7 +52,7 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
     if (!inScope(url)) throw new WebsiteReadError('OUTSIDE_SOURCE','A page redirected outside the approved business website.');
     await robots.permitted(url);
   }
-  function discover(raw: string, from: URL, kind?: SyncPageKind): SyncPage | null {
+  function discover(raw: string, from: URL, kind?: SyncPageKind, linkScore=0): SyncPage | null {
     try {
       const url = validateWebsiteScanUrl(new URL(raw, from).href);
       if (!inScope(url) || /\.(?:pdf|docx?|jpe?g|png|webp|gif|svg|zip)$/i.test(url.pathname)) return null;
@@ -71,10 +74,12 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
       if (catalogPath.test(url.pathname) || (url.pathname === '/' && pagination.size)) {
         return {url: url.href, kind: 'collection', priority: priority.collection};
       }
-      if (url.pathname === '/' || (!kind && websiteLinkPriority('', url.pathname).score < 6)) return null;
-      if (kind === 'business' || websiteLinkPriority('', url.pathname).score >= 6) {
+      const businessScore = Math.max(linkScore,websiteLinkPriority('',url.pathname).score);
+      const businessPage = kind === 'business' || businessScore >= 6 || websiteGalleryPage('', url.pathname);
+      if (url.pathname !== '/' && businessPage) {
         url.search = '';
-        return {url: url.href, kind: 'business', priority: priority.business};
+        // Prioritize services, hours and contact evidence in the seven text pages.
+        return {url: url.href, kind: 'business', priority: priority.business+Math.min(5,Math.max(0,businessScore-6))};
       }
       return null;
     } catch {
@@ -91,7 +96,8 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
       const url = validateWebsiteScanUrl(page.url);
       await check(url);
       stage='fetch';
-      const response = await requestPage(url, 0, page.kind === 'sitemap' ? 'sitemap' : 'html', signal, check);
+      const response = await requestPage(url, 0, page.kind === 'sitemap' ? 'sitemap' : 'html', signal, check,
+        page.kind === 'business' ? businessPageBytes : undefined);
       stage='parse';
       if (page.kind === 'sitemap') {
         const $ = load(response.html, {xml: true});
@@ -129,7 +135,7 @@ export function createSyncCrawler(website: string, signal: AbortSignal) {
           const found = discover(href, response.url);
           return found?.kind === 'collection' || found?.kind === 'product' ? found : null;
         }),
-        ...summary.links.filter(link => link.score >= 6).map(link => discover(link.href, response.url, 'business')),
+        ...summary.links.filter(link => link.score >= 6).map(link => discover(link.href, response.url, 'business',link.score)),
         ...(page.kind === 'home' ? [
           discover('/sitemap.xml', response.url, 'sitemap'),
           ...(await robots.sitemaps(response.url)).map(sitemap => discover(sitemap, response.url, 'sitemap')),

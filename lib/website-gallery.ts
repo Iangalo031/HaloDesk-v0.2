@@ -6,15 +6,22 @@ import {resolvePhoto, responsivePhotos} from './website-products';
 export const galleryPageHint = /\b(?:galler(?:y|ies)|portfolio|work samples|our work|lookbook|project photos)\b/i;
 const galleryRegion = '[data-gallery],[data-hook*="gallery" i],[data-testid*="gallery" i],[aria-label*="gallery" i],.gallery,.photo-gallery,.portfolio-gallery';
 const excludedRegion = 'header,footer,nav,aside,template,[hidden],[inert],[aria-hidden="true"],[data-product-card],.product-card';
-const galleryCategory = /^(?:beauty|bridal|creative|editorial|events|headshots|photoshoots|portraits)$/i;
+const galleryCategory = /^(?:beauty|bridal|creative|editorial|events|head[ -]?shots|photo[ -]?shoots|portraits)$/i;
+
+/** Match portfolio navigation and category pages even when their label is just “Beauty”. */
+export function websiteGalleryPage(label: string, pathname: string) {
+  const slug = pathname.split('/').filter(Boolean).at(-1)?.replace(/[-_]+/g, ' ') ?? '';
+  const title = label.split('|', 1)[0].trim();
+  return galleryPageHint.test(title + ' ' + pathname.replace(/[-_/]/g, ' ')) ||
+    galleryCategory.test(title) || galleryCategory.test(slug);
+}
 
 /** Read photographs attached to a work gallery, excluding ordinary page graphics. */
 export function readWebsiteGallery($: CheerioAPI, page: URL, title: string): GalleryPhoto[] {
   if (isProductUrl(page)) return [];
   const scope = $('main').length ? $('main').first() : $('body');
-  const slug = page.pathname.split('/').filter(Boolean).at(-1) ?? '';
   const namedGallery = galleryPageHint.test(title + ' ' + page.pathname.replace(/[-_/]/g, ' '));
-  const inPortfolio = namedGallery || galleryCategory.test(slug);
+  const inPortfolio = websiteGalleryPage(title, page.pathname);
   const hasGalleryRegion = scope.is(galleryRegion) || scope.find(galleryRegion).toArray().some(node =>
     !$(node).closest(excludedRegion).length && $(node).find('img').length > 0);
   const photos: GalleryPhoto[] = [];

@@ -35,6 +35,12 @@
 .syncActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:5px}
 .syncStatus{margin-top:12px;color:#63667d;font-size:13px}
 .syncStatus p{margin:0 0 5px}
+.syncGalleries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:12px;margin-top:12px}
+.syncGallery{min-width:0;border:1px solid #eeeaf7;border-radius:12px;background:#fcfbff;padding:12px}
+.syncGallery>a{color:#5738b5;font-size:13px;font-weight:650;overflow-wrap:anywhere}
+.syncGalleryImages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.syncGalleryImages a{display:block;aspect-ratio:1;overflow:hidden;border-radius:7px;background:#f3f0fa}
+.syncGalleryImages img{display:block;width:100%;height:100%;object-fit:cover}
 .syncApproval{display:flex;align-items:flex-start;gap:7px;margin:12px 0 8px;font-size:13px}
 .status{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 17px}
 .status h2{font-size:14px;margin:0 0 3px}

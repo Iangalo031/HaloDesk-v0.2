@@ -47,6 +47,9 @@ import {GET as productPhotos} from '@/app/api/public/business/[slug]/photos/rout
 import syncFunction from '../../netlify/functions/business-sync';
 import {readBrainSummary,readBrainCatalog} from '@/lib/business-brain';
 import {GET as ownerCatalog} from '@/app/api/owner/catalog/route';
+import {conversationGalleries} from '@/lib/conversation-answer';
+import {messengerPhotoTemplate,messengerSamples} from '@/lib/messenger-replies';
+import {storeMessageMedia} from '@/lib/product-media';
 
 const host='https://studio-one.com', productUrl=host+'/products/legacy-code';
 const productPhoto=host+'/media/moonlight.jpg';
@@ -217,6 +220,54 @@ describe('owner business data sync',()=>{
     const response=await productPhotos(new Request(app+card.photoGallery.href),{params:Promise.resolve({slug:'sync-store'})});
     expect(response.status).toBe(200);expect((await response.json()).photos).toHaveLength(3);
     expect(fixture.calls.some(url=>url.includes('/media/'))).toBe(false);
+  });
+
+  it('finds portfolio categories and publishes work samples independently of the product catalog',async()=>{
+    fixture.pages.clear();
+    const galleries=[['/beauty','Beauty'],['/creative','Creative'],['/editorial','Editorial'],['/headshotd','Headshots'],['/events','Events']];
+    fixture.pages.set('/robots.txt',{body:'User-agent: *\nAllow: /'});
+    fixture.pages.set('/sitemap.xml',{type:'text/xml',body:`<urlset><url><loc>${host}/events</loc></url></urlset>`});
+    fixture.pages.set('/',{body:`<nav>
+      ${galleries.slice(0,4).map(([path,name])=>`<a href="${path}">${name}</a>`).join('')}
+      <a href="/bio">Bio</a><a href="/contact">Contact</a><a href="/services">Services</a></nav>
+      <main><h1>Studio One Makeup</h1><p>We offer makeup and styling for special occasions.</p></main>`});
+    fixture.pages.set('/bio',{body:'<title>Bio</title><main>Studio One provides makeup and hairstyling for events.</main>'});
+    fixture.pages.set('/contact',{body:'<title>Contact</title><main>Email booking@studio-one.com for makeup inquiries.</main>'});
+    fixture.pages.set('/services',{body:'<title>Services</title><main>Bridal makeup includes a consultation before the wedding.</main>'});
+    for(const [path,name] of galleries){
+      const photos=[1,2,3].map(index=>{
+        const imagePath=path==='/creative'&&index===1?'/beauty':path;
+        return `<img src="/media${imagePath}-${index}.jpg" alt="${name} look ${index}">`;
+      }).join('');
+      const page=`<title>${name} | Studio One</title><header><img src="/media/header.jpg"></header><main>${photos}</main>`;
+      fixture.pages.set(path,{body:path==='/headshotd'?page+'<!--'+' '.repeat(780_000)+'-->':page});
+    }
+    await action('configure',{url:host,frequency:'manual'});
+    await action('start',{},202);
+    await runBusinessSync();
+    const staged=await state();
+    expect(staged.run).toMatchObject({status:'review',product_count:0,unavailable:0,media:{photos:0}});
+    expect(staged.published.galleries).toEqual([]);
+    expect(staged.review?.galleries.map(gallery=>[new URL(gallery.url).pathname,gallery.photos.length]).sort())
+      .toEqual(galleries.map(([path])=>[path,3]).sort());
+    const published=await action('publish',{run_id:staged.run?.id,confirmed:true});
+    expect(published.published.galleries).toEqual(staged.review?.galleries);
+
+    const data=await readSyncedBusinessData(businessId,'Do you have samples?',[]);
+    const pages=data?.knowledge??[];
+    expect(pages.find(page=>page.url===host+'/services')?.text).toContain('Bridal makeup includes a consultation');
+    const reply=messengerSamples('Do you have samples?',conversationGalleries(pages),pages)!;
+    const media=messengerPhotoTemplate(storeMessageMedia(reply.text,{gallery_cards:reply.galleries}));
+    const elements=media?.attachment.payload.elements??[];
+    expect(elements).toHaveLength(3);
+    expect(elements.find(element=>element.buttons[0].url===host+'/creative')?.image_url).toBe(host+'/media/creative-2.jpg');
+    expect(new Set(elements.map(element=>element.image_url)).size).toBe(3);
+    for(const element of elements){
+      expect(published.published.galleries.find(gallery=>gallery.url===element.buttons[0].url)?.photos.map(photo=>photo.url))
+        .toContain(element.image_url);
+    }
+    expect(fixture.calls.some(url=>url.includes('/media/'))).toBe(false);
+    expect(fixture.vision).toHaveLength(0);
   });
 
   it('crawls nested sitemaps and collection pagination, reviews once, then serves exact product evidence in live chat',async()=>{

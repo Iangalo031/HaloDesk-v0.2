@@ -1,4 +1,5 @@
 import type {PreviewProduct} from './preview-catalog';
+import type {GalleryCard} from './product-media';
 
 export const syncFrequencies = {
   manual: 'Manual',
@@ -36,7 +37,7 @@ export type SyncState = {
     color_image_bytes?: number;
     media?: SyncMediaReport | null;
   } | null;
-  published: {website_at: string | null; catalog_at: string | null; product_count: number; limited: boolean;media?: SyncMediaReport | null};
-  review: {products: SyncProduct[]; pages: {url: string; title: string; excerpt: string}[]} | null;
+  published: {website_at: string | null; catalog_at: string | null; product_count: number; limited: boolean;media?: SyncMediaReport | null; galleries: GalleryCard[]};
+  review: {products: SyncProduct[]; pages: {url: string; title: string; excerpt: string}[]; galleries: GalleryCard[]} | null;
   local_worker: boolean;
 };

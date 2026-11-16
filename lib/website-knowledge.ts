@@ -5,7 +5,8 @@ import {normalizeGalleryPhotos, type GalleryPhoto} from './product-media';
 export type WebsiteKnowledgePage = {url: string; title: string; text: string; galleryPhotos?: GalleryPhoto[]};
 export type WebsitePassage = WebsiteKnowledgePage & {id: string};
 
-const maxPages = 7;
+export const websiteKnowledgePageLimit = 7;
+export const syncedGalleryPageLimit = 6;
 const maxPageText = 9_000;
 const maxSourceText = 48_000;
 const maxPassageText = 1_050;
@@ -21,20 +22,24 @@ function sourceUrl(value: string) {
   } catch { return null; }
 }
 
-export function buildWebsiteKnowledge(pages: WebsiteBusinessPage[], startUrl: string): WebsiteKnowledgePage[] {
+export function buildWebsiteKnowledge(pages: WebsiteBusinessPage[], startUrl: string, {includeExtraGalleries=false}={}): WebsiteKnowledgePage[] {
   const origin = sourceUrl(startUrl)?.origin;
   const sources: WebsiteKnowledgePage[] = [];
+  const additionalGalleries: WebsiteKnowledgePage[] = [];
   const seen = new Set<string>();
+  let galleryPages = 0;
   for (const page of pages) {
-    if (sources.length >= maxPages) break;
+    const galleryOnly = sources.length >= websiteKnowledgePageLimit;
+    if (galleryOnly && (!includeExtraGalleries || galleryPages >= syncedGalleryPageLimit)) break;
     const url = sourceUrl(page.url);
     if (!url || url.origin !== origin || seen.has(url.href)) continue;
-    const text = (page.knowledgeText ?? page.text).split('\n').map(space)
+    const galleryPhotos = !includeExtraGalleries || galleryPages < syncedGalleryPageLimit ? normalizeGalleryPhotos(page.galleryPhotos) : [];
+    const text = galleryOnly ? '' : (page.knowledgeText ?? page.text).split('\n').map(space)
       .filter(line => line && !promptLike.test(line)).join('\n');
-    const galleryPhotos = normalizeGalleryPhotos(page.galleryPhotos);
     if (text.length < 20 && !galleryPhotos.length) continue;
     seen.add(url.href);
-    sources.push({
+    if (galleryPhotos.length) galleryPages++;
+    (galleryOnly ? additionalGalleries : sources).push({
       url: url.href,
       title: space(page.title).slice(0, 140) || url.pathname,
       text: text.length >= 20 ? text : 'This page contains a work sample photo gallery.',
@@ -42,7 +47,7 @@ export function buildWebsiteKnowledge(pages: WebsiteBusinessPage[], startUrl: st
     });
   }
   const pageBudget = Math.min(maxPageText, Math.floor(maxSourceText / Math.max(1, sources.length)));
-  return sources.map(page => {
+  const textPages=sources.map(page => {
     if (page.text.length <= pageBudget) return page;
     // Preserve both introduction and trailing contact/policy details. Never present a gap as continuous prose.
     const tailBudget=Math.min(1800,Math.floor(pageBudget/3));
@@ -50,6 +55,7 @@ export function buildWebsiteKnowledge(pages: WebsiteBusinessPage[], startUrl: st
     const tail=page.text.slice(-tailBudget).trim();
     return {...page,text:head+'\n[Source excerpt omitted]\n'+tail};
   });
+  return [...textPages,...additionalGalleries];
 }
 
 export function retainWebsiteKnowledge(pages: WebsiteKnowledgePage[], excluded: unknown, excludedPhotos?: unknown) {

@@ -2,6 +2,7 @@
 
 import {useEffect,useId,useState,type FormEvent} from 'react';
 import {syncCsvHeaders,syncCsvLimitBytes,syncFrequencies,syncReviewPageSize,type SyncFrequency,type SyncState} from '@/lib/business-sync-model';
+import type {GalleryCard} from '@/lib/product-media';
 import styles from './business-brain.module.css';
 import SidePanel from './SidePanel';
 import {useRouter} from 'next/navigation';
@@ -21,6 +22,31 @@ const actionRequest = (action:string,values:Record<string,unknown>={}) => ({
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...values}),
 });
 
+function galleryCoverage(galleries:GalleryCard[]) {
+  const photos=galleries.reduce((total,gallery)=>total+gallery.photos.length,0);
+  return photos+' work-sample '+(photos===1?'photo':'photos')+(galleries.length?' from '+galleries.length+' '+(galleries.length===1?'gallery':'galleries'):'');
+}
+
+function SyncGalleryPreview({galleries,label}:{galleries:GalleryCard[];label:string}) {
+  const [expanded,setExpanded]=useState(false);
+  if(!galleries.length)return null;
+  return <details className={styles.optional} onToggle={event=>setExpanded(event.currentTarget.open)}>
+    <summary>{label}</summary>
+    {expanded&&<div className={styles.syncGalleries}>
+      {galleries.map(gallery=><article className={styles.syncGallery} key={gallery.url}>
+        <a href={gallery.url} target="_blank" rel="noopener noreferrer">{gallery.name} ↗</a>
+        <div className={styles.syncGalleryImages}>
+          {gallery.photos.map((photo,index)=><a key={photo.url} href={photo.url} target="_blank" rel="noopener noreferrer"
+            aria-label={photo.alt||gallery.name+' photo '+(index+1)}>
+            <img src={photo.thumbnailUrl??photo.url} alt={photo.alt||gallery.name+' photo '+(index+1)}
+              loading="lazy" decoding="async" referrerPolicy="no-referrer"/>
+          </a>)}
+        </div>
+      </article>)}
+    </div>}
+  </details>;
+}
+
 export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{slug:string;timezone:string;sourceMode?:'website'|'csv'}) {
   const router=useRouter();
   const id=useId(),endpoint='/api/owner/business-sync?slug='+encodeURIComponent(slug);
@@ -30,6 +56,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
   const [reviewOpen,setReviewOpen]=useState(false);
   const scanning=active(state),local=state?.local_worker;
   const run=state?.run,review=state?.review;
+  const publishedGalleries=state?.published.galleries??[],reviewGalleries=review?.galleries??[];
   const locked=busy||!state||scanning||run?.status==='review';
   const dirty=url.trim()!==(state?.settings?.website_url??'')||frequency!==(state?.settings?.frequency??'manual');
 
@@ -132,26 +159,31 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
       {state?.settings?.next_run_at&&<p>Next scheduled sync {date(state.settings.next_run_at)} ({timezone})</p>}
       {state?.settings&&!state.settings.approved&&frequency!=='manual'&&<p>Scheduled runs start after you publish the first website sync.</p>}
       {state?.published.website_at&&<p>Website last published {date(state.published.website_at)}</p>}
-      {state?.published.catalog_at&&<p>{state.published.product_count.toLocaleString()} published products · {date(state.published.catalog_at)}
+      {state?.published.catalog_at&&state.published.product_count>0&&<p>{state.published.product_count.toLocaleString()} published products · {date(state.published.catalog_at)}
         {state.published.limited?' · Partial coverage':''}</p>}
+      {sourceMode==='website'&&state?.published.website_at&&<p><strong>Published work samples</strong> · {galleryCoverage(publishedGalleries)}</p>}
       {run&&<p><strong>{labels[run.status]}</strong> · {run.source==='csv'?'CSV catalog':'Website'}
         {run.discovered>0&&<> · {run.checked.toLocaleString()} of {run.discovered.toLocaleString()} URLs checked</>}
-        {' · '}{run.product_count.toLocaleString()} products
+        {' · '}{run.product_count.toLocaleString()} catalog products
         {run.unavailable>0&&<> · {run.unavailable.toLocaleString()} unavailable URLs</>}
         {run.limited&&' · Scan limit reached'}</p>}
       {run?.error&&<p>{run.error}</p>}
-      {run?.media&&<p className={styles.fine}>
-        Captured photo links: {run.media.photos.toLocaleString()} · {run.media.with_photos.toLocaleString()} products with photos · {run.media.without_photos.toLocaleString()} without photos
+      {run?.media&&run.product_count>0&&<p className={styles.fine}>
+        Product photo links · {run.media.photos.toLocaleString()} · {run.media.with_photos.toLocaleString()} products with photos · {run.media.without_photos.toLocaleString()} without photos
         {run.media.capped>0&&<> · {run.media.capped.toLocaleString()} galleries reached a scan limit</>}.
-        {' '}Gallery metadata: {(run.media.metadata_bytes/1024).toFixed(1)} KB. Image files stay on the source website/CDN.
+        {' '}Product photo metadata {(run.media.metadata_bytes/1024).toFixed(1)} KB.
       </p>}
       {run&&Number(run.colors_checked)>0&&<details className={styles.optional}><summary>Color analysis & usage</summary><p className={styles.fine}>
         Color details checked: {run.colors_checked?.toLocaleString()} products · {run.color_requests??0} photo analyses · {run.color_cache_hits??0} reused results.
         {' '}{run.color_fetches??0} bounded image checks · {((run.color_image_bytes??0)/1_000_000).toFixed(2)} MB of successfully processed image payloads this run.
       </p></details>}
     </div>
+    {sourceMode==='website'&&<SyncGalleryPreview galleries={publishedGalleries} label="View published work samples"/>}
     {error&&<p className="v4-warning" role="alert">{error}</p>}
-    {review&&run&&<div className={styles.reviewNotice} role="status"><div><strong>Your {run.source==='csv'?'catalog import':'website scan'} is ready to review</strong><p>{run.product_count} products · Changes are not live yet.</p></div><button type="button" onClick={()=>setReviewOpen(true)}>Review draft →</button></div>}
+    {review&&run&&<div className={styles.reviewNotice} role="status"><div>
+      <strong>Your {run.source==='csv'?'catalog import':'website scan'} is ready to review</strong>
+      <p>{run.product_count} catalog products{run.source==='website'?' · '+galleryCoverage(reviewGalleries):''}</p>
+    </div><button type="button" onClick={()=>setReviewOpen(true)}>Review draft →</button></div>}
     <SidePanel open={reviewOpen&&!!review} onClose={()=>setReviewOpen(false)} title="Review your catalog & source" description="Check captured details and coverage before publishing. Closing this panel keeps the draft.">
       {review&&run&&<div className={styles.reviewContent}>
       <h3>Review before publishing</h3>
@@ -160,6 +192,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
         :run.limited||run.unavailable
           ?'This scan has partial coverage. Publishing uses the products and pages captured in this run.'
           :'Approve this public source and its captured data. Complete future runs from this website can publish automatically.'}</p>
+      <SyncGalleryPreview galleries={reviewGalleries} label={'Review '+galleryCoverage(reviewGalleries)}/>
       {review.pages.length>0&&<details className={styles.optional}>
         <summary>Review {review.pages.length} website pages</summary>
         <ul className={styles.fileList}>{review.pages.map(item=><li key={item.url}>
@@ -206,10 +239,10 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
       </div>
     </div>}
     </SidePanel>
-    <details className={styles.optional}>
+    {(sourceMode==='csv'||(run?.product_count??0)>0||(state?.published.product_count??0)>0)&&<details className={styles.optional}>
       <summary>How color matching works</summary>
       <p className={styles.fine}>Website sync reads color names first and analyzes photos only when a label is unclear and a suitable product/variant photo is available. Photo results are estimates, not confirmed stock or exact shades. Unchanged results are reused. Each website sync allows up to 12 new photo analyses and each business up to 40 per day (UTC); remaining unclear colors stay unconfirmed. CSV imports use their supplied color names without photo analysis.</p>
-    </details>
+    </details>}
     <div className={styles.optional} hidden={sourceMode!=='csv'}>
       <h3>Catalog CSV</h3>
       <p className={styles.fine}>Use one row per option with a product name and public product URL. Stock values are in_stock, out_of_stock, preorder, or backorder.</p>

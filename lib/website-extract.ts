@@ -7,7 +7,7 @@ import {load} from 'cheerio';
 import {catalogKey,catalogUrl,isProductUrl,productUrlKey,type WebsiteLink,type WebsiteProductObservation} from './preview-catalog';
 import {readProductPhoto,websiteProductData,websiteProductPage} from './website-products';
 import {websiteLinkPriority,type WebsiteBusinessPage} from './website-business';
-import {galleryPageHint,readWebsiteGallery} from './website-gallery';
+import {websiteGalleryPage,readWebsiteGallery} from './website-gallery';
 import {isPublicIPv4,isRestrictedIPv6,sameBusinessWebsite,validatePublicWebsiteUrl,validateWebsiteScanUrl} from './website-safety';
 import {RobotsRestrictedError,WebsiteHttpError,WebsiteReadError} from './website-errors';
 export {RobotsRestrictedError,WebsiteHttpError} from './website-errors';
@@ -36,7 +36,7 @@ export type WebsiteCoverage = {
  pages: {url: string; kind: 'business' | 'product'; status: 'read' | 'unavailable' | 'blocked'}[];
  unreadProductLinks: number;
 };
-export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'sitemap'='html',signal?:AbortSignal,checkRedirect?:(url:URL,from:URL)=>void|Promise<void>):Promise<PageResponse>{
+export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'sitemap'='html',signal?:AbortSignal,checkRedirect?:(url:URL,from:URL)=>void|Promise<void>,maxBytes=MAX_PAGE_BYTES):Promise<PageResponse>{
  validateWebsiteScanUrl(url.toString());
  const ip=await resolvePinnedIPv4(url.hostname);
  const transport=url.protocol==='https:'?https:http;
@@ -50,7 +50,7 @@ export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'site
    const chunks:Buffer[]=[];let size=0;let ended=false;
    res.on('data',(chunk:Buffer)=>{
     size+=chunk.length;
-    if(size>MAX_PAGE_BYTES){ended=true;req.destroy(new WebsiteReadError('PAGE_TOO_LARGE','Website page is too large for the scan limit.'));return;}
+    if(size>maxBytes){ended=true;req.destroy(new WebsiteReadError('PAGE_TOO_LARGE','Website page is too large for the scan limit.'));return;}
     chunks.push(chunk);
    });
    res.on('end',()=>{if(!ended)resolve({code:res.statusCode||0,headers:res.headers,body:Buffer.concat(chunks)});});
@@ -66,7 +66,7 @@ export async function requestPage(url:URL,redirects=0,kind:'html'|'robots'|'site
   if(redirects>=MAX_REDIRECTS||!result.headers.location)throw new WebsiteReadError('REDIRECT_LIMIT','The website redirected too many times.');
   const target=validateWebsiteScanUrl(new URL(result.headers.location,url).toString());
   await checkRedirect?.(target,url);
-  return requestPage(target,redirects+1,kind,signal,checkRedirect);
+  return requestPage(target,redirects+1,kind,signal,checkRedirect,maxBytes);
  }
  if(kind==='robots'&&[404,410].includes(result.code))return {url,html:''};
  if(result.code!==200)throw new WebsiteHttpError(result.code);
@@ -153,7 +153,7 @@ export function summarizeHtml(page:PageResponse,includeCatalog:boolean,includeKn
    const policy=includeKnowledge&&/\b(?:policies|returns?|shipping|delivery|deposits?|cancellations?|accessibility|parking|directions|requirements|terms|payments?|size (?:guide|chart)|sizing)\b/i.test(subject);
    const otherPage=includeKnowledge&&labelText.length>=3&&!isProductUrl(u)&&!/\b(?:reviews?|testimonials?|blog|news|journal|portfolio)\b/i.test(subject);
    if(links.length<200&&!/\/(?:account|cart|checkout|admin|wp-admin|api|login|logout|register|search)(?:\/|$)/i.test(u.pathname)){
-    const gallery=includeKnowledge&&!isProductUrl(u)&&galleryPageHint.test(subject);
+    const gallery=includeKnowledge&&!isProductUrl(u)&&websiteGalleryPage(labelText,u.pathname);
     const score=Math.max(priority.score,policy?9:0,gallery?6:0,otherPage?1:0);
     if(score>0)links.push({href:u.toString(),score});
    }

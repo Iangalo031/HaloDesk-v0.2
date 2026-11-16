@@ -1,8 +1,10 @@
 import {messageLink} from './chat-message';
 import {normalizeGalleryCards,productCardPhoto,splitMessageMedia,type GalleryCard} from './product-media';
 import type {WebsiteKnowledgePage} from './website-knowledge';
-import {galleryPageHint} from './website-gallery';
+import {websiteGalleryPage} from './website-gallery';
 import {messengerBookingLanguage} from './messenger-booking';
+
+const sampleQuestion=/^(?:(?:do you have|can i see|could i see|can you show me|may|meron ba kayong|patingin ng) (?:any |some |mga )?)?(?:(?:(?:work|makeup) )?samples?(?: (?:photos?|pictures?))?|(?:your )?portfolio)(?: ba(?: kayo)?)?(?: po)?$/i;
 
 export function messengerGreeting(question:string):string|null {
   const salutation=question.trim().replace(/[!.?👋\s]+$/u,'');
@@ -12,15 +14,20 @@ export function messengerGreeting(question:string):string|null {
 
 export function messengerSamples(question:string,galleries:GalleryCard[],pages:WebsiteKnowledgePage[]){
   const clean=question.trim().replace(/[!.?]+$/u,'').trim();
-  if(!/^(?:(?:do you have|can i see|could i see|may|meron ba kayong|patingin ng) (?:any |some |mga )?)?(?:work samples?|makeup samples?|samples?|your portfolio|portfolio)(?: ba(?: kayo)?| po)?$/i.test(clean))return null;
+  if(!sampleQuestion.test(clean))return null;
   const fil=messengerBookingLanguage(clean)==='fil';
-  const preview=normalizeGalleryCards(galleries.length>1?galleries.map(gallery=>({...gallery,photos:gallery.photos.slice(0,1)})):galleries);
+  const seen=new Set<string>();
+  const preview=normalizeGalleryCards(galleries.length>1?galleries.flatMap(gallery=>{
+    const photo=gallery.photos.find(item=>!seen.has(item.url)&&!seen.has(item.thumbnailUrl??item.url));
+    if(!photo)return [];
+    seen.add(photo.url);
+    if(photo.thumbnailUrl)seen.add(photo.thumbnailUrl);
+    return [{...gallery,photos:[photo]}];
+  }):galleries);
   if(preview.length)return {text:fil?'Oo, heto ang ilang sample ng work namin.':'Yes! Here are a few examples of our work.',galleries:preview};
   const portfolio=pages.filter(page=>{
     try {
-      const slug=new URL(page.url).pathname.split('/').filter(Boolean).at(-1)||'';
-      return galleryPageHint.test(page.title+' '+slug.replaceAll('-',' '))||
-        /^(?:beauty|bridal|creative|editorial|lookbook|portfolio)$/i.test(slug);
+      return websiteGalleryPage(page.title,new URL(page.url).pathname);
     } catch {return false;}
   }).slice(0,3);
   if(!portfolio.length)return null;

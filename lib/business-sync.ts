@@ -1,12 +1,13 @@
 import {db} from './db';
 import {catalogKey, productUrlKey, websiteSource} from './preview-catalog';
 import type {WebsiteBusinessFact} from './website-business';
-import type {WebsiteKnowledgePage} from './website-knowledge';
+import {syncedGalleryPageLimit,type WebsiteKnowledgePage} from './website-knowledge';
 import type {SyncObservation} from './business-sync-crawl';
 import {syncReviewPageSize,type SyncFrequency,type SyncProduct,type SyncState} from './business-sync-model';
 import {catalogColorVersion,colorSearchText,productColors,requestedColorFamilies} from './catalog-colors';
 import type {CatalogSnapshot} from './conversation-answer';
 import {productMediaIntegrity} from './product-media-integrity';
+import {normalizeGalleryPhotos,type GalleryCard} from './product-media';
 
 export const businessSyncEnabled = () => process.env.HALODESK_BUSINESS_SYNC_ENABLED === 'true';
 const busyStatuses = ['queued', 'running', 'review'];
@@ -77,16 +78,38 @@ function normalizeProducts(value: unknown): SyncProduct[] {
   return Array.isArray(value) ? value.map(product=>productMediaIntegrity({category:'',description:'',...product})) : [];
 }
 
+function normalizeSyncGalleries(value:unknown):GalleryCard[] {
+  if(!Array.isArray(value))return [];
+  return value.flatMap(entry=>{
+    const url=websiteSource(entry?.url),photos=normalizeGalleryPhotos(entry?.photos);
+    if(!url||!photos.length)return [];
+    const name=typeof entry.name==='string'?entry.name.split('|',1)[0].trim().slice(0,90):'';
+    return [{url:url.href,name:name||'Work samples',photos}];
+  }).slice(0,syncedGalleryPageLimit);
+}
+
 export async function syncState(businessId: string, reviewPage = 1): Promise<SyncState> {
   const [row] = await db()`WITH newest AS (
     SELECT * FROM business_sync_runs WHERE business_id=${businessId}
     ORDER BY (status IN ('queued','running','review')) DESC,created_at DESC,id DESC LIMIT 1
   ), site AS (
-    SELECT published_at FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
+    SELECT published_at,knowledge FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
     ORDER BY published_at DESC,id DESC LIMIT 1
   ), catalog AS (
     SELECT id,published_at,product_count,limited,media,(unavailable>0) AS incomplete FROM business_sync_runs
     WHERE business_id=${businessId} AND catalog_live
+  ), gallery_pages AS (
+    SELECT 'published' AS stage,value AS page,position FROM site
+      CROSS JOIN LATERAL jsonb_array_elements(site.knowledge) WITH ORDINALITY AS items(value,position)
+      WHERE jsonb_typeof(value->'galleryPhotos')='array'
+    UNION ALL
+    SELECT 'review' AS stage,value AS page,position FROM newest
+      CROSS JOIN LATERAL jsonb_array_elements(newest.knowledge) WITH ORDINALITY AS items(value,position)
+      WHERE newest.status='review' AND jsonb_typeof(value->'galleryPhotos')='array'
+  ), gallery_previews AS (
+    SELECT stage,jsonb_agg(jsonb_build_object('url',page->>'url','name',page->>'title','photos',page->'galleryPhotos')
+      ORDER BY position) AS galleries
+    FROM gallery_pages GROUP BY stage
   )
   SELECT
     (SELECT jsonb_build_object('website_url',website_url,'frequency',frequency,'next_run_at',next_run_at,
@@ -98,6 +121,8 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
     coalesce((SELECT product_count FROM catalog),0) AS product_count,
     coalesce((SELECT limited OR incomplete FROM catalog),false) AS limited,
     (SELECT media FROM catalog) AS published_media,
+    (SELECT galleries FROM gallery_previews WHERE stage='published') AS published_galleries,
+    (SELECT galleries FROM gallery_previews WHERE stage='review') AS review_galleries,
     (SELECT coalesce(jsonb_agg(entries.product ORDER BY entries.name_key,entries.product_key),'[]'::jsonb) FROM (
       SELECT halodesk_catalog_compact(p.product) AS product,p.name_key,p.product_key FROM newest j JOIN business_sync_products p
         ON p.run_id=j.id AND p.business_id=j.business_id
@@ -108,8 +133,10 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
   const {settings,run,website_at,catalog_at,product_count,limited} = row;
   return {
     settings,run,
-    published:{website_at,catalog_at,product_count:Number(product_count),limited,media:row.published_media},
-    review: run?.status === 'review' ? {products:normalizeProducts(row.review_products),pages:row.review_pages} : null,
+    published:{website_at,catalog_at,product_count:Number(product_count),limited,media:row.published_media,
+      galleries:normalizeSyncGalleries(row.published_galleries)},
+    review: run?.status === 'review' ? {products:normalizeProducts(row.review_products),pages:row.review_pages,
+      galleries:normalizeSyncGalleries(row.review_galleries)} : null,
     local_worker: process.env.NODE_ENV !== 'production' && !syncDispatchConfigured(),
   };
 }
