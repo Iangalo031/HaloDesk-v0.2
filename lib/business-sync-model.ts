@@ -1,5 +1,6 @@
 import type {PreviewProduct} from './preview-catalog';
 import type {GalleryCard} from './product-media';
+import type {ImportDraft} from './import-draft';
 
 export const syncFrequencies = {
   manual: 'Manual',
@@ -17,6 +18,10 @@ export const syncCsvHeaders = 'name,product_url,description,category,sku,size,co
 
 export type SyncProduct = PreviewProduct;
 export type SyncMediaReport = {with_photos:number;without_photos:number;photos:number;capped:number;metadata_bytes:number};
+export type WebsiteBookingDrafts = {
+  status: 'ready' | 'unavailable';
+  suggestions: ImportDraft['services'];
+};
 
 export type SyncState = {
   settings: {website_url: string; frequency: SyncFrequency; next_run_at: string | null; approved: boolean} | null;
@@ -37,7 +42,9 @@ export type SyncState = {
     color_image_bytes?: number;
     media?: SyncMediaReport | null;
   } | null;
-  published: {website_at: string | null; catalog_at: string | null; product_count: number; limited: boolean;media?: SyncMediaReport | null; galleries: GalleryCard[]};
-  review: {products: SyncProduct[]; pages: {url: string; title: string; excerpt: string}[]; galleries: GalleryCard[]} | null;
+  published: {website_at: string | null; catalog_at: string | null; product_count: number; limited: boolean;media?: SyncMediaReport | null;
+    galleries: GalleryCard[]; booking: WebsiteBookingDrafts | null};
+  review: {products: SyncProduct[]; pages: {url: string; title: string; excerpt: string}[];
+    galleries: GalleryCard[]; booking: WebsiteBookingDrafts | null} | null;
   local_worker: boolean;
 };

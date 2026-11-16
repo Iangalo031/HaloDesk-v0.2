@@ -35,8 +35,8 @@ export class WebsiteAnalysisTimeoutError extends Error {
  constructor(){super('Website analysis took too long. Try again or upload screenshots or a file.');}
 }
 
-type ImportOptions={websitePages?:WebsiteBusinessPage[];websiteDeadline?:number};
-export async function structureImport(business:Business,text:string,previous?:ImportDraft,answers?:Record<string,string>,photos:ImportPhoto[]=[],{websitePages,websiteDeadline}:ImportOptions={}):Promise<PreviewDraft>{
+type ImportOptions={websitePages?:WebsiteBusinessPage[];websiteDeadline?:number;servicesOnly?:boolean};
+export async function structureImport(business:Pick<Business,'name'|'category'|'ai_tier'>,text:string,previous?:ImportDraft,answers?:Record<string,string>,photos:ImportPhoto[]=[],{websitePages,websiteDeadline,servicesOnly=false}:ImportOptions={}):Promise<PreviewDraft>{
  if(!process.env.OPENAI_API_KEY)throw new Error('AI API key is not configured.');
  const timeout=websiteDeadline===undefined?45_000:Math.min(45_000,Math.floor(websiteDeadline-performance.now()));
  if(timeout<=0)throw new WebsiteAnalysisTimeoutError();
@@ -47,10 +47,14 @@ export async function structureImport(business:Business,text:string,previous?:Im
  const input=photos.length ? [{role:'user' as const,content:[{type:'input_text' as const,text:body},...photos.map(photo=>({type:'input_image' as const,image_url:photo.dataUrl,detail:'high' as const}))]}] : body;
  // A business may select a text-only model. Keep the import-vision model configurable.
  const model=photos.length?(process.env.OPENAI_IMPORT_VISION_MODEL||'gpt-4.1-mini'):modelForTier(business.ai_tier);
+ const serviceSchema={type:'object',required:['services'],properties:{services:schema.properties.services},additionalProperties:false} as const;
  const response=await client.responses.create({
-  model,instructions:websitePages?`${instructions}\n${websiteInstructions}`:instructions,input,
-  text:{format:{type:'json_schema',name:websitePages?'website_preview_import':'business_import',strict:true,schema:websitePages?websiteSchema:schema}},
-  max_output_tokens:websitePages?4200:3500,store:false,
+  model,instructions:servicesOnly
+    ?instructions+'\nFind up to twelve named services listed as offerings by the business. Exclude testimonials, products and headings that group several services. Give each exact service name and preserve its published price and duration wording, including ranges and conditions.'
+    :websitePages?`${instructions}\n${websiteInstructions}`:instructions,input,
+  text:{format:{type:'json_schema',name:servicesOnly?'service_suggestions':websitePages?'website_preview_import':'business_import',
+    strict:true,schema:servicesOnly?serviceSchema:websitePages?websiteSchema:schema}},
+  max_output_tokens:servicesOnly?2400:websitePages?4200:3500,store:false,
  },{signal}).catch(error=>{
   if(signal&&(signal.aborted||error instanceof OpenAI.APIConnectionTimeoutError))throw new WebsiteAnalysisTimeoutError();
   throw error;

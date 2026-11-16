@@ -76,3 +76,8 @@ export function validateImport(raw:unknown):ImportDraft{
 
 export function isBookableImport(s:ImportDraft["services"][number]){return s.price_mode==='exact'&&s.duration_mode==='exact'&&s.duration_minutes!==null&&s.price!==null&&!!s.currency;}
 
+export function serviceDraftForBooking(service:ImportDraft['services'][number]){
+ return {...service,duration_minutes:service.duration_mode==='exact'?service.duration_minutes:null,
+  price:service.price_mode==='exact'?service.price:null};
+}
+

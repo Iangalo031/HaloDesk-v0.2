@@ -17,12 +17,18 @@ export async function POST(req:Request){
     if(!access)return NextResponse.json({error:'Not authorized for this business.'},{status:403});
     const data=validService(body);
     if(!data)return NextResponse.json({error:'Invalid service values.'},{status:400});
+    const revision=access.business.brain_revision??0;
+    if(body.revision!==undefined&&body.revision!==revision)
+      return NextResponse.json({error:'Business information changed. Reopen the booking form.'},{status:409});
     const sql=db();
-    const inserted=await sql`INSERT INTO services(business_id,name,description,duration_minutes,price,currency)
+    const inserted=await sql`WITH current_business AS (
+      SELECT id FROM businesses WHERE id=${access.business.id} AND brain_revision=${revision} AND active FOR SHARE
+    ) INSERT INTO services(business_id,name,description,duration_minutes,price,currency)
       SELECT b.id,${data.name},${data.description},${data.duration},${data.price},${data.currency}
-      FROM businesses b JOIN business_memberships m ON m.business_id=b.id
-      WHERE b.id=${access.business.id} AND m.owner_user_id=${access.owner.id} AND m.role='owner' RETURNING id`;
-    return inserted.length?NextResponse.json({ok:true}):NextResponse.json({error:'Business not found.'},{status:404});
+      FROM current_business b JOIN business_memberships m ON m.business_id=b.id
+      WHERE m.owner_user_id=${access.owner.id} AND m.role='owner' AND m.active RETURNING id`;
+    return inserted.length?NextResponse.json({ok:true}):
+      NextResponse.json({error:'Business information or access changed. Reopen the booking form.'},{status:409});
   }catch(e:unknown){
     if(typeof e==='object'&&e!==null&&'code'in e&&(e as {code:string}).code==='23505')return NextResponse.json({error:'Service name already exists.'},{status:409});
     console.error('Owner create service error',e);return NextResponse.json({error:'Unable to create service.'},{status:503});

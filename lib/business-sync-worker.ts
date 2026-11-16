@@ -6,6 +6,7 @@ import {businessSyncEnabled, queueWebsiteSync, reviewSync, syncProductRows} from
 import {buildWebsiteKnowledge,syncedGalleryPageLimit,websiteKnowledgePageLimit} from './website-knowledge';
 import {readWebsiteBusinessFacts, type WebsiteBusinessPage} from './website-business';
 import {syncCatalogColors} from './catalog-color-sync';
+import {prepareSyncBookingDrafts} from './sync-booking-drafts';
 
 const fetchBatchSize = 5;
 const workerTimeMs = 165_000;
@@ -99,7 +100,7 @@ async function saveBatch(job: Job, token: string, batch: SyncPageResult[]) {
   ]);
 }
 
-async function finishJob(job: Job, token: string) {
+async function finishJob(job: Job, token: string, deadline:number) {
   const sql=db(),{id,business_id:business}=job;
   const pages=await sql`WITH readable AS (
     SELECT kind,priority,url,business_page FROM business_sync_pages WHERE business_id=${business} AND run_id=${id}
@@ -120,8 +121,11 @@ async function finishJob(job: Job, token: string) {
   const businessPages=pages.map(page=>page.business_page as WebsiteBusinessPage);
   const knowledge=home?buildWebsiteKnowledge(businessPages,home.url,{includeExtraGalleries:true}):[];
   const facts=home?readWebsiteBusinessFacts(businessPages.slice(0,websiteKnowledgePageLimit),[]):[];
+  if(knowledge.length&&deadline-performance.now()<4_000)return;
+  const booking=await prepareSyncBookingDrafts(job,token,knowledge,deadline);
   const [finished]=await sql`UPDATE business_sync_runs SET knowledge=${JSON.stringify(knowledge)}::jsonb,
-      facts=${JSON.stringify(facts)}::jsonb,finished_at=now(),media=halodesk_catalog_media(business_id,id)
+      facts=${JSON.stringify(facts)}::jsonb,booking_drafts=${booking?JSON.stringify(booking):null}::jsonb,
+      finished_at=now(),media=halodesk_catalog_media(business_id,id)
     WHERE business_id=${business} AND id=${id} AND status='running' AND worker_token=${token}
     RETURNING product_count`;
   if (!finished) return;
@@ -155,7 +159,9 @@ export async function runBusinessSync({budgetMs=workerTimeMs,businessId}:{budget
     ON CONFLICT (singleton) DO UPDATE SET token=excluded.token,expires_at=excluded.expires_at
       WHERE business_sync_worker.expires_at<now() RETURNING token`;
   if (!lease) return {worked:false,more:false};
-  const signal=AbortSignal.timeout(Math.min(budgetMs,workerTimeMs));
+  const budget=Math.min(budgetMs,workerTimeMs);
+  const deadline=performance.now()+budget;
+  const signal=AbortSignal.timeout(budget);
   try {
     if (!businessId) await queueDueSyncs();
     const job=await claimJob(token,businessId);
@@ -170,7 +176,7 @@ export async function runBusinessSync({budgetMs=workerTimeMs,businessId}:{budget
         ORDER BY priority DESC,url LIMIT ${fetchBatchSize}` as PendingSyncPage[];
       if (!batch.length) {
         if (!await syncCatalogColors(job,token,signal)) continue;
-        await finishJob(job,token);
+        await finishJob(job,token,deadline);
         break;
       }
       const results=await Promise.all(batch.map(page=>crawler.read(page)));

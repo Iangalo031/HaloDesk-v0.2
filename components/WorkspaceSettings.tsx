@@ -5,6 +5,7 @@ import BusinessSettings,{type BusinessServiceSettings,type BusinessSettingsIniti
 import OwnerNotificationSettings from './OwnerNotificationSettings';
 import WorkspaceBrainActions from './WorkspaceBrainActions';
 import WorkspaceDialog from './WorkspaceDialog';
+import type {ImportDraft} from '@/lib/import-draft';
 import styles from './workspace-settings.module.css';
 
 const settings={
@@ -17,7 +18,10 @@ const settings={
 type Section=BusinessSettingsSection|'notifications';
 const businessSections:Section[]=['profile','hours','receptionist','services'];
 
-export default function WorkspaceSettings({initial,services}:{initial:BusinessSettingsInitial;services:BusinessServiceSettings[]}){
+export default function WorkspaceSettings({initial,services,websiteServices,preferredService}:{
+  initial:BusinessSettingsInitial;services:BusinessServiceSettings[];
+  websiteServices:ImportDraft['services'];preferredService?:string;
+}){
   const [section,setSection]=useState<Section|null>(null);
   useEffect(()=>{
     const sync=()=>{
@@ -54,7 +58,8 @@ export default function WorkspaceSettings({initial,services}:{initial:BusinessSe
     </section>
     {section&&<WorkspaceDialog key={section} title={settings[section].title} onDismiss={()=>select(null)}>
       {section==='notifications'?<OwnerNotificationSettings slug={initial.slug} inDialog/>:
-        <BusinessSettings apiBase="/api/owner" initial={initial} initialServices={services} section={section}/>}
+        <BusinessSettings apiBase="/api/owner" initial={initial} initialServices={services} section={section}
+          websiteServices={websiteServices} preferredService={preferredService}/>}
     </WorkspaceDialog>}
   </div>;
 }

@@ -7,11 +7,15 @@ import {EventEmitter} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import sharp from 'sharp';
 import type {SyncState} from '@/lib/business-sync-model';
+import type {ImportDraft} from '@/lib/import-draft';
 
 const fixture=vi.hoisted(()=>({
   sql:null as any, cookie:'', input:null as any,
   pages:new Map<string,{status?:number;body?:string|Buffer;location?:string;type?:string}>(), calls:[] as string[],
   vision:[] as any[],
+  bookingInputs:[] as string[],
+  bookingServices:[] as ImportDraft['services'],
+  bookingUnavailable:false,
   request:null as any,
 }));
 vi.mock('@/lib/db',()=>({
@@ -30,6 +34,11 @@ vi.mock('openai',()=>({default:class {
       fixture.vision.push(input);
       return {status:'completed',output:[],output_text:JSON.stringify({status:'clear',families:['white']})};
     }
+    if(input.text?.format?.name==='service_suggestions'){
+      fixture.bookingInputs.push(input.input);
+      if(fixture.bookingUnavailable)throw new Error('Simulated service analyzer failure');
+      return {status:'completed',output:[],output_text:JSON.stringify({services:fixture.bookingServices})};
+    }
     fixture.input=JSON.parse(input.input[1].content);
     const product=fixture.input.evidence.find((entry:any)=>entry.label==='Moonlight Bodysuit');
     return {status:'completed',output:[],output_text:JSON.stringify({
@@ -41,7 +50,7 @@ vi.mock('openai',()=>({default:class {
 import * as ownerSync from '@/app/api/owner/business-sync/route';
 import {POST as chat} from '@/app/api/chat/route';
 import {makeOwnerToken} from '@/lib/owner-auth';
-import {readSyncedBusinessData} from '@/lib/business-sync';
+import {readPublishedBookingDrafts,readSyncedBusinessData} from '@/lib/business-sync';
 import {runBusinessSync} from '@/lib/business-sync-worker';
 import {GET as productPhotos} from '@/app/api/public/business/[slug]/photos/route';
 import syncFunction from '../../netlify/functions/business-sync';
@@ -117,7 +126,7 @@ beforeAll(async()=>{
   process.env.OPENAI_API_KEY='test-only';
   process.env.REMINDER_CRON_SECRET='test-background-worker-secret-for-sync-only';
   pg=new PGlite({extensions:{btree_gist,pgcrypto}});
-  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql']) {
+  for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql']) {
     await pg.exec(readFileSync('db/'+name,'utf8'));
   }
   const query=(strings:TemplateStringsArray,...values:any[])=>{
@@ -144,6 +153,7 @@ beforeEach(async()=>{
   await pg.exec('DELETE FROM business_sync_worker; DELETE FROM business_sync_runs; DELETE FROM business_sync_settings; DELETE FROM rate_limits;');
   await pg.exec('DELETE FROM business_catalog_color_cache; DELETE FROM business_catalog_color_usage;');
   fixture.vision=[];
+  fixture.bookingInputs=[];fixture.bookingServices=[];fixture.bookingUnavailable=false;
   fixture.cookie=token;fixture.calls=[];fixture.pages.clear();fixture.input=null;
   fixture.request=(url:URL,options:any,callback:any)=>{
     fixture.calls.push(url.href);
@@ -270,6 +280,72 @@ describe('owner business data sync',()=>{
     expect(fixture.vision).toHaveLength(0);
   });
 
+  it('prepares booking drafts in the website sync, reuses service text and leaves saved bookings in the owner calendar',async()=>{
+    fixture.pages.clear();
+    const home='<title>Studio One Makeup</title><main>A makeup studio for special events. <a href="/services">Services</a>';
+    const services='<title>Makeup Services</title><main>Bridal Makeup costs USD 350–600 and takes 90–120 minutes. Glamour Makeup costs USD 200 and takes 60 minutes.';
+    fixture.pages.set('/',{body:home+'</main>'});
+    fixture.pages.set('/services',{body:services+'</main>'});
+    fixture.pages.set('/robots.txt',{body:'User-agent: *\nAllow: /'});
+    fixture.pages.set('/sitemap.xml',{type:'text/xml',body:`<urlset><url><loc>${host}/services</loc></url></urlset>`});
+    const exact={name:'Glamour Makeup',description:'Makeup for special occasions',price_mode:'exact',duration_mode:'exact',currency:'USD',
+      price:200,duration_minutes:60,price_text:'USD 200',duration_text:'60 minutes'} as const;
+    fixture.bookingServices=[{...exact,name:'Bridal Makeup',price_mode:'range',duration_mode:'range',
+      price:350,duration_minutes:90,price_text:'USD 350–600',duration_text:'90–120 minutes'},
+      exact,{...exact,name:'Unlisted service'}];
+
+    await action('configure',{url:host,frequency:'weekly'});
+    await action('start',{},202);
+    await runBusinessSync();
+    const staged=await state();
+    expect(staged.run?.status).toBe('review');
+    expect(fixture.bookingInputs).toHaveLength(1);
+    expect(fixture.bookingInputs[0]).toContain('Bridal Makeup costs');
+    expect(staged.published.booking).toBeNull();
+    expect(await readPublishedBookingDrafts(businessId)).toBeNull();
+    const drafts=staged.review?.booking;
+    expect(drafts).toEqual({status:'ready',suggestions:[
+      expect.objectContaining({name:'Bridal Makeup',price:null,duration_minutes:null,price_text:'USD 350–600',duration_text:'90–120 minutes'}),
+      expect.objectContaining(exact),
+    ]});
+    const published=await action('publish',{run_id:staged.run?.id,confirmed:true});
+    expect(published.published.booking).toEqual(drafts);
+    expect(await readPublishedBookingDrafts(businessId)).toEqual(drafts);
+    const sql=fixture.sql;
+    expect(await sql`SELECT id FROM services WHERE business_id=${businessId}`).toHaveLength(0);
+    await sql`INSERT INTO services(business_id,name,duration_minutes,price,currency)
+      VALUES(${businessId},'Glamour Makeup',75,180,'USD')`;
+    const scheduled=async()=>{
+      await sql`UPDATE business_sync_settings SET next_run_at=now()-interval '1 minute' WHERE business_id=${businessId}`;
+      await runBusinessSync();
+      return state();
+    };
+    try{
+      fixture.pages.set('/',{body:home+' New lookbook available.</main>'});
+      const refreshed=await scheduled();
+      expect(refreshed.run?.status).toBe('published');
+      expect(refreshed.run?.id).not.toBe(published.run?.id);
+      expect(refreshed.published.booking).toEqual(drafts);
+      expect(fixture.bookingInputs).toHaveLength(1);
+
+      fixture.pages.set('/services',{body:services.replace('USD 200','USD 225')+'</main>'});
+      fixture.bookingServices=[{...exact,price:225,price_text:'USD 225'}];
+      expect((await scheduled()).published.booking?.suggestions[0].price).toBe(225);
+      expect(fixture.bookingInputs).toHaveLength(2);
+
+      fixture.pages.set('/services',{body:services.replace('USD 200','USD 240')+'</main>'});
+      fixture.bookingUnavailable=true;
+      const unavailable=await scheduled();
+      expect(unavailable.run?.status).toBe('published');
+      expect(unavailable.published.booking).toEqual({status:'unavailable',suggestions:[]});
+      expect(fixture.bookingInputs).toHaveLength(3);
+      expect((await sql`SELECT name,price,duration_minutes,active FROM services WHERE business_id=${businessId}`)
+        .map((service:any)=>({...service,price:Number(service.price)}))).toEqual([
+        {name:'Glamour Makeup',price:180,duration_minutes:75,active:true},
+      ]);
+    }finally{await sql`DELETE FROM services WHERE business_id=${businessId}`;}
+  });
+
   it('crawls nested sitemaps and collection pagination, reviews once, then serves exact product evidence in live chat',async()=>{
     const config=await action('configure',{url:host,frequency:'weekly'});
     expect(config.settings).toMatchObject({approved:false,next_run_at:null,frequency:'weekly'});
@@ -277,6 +353,7 @@ describe('owner business data sync',()=>{
     expect((await ownerSync.POST(request('POST',{action:'start'}))).status).toBe(409);
     await action('advance');
     const staged=await state();
+    expect(fixture.bookingInputs).toHaveLength(0);
     expect(staged.run).toMatchObject({status:'review',product_count:9,unavailable:0,limited:false});
     expect(staged.review?.products.find(product=>product.name==='Moonlight Bodysuit')).toMatchObject({
       url:productUrl,photo:{url:productPhoto},variants:[{size:'M',color:'Black',stock:'in_stock',price:{amount:900,currency:'PHP'}}],

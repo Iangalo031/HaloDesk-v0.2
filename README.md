@@ -1,4 +1,8 @@
-> **Current v0.9.31.** Messenger handles informal English and Taglish requests for work samples and shows published photos in its reply. See [UPGRADE-v0.9.31.md](UPGRADE-v0.9.31.md).
+> **Current v0.9.33.** Website sync prepares booking drafts alongside the website and portfolio review. Apply [db/migrate-v0.9.33.sql](db/migrate-v0.9.33.sql) and follow [UPGRADE-v0.9.33.md](UPGRADE-v0.9.33.md).
+
+> **v0.9.32.** Messenger sends published work sample photos first. See [UPGRADE-v0.9.32.md](UPGRADE-v0.9.32.md).
+
+> **v0.9.31.** Messenger handles informal English and Taglish requests for work samples. See [UPGRADE-v0.9.31.md](UPGRADE-v0.9.31.md).
 
 > **v0.9.30.** Messenger checks the workspace calendar setup before opening a booking conversation. See [UPGRADE-v0.9.30.md](UPGRADE-v0.9.30.md).
 

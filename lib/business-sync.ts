@@ -3,7 +3,8 @@ import {catalogKey, productUrlKey, websiteSource} from './preview-catalog';
 import type {WebsiteBusinessFact} from './website-business';
 import {syncedGalleryPageLimit,type WebsiteKnowledgePage} from './website-knowledge';
 import type {SyncObservation} from './business-sync-crawl';
-import {syncReviewPageSize,type SyncFrequency,type SyncProduct,type SyncState} from './business-sync-model';
+import {syncReviewPageSize,type SyncFrequency,type SyncProduct,type SyncState,type WebsiteBookingDrafts} from './business-sync-model';
+import {serviceDraftForBooking,validateImport} from './import-draft';
 import {catalogColorVersion,colorSearchText,productColors,requestedColorFamilies} from './catalog-colors';
 import type {CatalogSnapshot} from './conversation-answer';
 import {productMediaIntegrity} from './product-media-integrity';
@@ -88,12 +89,32 @@ function normalizeSyncGalleries(value:unknown):GalleryCard[] {
   }).slice(0,syncedGalleryPageLimit);
 }
 
+function bookingDraftReport(value:unknown):WebsiteBookingDrafts|null {
+  if(!value||typeof value!=='object')return null;
+  const {status,suggestions}=value as Partial<WebsiteBookingDrafts>;
+  if(status!=='ready'&&status!=='unavailable')return null;
+  return {status,suggestions:status==='ready'?validateImport({services:suggestions}).services.slice(0,12).map(serviceDraftForBooking):[]};
+}
+
+export async function readPublishedBookingDrafts(businessId:string) {
+  const [row]=await db()`WITH site AS (
+    SELECT booking_drafts FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
+    ORDER BY published_at DESC,id DESC LIMIT 1
+  )
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM site) THEN (SELECT booking_drafts FROM site)
+    ELSE (SELECT jsonb_build_object('status','ready','suggestions',draft->'services') FROM import_jobs
+      WHERE business_id=${businessId} AND status='applied' AND jsonb_typeof(draft->'websiteKnowledge')='array'
+      ORDER BY applied_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1)
+    END AS booking`;
+  return bookingDraftReport(row?.booking);
+}
+
 export async function syncState(businessId: string, reviewPage = 1): Promise<SyncState> {
   const [row] = await db()`WITH newest AS (
     SELECT * FROM business_sync_runs WHERE business_id=${businessId}
     ORDER BY (status IN ('queued','running','review')) DESC,created_at DESC,id DESC LIMIT 1
   ), site AS (
-    SELECT published_at,knowledge FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
+    SELECT published_at,knowledge,booking_drafts FROM business_sync_runs WHERE business_id=${businessId} AND source='website' AND status='published'
     ORDER BY published_at DESC,id DESC LIMIT 1
   ), catalog AS (
     SELECT id,published_at,product_count,limited,media,(unavailable>0) AS incomplete FROM business_sync_runs
@@ -115,7 +136,7 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
     (SELECT jsonb_build_object('website_url',website_url,'frequency',frequency,'next_run_at',next_run_at,
         'approved',approved_url IS NOT DISTINCT FROM website_url)
        FROM business_sync_settings WHERE business_id=${businessId}) AS settings,
-    (SELECT to_jsonb(newest)-ARRAY['business_id','website_url','knowledge','facts','worker_token','catalog_live']::text[] FROM newest) AS run,
+    (SELECT to_jsonb(newest)-ARRAY['business_id','website_url','knowledge','facts','worker_token','catalog_live','booking_drafts']::text[] FROM newest) AS run,
     (SELECT published_at FROM site) AS website_at,
     (SELECT published_at FROM catalog) AS catalog_at,
     coalesce((SELECT product_count FROM catalog),0) AS product_count,
@@ -123,6 +144,8 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
     (SELECT media FROM catalog) AS published_media,
     (SELECT galleries FROM gallery_previews WHERE stage='published') AS published_galleries,
     (SELECT galleries FROM gallery_previews WHERE stage='review') AS review_galleries,
+    (SELECT booking_drafts FROM site) AS published_booking,
+    (SELECT booking_drafts FROM newest WHERE status='review') AS review_booking,
     (SELECT coalesce(jsonb_agg(entries.product ORDER BY entries.name_key,entries.product_key),'[]'::jsonb) FROM (
       SELECT halodesk_catalog_compact(p.product) AS product,p.name_key,p.product_key FROM newest j JOIN business_sync_products p
         ON p.run_id=j.id AND p.business_id=j.business_id
@@ -134,9 +157,9 @@ export async function syncState(businessId: string, reviewPage = 1): Promise<Syn
   return {
     settings,run,
     published:{website_at,catalog_at,product_count:Number(product_count),limited,media:row.published_media,
-      galleries:normalizeSyncGalleries(row.published_galleries)},
+      galleries:normalizeSyncGalleries(row.published_galleries),booking:bookingDraftReport(row.published_booking)},
     review: run?.status === 'review' ? {products:normalizeProducts(row.review_products),pages:row.review_pages,
-      galleries:normalizeSyncGalleries(row.review_galleries)} : null,
+      galleries:normalizeSyncGalleries(row.review_galleries),booking:bookingDraftReport(row.review_booking)} : null,
     local_worker: process.env.NODE_ENV !== 'production' && !syncDispatchConfigured(),
   };
 }

@@ -84,3 +84,7 @@
   .status{align-items:start}
   .status a{max-width:93px}
 }
+.syncServiceList { display: grid; gap: 7px; list-style: none; margin: 8px 0 0; padding: 0; }
+.syncServiceList li { align-items: center; border: 1px solid #e7e2f4; border-radius: 9px; display: flex; flex-wrap: wrap; gap: 7px 16px; justify-content: space-between; padding: 9px 12px; }
+.syncServiceList small { color: #625c76; display: block; margin-top: 3px; }
+.syncServiceList a { color: #5b46c6; font-size: 13px; font-weight: 700; }

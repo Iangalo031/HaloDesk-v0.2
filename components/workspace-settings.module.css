@@ -42,6 +42,7 @@
 .dialogBody :global(.settings-card) p { color: #625c76; margin: 0 0 4px; }
 .dialogBody input:focus-visible,
 .dialogBody textarea:focus-visible,
+.dialogBody select:focus-visible,
 .dialogBody button:focus-visible,
 .dialogBody a:focus-visible,
 .settingRow:focus-visible,
@@ -88,6 +89,18 @@
   text-align: left;
 }
 .actionLink:hover { text-decoration: underline; }
+.serviceImport { background: #f8f6ff; border: 1px solid #e9e2f9; border-radius: 13px; display: grid; gap: 11px; padding: 14px; }
+.serviceImportHeader h3 { margin: 0 0 4px; }
+.serviceImport select { background: #fff; border: 1px solid #e5e3ee; border-radius: 9px; color: var(--ink); display: block; margin-top: 4px; padding: 9px; width: 100%; }
+.sourceServiceDetails { font-size: 12px; }
+.sourceServiceDetails span { display: block; margin-top: 4px; }
+.serviceFields { border: 0; display: grid; gap: 11px; margin: 0; min-width: 0; padding: 0; }
+.serviceFields :global(.btn) { justify-self: start; }
+.calendarLinks { display: flex; flex-wrap: wrap; gap: 7px 16px; }
+.calendarLinks a, .inactiveServices summary { color: #5b46c6; font-size: 13px; font-weight: 700; }
+.inactiveServices { border-top: 1px solid #eeeaf9; padding-top: 12px; }
+.inactiveServices summary { cursor: pointer; }
+.inactiveServices > div { display: grid; gap: 10px; padding-top: 10px; }
 .danger { color: #a32742; }
 .dangerButton { background: #a32742; border-color: #a32742; }
 .dangerButton:hover { background: #852035; }

@@ -188,7 +188,7 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const [event]=await fixture.sql`SELECT * FROM channel_incoming`;expect(event.status).toBe('processed');expect(await fixture.sql`SELECT * FROM messages WHERE business_id=${fixture.business.id} AND session_id=${event.session_id}`).toHaveLength(2);
   expect((await fixture.sql`SELECT status FROM channel_outgoing`)[0].status).toBe('sent');await runChannelWorker();expect(fixture.aiCalls).toBe(1);expect(fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/messages'))).toHaveLength(1);
  });
- it('answers the greeting and sample request directly using only published thumbnail URLs',async()=>{
+ it('sends published sample thumbnails first and uses gallery links only as a delivery fallback',async()=>{
   await directChannel();
   const sql=fixture.sql,id=fixture.business.id,slug=fixture.business.slug;
   await sql`UPDATE businesses SET category='Makeup artist' WHERE id=${id}`;
@@ -211,9 +211,8 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   await runChannelWorker();
   expect(sends()).toHaveLength(3);
   expect(sends()[0].message.text).toBe('Hi po! 👋 Anong maitutulong namin?');
-  expect(sends()[1].message.text).toContain('Oo, heto ang ilang sample ng work namin.');
-  expect(sends()[1].message.text).toContain(galleryUrl);
-  const payload=sends()[2].message.attachment.payload;
+  const payload=sends()[1].message.attachment.payload;
+  expect(sends()[2].message.text).toBe('Oo, heto ang ilang sample ng work namin.');
   expect(payload).toMatchObject({template_type:'generic',image_aspect_ratio:'square'});
   expect(payload.elements.map((item:any)=>item.image_url)).toEqual([photo(1).thumbnailUrl,photo(2).thumbnailUrl,photo(3).thumbnailUrl]);
   expect(payload.elements.every((item:any)=>item.buttons[0].url===galleryUrl)).toBe(true);
@@ -229,7 +228,8 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   expect(last).toEqual({status:'sent',media_status:'failed'});
   await runChannelWorker();
   expect(sends()).toHaveLength(5);
-  expect(sends()[3].message.text).toContain('Oo, heto ang ilang sample ng work namin.');
+  expect(sends()[3].message.attachment).toBeTruthy();
+  expect(sends()[4].message.text).toContain(galleryUrl);
   expect(fixture.aiCalls).toBe(0);
  });
  it('uses the specific reviewed product thumbnail in a Messenger photo card',async()=>{

@@ -89,6 +89,23 @@ it('keeps keyboard focus inside review panels and restores the trigger when they
   await act(async()=>close.click());expect(document.activeElement?.id).toBe('trigger');expect(document.body.style.overflow).not.toBe('hidden');
 });
 
+it('shows published service drafts alongside the website sync and links to their prefilled booking form',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({
+    settings:{website_url:'https://example.org/',frequency:'manual',approved:true},
+    run:{status:'published',source:'website',checked:3,discovered:3,product_count:0},
+    published:{product_count:0,website_at:'2026-11-16T00:00:00Z',catalog_at:null,limited:false,galleries:[],
+      booking:{status:'ready',suggestions:[{name:'Glamour Makeup',price:200,currency:'USD',duration_minutes:60}]}},
+    review:null,local_worker:false,
+  })));
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
+  await act(async()=>root?.render(<BusinessDataSync slug="makeup" timezone="America/Los_Angeles"/>));
+  const summary=[...mount.querySelectorAll('summary')].find(node=>node.textContent==='Booking drafts · 1');
+  expect(summary?.parentElement?.textContent).toContain('USD 200 · 60 minutes');
+  expect(summary?.parentElement?.querySelector('a')?.getAttribute('href'))
+   .toBe('/owner/makeup/settings?service=Glamour%20Makeup#services');
+});
+
 it('keeps drafts in a review drawer, supports closing and resuming, and publishes only after approval',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const requests:{method?:string;body?:BodyInit|null}[]=[];

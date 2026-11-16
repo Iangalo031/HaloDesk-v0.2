@@ -19,13 +19,14 @@ export async function dispatchChannelWorker(){
   if(!response.ok)console.warn('[HaloDesk channel dispatch]',{status:response.status});
  }catch{console.warn('[HaloDesk channel dispatch] Background invocation did not acknowledge.');}
 }
-export function channelText(content:string,provider:ChannelProvider){
+export function channelText(content:string,provider:ChannelProvider,deliveredLinks?:ReadonlySet<string>){
  const saved=splitMessageMedia(content);
  const plain=(text:string)=>text.replace(/\*\*([^*\n]+)\*\*/g,'$1');
- const spans=(items:{text:string;url?:string}[])=>items.map(span=>span.url?`${plain(span.text)} (${span.url})`:plain(span.text)).join('');
+ const spans=(items:{text:string;url?:string}[])=>items.map(span=>span.url&&!deliveredLinks?.has(span.url)?`${plain(span.text)} (${span.url})`:plain(span.text)).join('');
  let text=messagePresentation(saved.text).blocks.map(block=>block.kind==='paragraph'?spans(block.spans):block.items.map((item,index)=>(block.ordered?`${block.start+index}. `:'• ')+spans(item)).join('\n')).join('\n\n');
- for(const card of saved.cards)if(!text.includes(card.url))text+='\n'+card.name+': '+card.url;
- for(const gallery of saved.galleries)if(!text.includes(gallery.url))text+='\n'+gallery.name+': '+gallery.url;
+ for(const card of [...saved.cards,...saved.galleries]){
+  if(!deliveredLinks?.has(card.url)&&!text.includes(card.url))text+='\n'+card.name+': '+card.url;
+ }
  const limit=provider==='instagram'?1000:provider==='messenger'?2000:4000;
  if(text.length>limit){const boundary=text.lastIndexOf('\n',limit-40);text=text.slice(0,boundary>limit/2?boundary:limit-2)+'…';}
  return text.trim();
@@ -124,23 +125,44 @@ async function sendOutgoing(item:any){
  const messenger=target.provider==='messenger',recipient={id:target.sender_id},started=Date.now();
  const buttons=messenger&&target.role==='assistant'&&target.review_id
   ?messengerBookingButtons(target.review_id,target.review_language==='fil'?'fil':'en'):null;
- const text={text:item.content},channelEnvelope={recipient,...(messenger?{messaging_type:'RESPONSE'}:{})};
+ const channelEnvelope={recipient,...(messenger?{messaging_type:'RESPONSE'}:{})};
+ const stored=String(target.stored_content);
+ const media=messenger&&target.role==='assistant'?messengerPhotoTemplate(stored):null;
+ const galleryFirst=!!media&&!buttons&&splitMessageMedia(stored).galleries.length>0;
+ const replyWindowOpen=()=>new Date(target.last_customer_message_at).getTime()>Date.now()-86400000&&new Date(target.expires_at)>new Date();
+ let galleryOutcome:MetaSendResult|undefined;
+ let content=String(item.content);
+ if(media&&galleryFirst&&replyWindowOpen()){
+  await sql`UPDATE channel_outgoing SET media_status='sending' WHERE id=${item.id} AND status='sending'`;
+  galleryOutcome=await postChannelMessage(url,token,{...channelEnvelope,message:media});
+  const photoMessageId=galleryOutcome.status==='sent'?galleryOutcome.id:null;
+  await sql`UPDATE channel_outgoing SET media_status=${galleryOutcome.status},provider_message_id=${photoMessageId}
+    WHERE id=${item.id} AND status='sending'`;
+  if(photoMessageId){
+   const delivered=new Set(media.attachment.payload.elements.flatMap(element=>element.buttons.map(button=>button.url)));
+   content=channelText(stored,'messenger',delivered);
+  }
+ }
+ const text={text:content};
  const payload=target.provider==='whatsapp'?{messaging_product:'whatsapp',recipient_type:'individual',to:target.sender_id,type:'text',text:{body:item.content}}:
   {...channelEnvelope,message:buttons?{...text,quick_replies:buttons}:text};
- let result=await postChannelMessage(url,token,payload);
+ let result:MetaSendResult;
+ if(!content&&galleryOutcome?.status==='sent')result=galleryOutcome;
+ else if(!replyWindowOpen())result={status:'failed',error:'The channel reply window or access expired.'};
+ else result=await postChannelMessage(url,token,payload);
  if(buttons&&result.status==='failed'&&result.code===100)result=await postChannelMessage(url,token,{...channelEnvelope,message:text});
  if(result.status!=='sent'){
   await sql`UPDATE channel_outgoing SET status=${result.status},error=${result.error} WHERE id=${item.id}`;
   return;
  }
- const media=messenger&&target.role==='assistant'?messengerPhotoTemplate(target.stored_content):null;
- await sql`UPDATE channel_outgoing SET status='sent',provider_message_id=${result.id},sent_at=now(),error='',media_status=${media?'sending':null} WHERE id=${item.id}`;
+ const mediaStatus=galleryOutcome?.status??(media&&!galleryFirst?'sending':null);
+ await sql`UPDATE channel_outgoing SET status='sent',provider_message_id=${result.id},sent_at=now(),error='',media_status=${mediaStatus} WHERE id=${item.id}`;
  if(messenger)console.info('[HaloDesk Messenger timing]',{stage:'delivery',reference:target.channel_event_id??item.id,
   sendQueueMs:Math.max(0,started-new Date(item.created_at).getTime()),sendMs:Date.now()-started});
- if(media){
+ if(media&&!galleryFirst){
   // Link fallback already reached the customer. Record the optional media's
   // separate outcome so a template error never causes a duplicate text.
-  const outcome=new Date(target.last_customer_message_at).getTime()>Date.now()-86400000&&new Date(target.expires_at)>new Date()
+  const outcome=replyWindowOpen()
     ?await postChannelMessage(url,token,{...channelEnvelope,message:media}):{status:'failed'};
   await sql`UPDATE channel_outgoing SET media_status=${outcome.status} WHERE id=${item.id} AND media_status='sending'`;
  }
@@ -166,7 +188,8 @@ export async function runChannelWorker(){
     ), expired_reviews AS (
      DELETE FROM messenger_booking_reviews WHERE expires_at<=now()
     ), interrupted_text AS (
-     UPDATE channel_outgoing SET status='delivery_unknown',error='Sending was interrupted. Check the native channel before sending again.'
+     UPDATE channel_outgoing SET status='delivery_unknown',error='Sending was interrupted. Check the native channel before sending again.',
+       media_status=CASE WHEN media_status='sending' THEN 'delivery_unknown' ELSE media_status END
      WHERE status='sending' AND COALESCE(send_started_at,created_at)<now()-interval '9 minutes'
     ), interrupted_media AS (
      UPDATE channel_outgoing SET media_status='delivery_unknown'

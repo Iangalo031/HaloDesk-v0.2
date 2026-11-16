@@ -31,6 +31,8 @@ import * as ownerConversation from '@/app/api/owner/conversations/route';
 import {PATCH as ownerSettings} from '@/app/api/owner/businesses/[slug]/route';
 import * as ownerFaqs from '@/app/api/owner/faqs/route';
 import * as ownerStaff from '@/app/api/owner/staff/route';
+import {POST as ownerServiceSuggestions} from '@/app/api/owner/services/suggestions/route';
+import {POST as addOwnerService} from '@/app/api/owner/services/route';
 import * as ownerSummary from '@/app/api/owner/summaries/route';
 import {POST as chat} from '@/app/api/chat/route';
 import {GET as chatSession} from '@/app/api/chat/session/route';
@@ -66,7 +68,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -830,6 +832,55 @@ describe('owner knowledge changes',()=>{
    expect(await sql`SELECT 1 FROM service_import_notes WHERE id=${listing.id}`).toHaveLength(0);
    expect(await sql`SELECT 1 FROM service_import_notes WHERE id=${unowned.id}`).toHaveLength(1);
    await sql`DELETE FROM service_import_notes WHERE id=${unowned.id}`;
+  }finally{await sql`DELETE FROM businesses WHERE id=${workspace.id}`;}
+ });
+ it('prefills booking drafts from the published website and requires an owner to confirm the booking values',async()=>{
+  await signIn();
+  const sql=fixture.sql,slug='website-services-'+randomUUID(),url='https://studio-one.com/',endpoint='/api/owner/services/suggestions';
+  const [workspace]=await sql`INSERT INTO businesses(slug,name,category,hours_verified)
+    VALUES(${slug},'Studio One Makeup','Makeup artist',false) RETURNING id,brain_revision`;
+  try{
+   await sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${workspace.id})`;
+   await sql`INSERT INTO services(business_id,name,description,price,currency,duration_minutes,active)
+    VALUES(${workspace.id},'Dental cleaning','Old service',500,'PHP',30,false)`;
+   expect((await ownerServiceSuggestions(json(endpoint,{slug:other.slug}))).status).toBe(403);
+   expect((await ownerServiceSuggestions(json(endpoint,{slug}))).status).toBe(409);
+   expect(fixture.calls).toBe(0);
+   const site=[{url:url+'services',title:'Makeup services',
+    text:'Bridal Makeup costs USD 350–600 and takes 90–120 minutes. Glamour Makeup costs USD 200 and takes 60 minutes.'}];
+   const base={description:'Makeup for special occasions',price_mode:'exact',duration_mode:'exact',currency:'USD',
+    duration_minutes:60,price:200,price_text:'USD 200',duration_text:'60 minutes'};
+   const suggestionsFromSync=[
+    {...base,name:'Bridal Makeup',price_mode:'range',duration_mode:'range',price:350,duration_minutes:90,
+     price_text:'USD 350–600',duration_text:'90–120 minutes'},
+    {...base,name:'Glamour Makeup'},
+   ];
+   const savedDrafts={status:'ready',suggestions:suggestionsFromSync};
+   await sql`INSERT INTO business_sync_runs(business_id,source,website_url,status,published_at,knowledge,booking_drafts)
+    VALUES(${workspace.id},'website',${url},'published',now(),${JSON.stringify(site)}::jsonb,${JSON.stringify(savedDrafts)}::jsonb)`;
+   await sql`INSERT INTO business_sync_runs(business_id,source,website_url,status,knowledge,booking_drafts)
+    VALUES(${workspace.id},'website',${url},'review',${JSON.stringify(site)}::jsonb,
+      ${JSON.stringify({status:'ready',suggestions:[{...base,name:'Unpublished service'}]})}::jsonb)`;
+   const result=await ownerServiceSuggestions(json(endpoint,{slug}));
+   expect(result.status).toBe(200);
+   expect(fixture.calls).toBe(0);
+   const {suggestions}=await result.json();
+   expect(suggestions.map((service:{name:string})=>service.name)).toEqual(['Bridal Makeup','Glamour Makeup']);
+   expect(suggestions[0]).toMatchObject({price:null,duration_minutes:null,price_text:'USD 350–600',duration_text:'90–120 minutes'});
+   expect(suggestions[1]).toMatchObject({price:200,duration_minutes:60,currency:'USD'});
+   expect(await sql`SELECT name,active FROM services WHERE business_id=${workspace.id}`)
+    .toEqual([{name:'Dental cleaning',active:false}]);
+   const save=(service:object,revision=workspace.brain_revision)=>addOwnerService(json('/api/owner/services',{...service,slug,revision}));
+   expect((await save(suggestions[0])).status).toBe(400);
+   expect((await save(suggestions[1],workspace.brain_revision+1)).status).toBe(409);
+   expect((await save(suggestions[1])).status).toBe(200);
+   expect((await sql`SELECT name,active,duration_minutes FROM services WHERE business_id=${workspace.id} AND active`)[0])
+    .toEqual({name:'Glamour Makeup',active:true,duration_minutes:60});
+   expect(await (await ownerServiceSuggestions(json(endpoint,{slug}))).json())
+    .toMatchObject({suggestions:[{name:'Bridal Makeup'}]});
+   expect((await ownerBrain(json('/api/owner/brain',{slug,action:'remove-sources',confirmed:true,revision:workspace.brain_revision}))).status)
+    .toBe(200);
+   expect(await sql`SELECT id FROM business_sync_runs WHERE business_id=${workspace.id} AND booking_drafts IS NOT NULL`).toHaveLength(0);
   }finally{await sql`DELETE FROM businesses WHERE id=${workspace.id}`;}
  });
  it('clears sources or replaces a business without resetting its plan or quotas',async()=>{

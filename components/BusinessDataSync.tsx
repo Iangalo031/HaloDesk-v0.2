@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect,useId,useState,type FormEvent} from 'react';
-import {syncCsvHeaders,syncCsvLimitBytes,syncFrequencies,syncReviewPageSize,type SyncFrequency,type SyncState} from '@/lib/business-sync-model';
+import {syncCsvHeaders,syncCsvLimitBytes,syncFrequencies,syncReviewPageSize,type SyncFrequency,type SyncState,type WebsiteBookingDrafts} from '@/lib/business-sync-model';
 import type {GalleryCard} from '@/lib/product-media';
 import styles from './business-brain.module.css';
 import SidePanel from './SidePanel';
@@ -47,6 +47,29 @@ function SyncGalleryPreview({galleries,label}:{galleries:GalleryCard[];label:str
   </details>;
 }
 
+function SyncBookingDrafts({booking,slug}:{booking:WebsiteBookingDrafts|null|undefined;slug?:string}){
+  if(booking?.status==='unavailable')return <p className={styles.fine}>Service analysis is temporarily unavailable. Try another website sync to prepare booking drafts.</p>;
+  const services=booking?.suggestions??[];
+  if(!services.length)return null;
+  return <details className={styles.optional}>
+    <summary>Booking drafts · {services.length}</summary>
+    <p className={styles.fine}>{slug
+      ?'Choose a service and confirm its booking details to let customers schedule it.'
+      :'Publish this sync to make these drafts available for booking setup.'}</p>
+    <ul className={styles.syncServiceList}>
+      {services.map(service=><li key={service.name}><div>
+        <strong>{service.name}</strong>
+        <small>{[
+          service.price_text||(service.price!==null&&service.currency?service.currency+' '+service.price:''),
+          service.duration_text||(service.duration_minutes!==null?service.duration_minutes+' minutes':''),
+        ].filter(Boolean).join(' · ')||'Confirm booking details'}</small>
+      </div>
+      {slug&&<a href={`/owner/${slug}/settings?service=${encodeURIComponent(service.name)}#services`}>Set up booking</a>}
+      </li>)}
+    </ul>
+  </details>;
+}
+
 export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{slug:string;timezone:string;sourceMode?:'website'|'csv'}) {
   const router=useRouter();
   const id=useId(),endpoint='/api/owner/business-sync?slug='+encodeURIComponent(slug);
@@ -57,6 +80,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
   const scanning=active(state),local=state?.local_worker;
   const run=state?.run,review=state?.review;
   const publishedGalleries=state?.published.galleries??[],reviewGalleries=review?.galleries??[];
+  const bookingDraftCount=review?.booking?.suggestions.length??0;
   const locked=busy||!state||scanning||run?.status==='review';
   const dirty=url.trim()!==(state?.settings?.website_url??'')||frequency!==(state?.settings?.frequency??'manual');
 
@@ -162,7 +186,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
       {state?.published.catalog_at&&state.published.product_count>0&&<p>{state.published.product_count.toLocaleString()} published products · {date(state.published.catalog_at)}
         {state.published.limited?' · Partial coverage':''}</p>}
       {sourceMode==='website'&&state?.published.website_at&&<p><strong>Published work samples</strong> · {galleryCoverage(publishedGalleries)}</p>}
-      {run&&<p><strong>{labels[run.status]}</strong> · {run.source==='csv'?'CSV catalog':'Website'}
+      {run&&<p><strong>{run.status==='running'&&run.discovered>0&&run.checked===run.discovered?'Preparing review':labels[run.status]}</strong> · {run.source==='csv'?'CSV catalog':'Website'}
         {run.discovered>0&&<> · {run.checked.toLocaleString()} of {run.discovered.toLocaleString()} URLs checked</>}
         {' · '}{run.product_count.toLocaleString()} catalog products
         {run.unavailable>0&&<> · {run.unavailable.toLocaleString()} unavailable URLs</>}
@@ -178,11 +202,13 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
         {' '}{run.color_fetches??0} bounded image checks · {((run.color_image_bytes??0)/1_000_000).toFixed(2)} MB of successfully processed image payloads this run.
       </p></details>}
     </div>
+    {sourceMode==='website'&&<SyncBookingDrafts booking={state?.published.booking} slug={slug}/>}
     {sourceMode==='website'&&<SyncGalleryPreview galleries={publishedGalleries} label="View published work samples"/>}
     {error&&<p className="v4-warning" role="alert">{error}</p>}
     {review&&run&&<div className={styles.reviewNotice} role="status"><div>
       <strong>Your {run.source==='csv'?'catalog import':'website scan'} is ready to review</strong>
-      <p>{run.product_count} catalog products{run.source==='website'?' · '+galleryCoverage(reviewGalleries):''}</p>
+      <p>{run.product_count} catalog products{bookingDraftCount>0?' · '+bookingDraftCount+' booking draft'+(bookingDraftCount===1?'':'s'):''}
+        {run.source==='website'?' · '+galleryCoverage(reviewGalleries):''}</p>
     </div><button type="button" onClick={()=>setReviewOpen(true)}>Review draft →</button></div>}
     <SidePanel open={reviewOpen&&!!review} onClose={()=>setReviewOpen(false)} title="Review your catalog & source" description="Check captured details and coverage before publishing. Closing this panel keeps the draft.">
       {review&&run&&<div className={styles.reviewContent}>
@@ -192,6 +218,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
         :run.limited||run.unavailable
           ?'This scan has partial coverage. Publishing uses the products and pages captured in this run.'
           :'Approve this public source and its captured data. Complete future runs from this website can publish automatically.'}</p>
+      <SyncBookingDrafts booking={review.booking}/>
       <SyncGalleryPreview galleries={reviewGalleries} label={'Review '+galleryCoverage(reviewGalleries)}/>
       {review.pages.length>0&&<details className={styles.optional}>
         <summary>Review {review.pages.length} website pages</summary>
