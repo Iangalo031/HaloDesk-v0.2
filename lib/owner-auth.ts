@@ -1,6 +1,5 @@
 import {isSameOrigin} from './request-security';
 import { createHash } from 'node:crypto';
-import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 import { db, type Business } from '@/lib/db';
 
@@ -15,6 +14,8 @@ function ownerSecret(): Uint8Array {
 }
 export type OwnerUser = { id:string; email:string|null; display_name:string; password_hash:string|null; token_version:number; active:boolean; force_password_change:boolean };
 export async function makeOwnerToken(owner:Pick<OwnerUser,'id'|'token_version'>) {
+  // Netlify's CommonJS workers also load this module. Load the ESM dependency on use.
+  const {SignJWT}=await import('jose');
   return new SignJWT({ role:'business_owner', version:owner.token_version }).setSubject(owner.id).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime(`${SESSION_SECONDS}s`).sign(ownerSecret());
 }
 export const ownerCookieOptions = { httpOnly:true, secure:process.env.NODE_ENV==='production', sameSite:'strict' as const, path:'/', maxAge:SESSION_SECONDS };
@@ -22,6 +23,7 @@ export async function getOwner(): Promise<OwnerUser|null> {
   try {
     const token=(await cookies()).get(OWNER_COOKIE)?.value;
     if(!token) return null;
+    const {jwtVerify}=await import('jose');
     const {payload}=await jwtVerify(token,ownerSecret(),{algorithms:['HS256']});
     if(payload.role!=='business_owner' || typeof payload.sub!=='string' || !/^[0-9a-f-]{36}$/i.test(payload.sub) || typeof payload.version!=='number') return null;
     const sql=db();

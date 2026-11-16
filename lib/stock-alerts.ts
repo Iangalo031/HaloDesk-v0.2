@@ -1,5 +1,4 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {SignJWT,jwtVerify} from 'jose';
 import {db,type Business} from './db';
 import {RequestError} from './request-security';
 import type {Evidence} from './conversation-answer';
@@ -17,16 +16,24 @@ export async function offerStockAlert(business:Business,session:string,data:any,
  const product=text(data.product),variant=text(data.variant),source=evidence.find(e=>e.id===data.evidence_id);
  if(!uuid.test(session)||product.length<2||!source||!source.text.toLocaleLowerCase().includes(product.toLocaleLowerCase()))throw new RequestError('Choose a product present in the approved business information.');
  const language=data.language==='fil'?'fil':'en';
+ const {SignJWT}=await import('jose');
  const token=await new SignJWT({role:'stock_offer',businessId:business.id,session,product,variant,language}).setJti(randomUUID()).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('15m').sign(secret());
  return {token,product,variant,language};
 }
-export async function stockCancelToken(id:string,issuedAt=Math.floor(Date.now()/1000)){return new SignJWT({role:'stock_cancel',requestId:id}).setProtectedHeader({alg:'HS256'}).setIssuedAt(issuedAt).setExpirationTime(issuedAt+31*86400).sign(secret());}
+export async function stockCancelToken(id:string,issuedAt=Math.floor(Date.now()/1000)){
+ const {SignJWT}=await import('jose');
+ return new SignJWT({role:'stock_cancel',requestId:id}).setProtectedHeader({alg:'HS256'}).setIssuedAt(issuedAt).setExpirationTime(issuedAt+31*86400).sign(secret());
+}
 export async function registerStockAlert(business:Business,session:string,token:string,emailValue:unknown,consent:unknown){
  if(!stockAlertsAvailable(business))throw new RequestError('Availability alerts are not enabled.',409);
  if(consent!==true)throw new RequestError('Confirm that you want this one-time email alert.');
  const email=text(emailValue,255).toLowerCase();
  if(email.length>254||!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email))throw new RequestError('Enter a valid email address.');
- let p;try{p=(await jwtVerify(token,secret(),{algorithms:['HS256']})).payload;}catch{throw new RequestError('This offer expired. Ask for a new alert form.',409);}
+ let p;
+ try{
+  const {jwtVerify}=await import('jose');
+  p=(await jwtVerify(token,secret(),{algorithms:['HS256']})).payload;
+ }catch{throw new RequestError('This offer expired. Ask for a new alert form.',409);}
  if(p.role!=='stock_offer'||p.businessId!==business.id||p.session!==session||typeof p.jti!=='string'||!uuid.test(p.jti)||typeof p.product!=='string'||typeof p.variant!=='string')throw new RequestError('Invalid alert offer.',403);
  const sql=db();
  // Expired requests cannot be sent; a fresh explicit consent may create a new request.
@@ -42,7 +49,11 @@ export async function registerStockAlert(business:Business,session:string,token:
  return {id:rows[0].id,status:'pending',cancel_token:await stockCancelToken(rows[0].id),expires_at:rows[0].expires_at};
 }
 export async function cancelStockAlert(token:string){
- let p;try{p=(await jwtVerify(token,secret(),{algorithms:['HS256']})).payload;}catch{throw new RequestError('This cancellation link is invalid or expired.',400);}
+ let p;
+ try{
+  const {jwtVerify}=await import('jose');
+  p=(await jwtVerify(token,secret(),{algorithms:['HS256']})).payload;
+ }catch{throw new RequestError('This cancellation link is invalid or expired.',400);}
  if(p.role!=='stock_cancel'||typeof p.requestId!=='string'||!uuid.test(p.requestId))throw new RequestError('Invalid cancellation link.');
  const sql=db();const rows=await sql`UPDATE stock_alert_requests SET status='cancelled',updated_at=now() WHERE id=${p.requestId} AND status!='sending' RETURNING id`;
  if(!rows.length)throw new RequestError('The request is unavailable or a notification is currently being sent.',409);

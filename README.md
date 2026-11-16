@@ -1,4 +1,6 @@
-> **Current v0.9.25.** Live Chat requests route to an available agent, with alerts across the workspace and quote or callback follow-ups. Marketplace website imports guide sellers to their own catalog CSV. Pricing shows the proposed pilot and Scale plans. Apply [db/migrate-v0.9.25.sql](db/migrate-v0.9.25.sql) before deploying. See [UPGRADE-v0.9.25.md](UPGRADE-v0.9.25.md).
+> **Current v0.9.26.** Fixes the Netlify channel worker startup failure that left Messenger messages queued. See [UPGRADE-v0.9.26.md](UPGRADE-v0.9.26.md) for deployment and a real Messenger test.
+
+> **v0.9.25.** Live Chat requests route to an available agent, with alerts across the workspace and quote or callback follow-ups. Marketplace website imports guide sellers to their own catalog CSV. Pricing shows the proposed pilot and Scale plans. Apply [db/migrate-v0.9.25.sql](db/migrate-v0.9.25.sql) before deploying. See [UPGRADE-v0.9.25.md](UPGRADE-v0.9.25.md).
 
 > **v0.9.24.** Corrects the landing alignment regression: shared centered content containers, responsive side gutters and a centered final CTA label. The approved hero, brain walkthrough, backend and dependencies are retained. No migration or environment change. See [UPGRADE-v0.9.24.md](UPGRADE-v0.9.24.md) and [VERIFICATION-v0.9.24.md](VERIFICATION-v0.9.24.md).
 
