@@ -4,12 +4,16 @@ import {btree_gist} from '@electric-sql/pglite/contrib/btree_gist';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 import {randomUUID,createHmac} from 'node:crypto';
-const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),aiCalls:0,aiRequest:null as any,aiError:false,offerStock:false,apiCalls:[] as {url:URL;init:RequestInit}[],sendError:false,sendReject:false,debugApp:'123456',debugScopes:['whatsapp_business_management','whatsapp_business_messaging'],phoneId:'333',owner:null as any,business:null as any}));
+import {DateTime} from 'luxon';
+const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),aiCalls:0,aiRequest:null as any,
+ aiError:false,offerStock:false,aiResponder:null as ((request:any)=>unknown)|null,apiCalls:[] as {url:URL;init:RequestInit}[],
+ sendError:false,sendReject:false,rejectMedia:false,debugApp:'123456',debugScopes:['whatsapp_business_management','whatsapp_business_messaging'],phoneId:'333',owner:null as any,business:null as any}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>fixture.cookies.has(name)?{value:fixture.cookies.get(name)}:undefined})}));
 vi.mock('openai',()=>({default:class{responses={create:async(request:any)=>{
  fixture.aiCalls++;fixture.aiRequest=request;
  if(fixture.aiError)throw Error('private provider failure');
+ if(fixture.aiResponder)return await fixture.aiResponder(request);
  if(fixture.offerStock&&!request.input.some((message:any)=>message.type==='function_call_output')){
   expect(request.tools.some((tool:any)=>tool.name==='offer_stock_alert')).toBe(true);
   const evidence=JSON.parse(request.input[1].content).evidence;
@@ -40,11 +44,14 @@ const env={ADMIN_SESSION_SECRET:'owner-test-session-secret-at-least-32-character
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);},catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);}};}
 function json(path:string,data:unknown,method='POST',origin='https://halodesk.test'){return new Request('https://halodesk.test'+path,{method,headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(data)});}
 function answer(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});}
-function meta(provider='messenger',asset='111',id='mid-'+randomUUID(),text='Hi',sender='444'){
+function meta(provider='messenger',asset='111',id='mid-'+randomUUID(),text='Can you help me with an order?',sender='444'){
  if(provider==='whatsapp')return {object:'whatsapp_business_account',entry:[{id:'999',changes:[{field:'messages',value:{metadata:{phone_number_id:asset},messages:[{id,from:sender,timestamp:String(Math.floor(Date.now()/1000)),type:'text',text:{body:text}}]}}]}]};
  return {object:provider==='instagram'?'instagram':'page',entry:[{id:asset,messaging:[{sender:{id:sender},recipient:{id:asset},timestamp:Date.now(),message:{mid:id,text}}]}]};
 }
 function signed(payload:unknown,signature?:string){const raw=JSON.stringify(payload);return new Request('https://halodesk.test/api/webhooks/meta',{method:'POST',headers:{'x-hub-signature-256':signature||'sha256='+createHmac('sha256',env.META_FACEBOOK_APP_SECRET).update(raw).digest('hex')},body:raw});}
+const sends=()=>fixture.apiCalls.filter(call=>call.url.pathname.endsWith('/messages')).map(call=>JSON.parse(String(call.init.body)));
+function aiReply(text:string){return {status:'completed',output:[],output_text:JSON.stringify({parts:[{text,kind:'conversation',evidence_ids:[]}]})};}
+function aiTool(name:string,args:object){return {status:'completed',output_text:'',output:[{type:'function_call',name,call_id:'tool-'+name,arguments:JSON.stringify(args)}]};}
 async function providerAccess(){
  const sql=fixture.sql,owner=fixture.owner;
  const [identity]=await sql`INSERT INTO owner_oauth_identities(owner_user_id,provider,provider_subject) VALUES(${owner.id},'facebook','777') RETURNING id`;
@@ -58,13 +65,13 @@ async function directChannel(provider='messenger',asset='111',auto=true,business
 }
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
+ for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
 },30000);
 afterAll(async()=>{await pg?.close();});
 beforeEach(async()=>{
  for(const [key,value] of Object.entries(env))vi.stubEnv(key,value);
- fixture.cookies.clear();fixture.aiCalls=0;fixture.aiError=false;fixture.offerStock=false;fixture.aiRequest=null;fixture.apiCalls=[];fixture.sendError=false;fixture.sendReject=false;fixture.debugApp='123456';fixture.debugScopes=['whatsapp_business_management','whatsapp_business_messaging'];fixture.phoneId='333';
+ fixture.cookies.clear();fixture.aiCalls=0;fixture.aiError=false;fixture.offerStock=false;fixture.aiResponder=null;fixture.aiRequest=null;fixture.apiCalls=[];fixture.sendError=false;fixture.sendReject=false;fixture.rejectMedia=false;fixture.debugApp='123456';fixture.debugScopes=['whatsapp_business_management','whatsapp_business_messaging'];fixture.phoneId='333';
  await fixture.sql`TRUNCATE business_channels,owner_facebook_connections,owner_oauth_identities,channel_signup_transactions,channel_worker_lease CASCADE`;
  fixture.owner=(await fixture.sql`INSERT INTO owner_users(display_name,email,password_hash,force_password_change) VALUES('New Owner',${randomUUID()+'@example.com'},NULL,false) RETURNING *`)[0];
  fixture.business=(await fixture.sql`INSERT INTO businesses(slug,name,category,description) VALUES(${'tenant-'+randomUUID()},'My shop','Retail & e-commerce','Clothing store') RETURNING *`)[0];
@@ -80,7 +87,13 @@ beforeEach(async()=>{
   if(path==='111')return answer({id:'111',name:'My Page',instagram_business_account:{id:'222',username:'my.ig'}});
   if(path==='999/phone_numbers')return answer({data:[{id:fixture.phoneId,display_phone_number:'+639000000000',verified_name:'My WhatsApp',code_verification_status:'VERIFIED',platform_type:'CLOUD_API'}]});
   if(path.endsWith('/subscribed_apps')||path.endsWith('/register'))return answer({success:true});
-  if(path.endsWith('/messages')){if(fixture.sendError)throw Error('network interrupted');if(fixture.sendReject)return answer({error:{code:190}},401);const sent=JSON.parse(String(init.body));return answer(sent.messaging_product==='whatsapp'?{messages:[{id:'sent-'+randomUUID()}]}:{message_id:'sent-'+randomUUID()});}
+  if(path.endsWith('/messages')){
+   if(fixture.sendError)throw Error('network interrupted');
+   if(fixture.sendReject)return answer({error:{code:190}},401);
+   const sent=JSON.parse(String(init.body));
+   if(fixture.rejectMedia&&sent.message?.attachment)return answer({error:{code:100}},400);
+   return answer(sent.messaging_product==='whatsapp'?{messages:[{id:'sent-'+randomUUID()}]}:{message_id:'sent-'+randomUUID()});
+  }
   throw Error('Unexpected request '+path);
  }));
 });
@@ -173,6 +186,136 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const sent=fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/messages'));expect(sent).toHaveLength(1);expect(sent[0].init.headers).toMatchObject({Authorization:'Bearer CHANNEL_TOKEN_PRIVATE'});expect(JSON.parse(String(sent[0].init.body))).toMatchObject(provider==='whatsapp'?{to:'444',messaging_product:'whatsapp',text:{body:'Hi! Ano po ang maitutulong ko?'}}:{recipient:{id:'444'},message:{text:'Hi! Ano po ang maitutulong ko?'}});
   const [event]=await fixture.sql`SELECT * FROM channel_incoming`;expect(event.status).toBe('processed');expect(await fixture.sql`SELECT * FROM messages WHERE business_id=${fixture.business.id} AND session_id=${event.session_id}`).toHaveLength(2);
   expect((await fixture.sql`SELECT status FROM channel_outgoing`)[0].status).toBe('sent');await runChannelWorker();expect(fixture.aiCalls).toBe(1);expect(fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/messages'))).toHaveLength(1);
+ });
+ it('answers the greeting and sample request directly using only published thumbnail URLs',async()=>{
+  await directChannel();
+  const sql=fixture.sql,id=fixture.business.id,slug=fixture.business.slug;
+  await sql`UPDATE businesses SET category='Makeup artist' WHERE id=${id}`;
+  const photo=(i:number)=>({url:'https://cdn.merchant-shop.com/look'+i+'.jpg',thumbnailUrl:'https://cdn.merchant-shop.com/thumb'+i+'.jpg'});
+  const galleryUrl='https://merchant-shop.com/beauty';
+  const draft={websiteKnowledge:[{title:'Beauty portfolio',url:galleryUrl,text:'Reviewed beauty portfolio with examples of our makeup looks.',galleryPhotos:[photo(1),photo(2),photo(3)]}]};
+  await sql`INSERT INTO import_jobs(business_id,owner_user_id,filename,status,draft,applied_at)
+    VALUES(${id},${fixture.owner.id},'Reviewed gallery','applied',${JSON.stringify(draft)}::jsonb,now())`;
+  await webhook.POST(signed(meta('messenger','111','greeting','boss')));
+  await webhook.POST(signed(meta('messenger','111','samples','do you have samples?')));
+  await runChannelWorker();
+  expect(sends()).toHaveLength(3);
+  expect(sends()[0].message.text).toBe('Hi po! 👋 Anong maitutulong namin?');
+  expect(sends()[1].message.text).toContain(galleryUrl);
+  const payload=sends()[2].message.attachment.payload;
+  expect(payload).toMatchObject({template_type:'generic',image_aspect_ratio:'square'});
+  expect(payload.elements.map((item:any)=>item.image_url)).toEqual([photo(1).thumbnailUrl,photo(2).thumbnailUrl,photo(3).thumbnailUrl]);
+  expect(payload.elements.every((item:any)=>item.buttons[0].url===galleryUrl)).toBe(true);
+  expect(fixture.aiCalls).toBe(0);
+  const [session]=await sql`SELECT session_id FROM channel_conversations WHERE business_id=${id}`;
+  const url='https://halodesk.test/api/owner/conversations?slug='+slug+'&session_id='+session.session_id;
+  expect((await (await ownerConversations.GET(new Request(url))).json()).messages.at(-1)).toMatchObject({delivery_status:'sent',media_status:'sent'});
+
+  fixture.rejectMedia=true;
+  await webhook.POST(signed(meta('messenger','111','samples-again','do you have samples?')));
+  await runChannelWorker();
+  const [last]=await sql`SELECT status,media_status FROM channel_outgoing WHERE business_id=${id} ORDER BY created_at DESC LIMIT 1`;
+  expect(last).toEqual({status:'sent',media_status:'failed'});
+  await runChannelWorker();
+  expect(sends()).toHaveLength(5);
+ });
+ it('uses the specific reviewed product thumbnail in a Messenger photo card',async()=>{
+  await directChannel();
+  const sql=fixture.sql,productUrl='https://merchant-shop.com/products/poppy-top',thumbnailUrl='https://cdn.merchant-shop.com/poppy-small.jpg';
+  const products=[{name:'Poppy Top',url:productUrl,category:'Clothing',description:'Top with a supportive fit',
+    photo:{url:'https://cdn.merchant-shop.com/poppy.jpg',thumbnailUrl,source:{url:productUrl,checkedAt:new Date().toISOString()}}}];
+  await sql`INSERT INTO import_jobs(business_id,owner_user_id,filename,status,draft,applied_at)
+    VALUES(${fixture.business.id},${fixture.owner.id},'Reviewed product','applied',${JSON.stringify({products})}::jsonb,now())`;
+  fixture.aiResponder=request=>{
+   expect(request.text.format.schema.required).toContain('product_ids');
+   const [product]=JSON.parse(request.input[1].content).evidence.filter((fact:{id:string})=>fact.id.startsWith('P'));
+   return {status:'completed',output:[],output_text:JSON.stringify({product_ids:[product.id],
+    parts:[{text:'Here is the Poppy Top.',kind:'supported',evidence_ids:[product.id]}]})};
+  };
+  await webhook.POST(signed(meta('messenger','111','item-photo','Can you show a picture of the Poppy Top?')));
+  await runChannelWorker();
+  expect(sends()).toHaveLength(2);
+  expect(sends()[0].message.text).toContain(productUrl);
+  expect(sends()[1].message.attachment.payload.elements).toEqual([
+    {title:'Poppy Top',image_url:thumbnailUrl,buttons:[{type:'web_url',title:'View product',url:productUrl}]},
+  ]);
+ });
+ it('asks for the service, checks actual slots and confirms at most one booking in the original conversation',async()=>{
+  await directChannel();
+  const sql=fixture.sql,id=fixture.business.id,zone='America/Los_Angeles';
+  const tomorrow=DateTime.now().setZone(zone).plus({days:1});
+  await sql`UPDATE businesses SET category='Makeup artist',timezone=${zone},open_days='{1,2,3,4,5,6,7}',hours_verified=true,open_time='09:00',close_time='17:00' WHERE id=${id}`;
+  await sql`INSERT INTO services(business_id,name,price,currency,duration_minutes) VALUES(${id},'Bridal Makeup',350,'USD',90)`;
+  const [staff]=await sql`INSERT INTO staff_members(business_id,name) VALUES(${id},'Test stylist') RETURNING id`;
+  await sql`INSERT INTO staff_hours(business_id,staff_id,weekday,start_time,end_time) VALUES(${id},${staff.id},${tomorrow.weekday},'09:00','17:00')`;
+  const date=tomorrow.toISODate()!;
+  fixture.aiResponder=request=>{
+   expect(request.tools.some((tool:any)=>tool.name==='create_appointment')).toBe(true);
+   const input=request.input.at(-1);
+   if(input.type==='function_call_output'){
+    const availability=JSON.parse(input.output);
+    expect(availability.available_times).toContain('10:30');
+    return {status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Bridal Makeup is available at 10:30. What time would you prefer?',kind:'supported',evidence_ids:[availability.evidence_id]}]})};
+   }
+   if(input.content==='can i schedule for tomorrow?')return aiReply('Yes, which service would you like to book for tomorrow?');
+   if(input.content==='Bridal Makeup')return aiTool('get_available_slots',{service_name:'Bridal Makeup',date,staff_name:null});
+   return aiTool('create_appointment',{service_name:'Bridal Makeup',date,start_time:'10:30',
+    customer_name:'Test Guest',customer_phone:'+1 650 555 0100',customer_email:null,staff_name:null});
+  };
+  const message=async(mid:string,text:string,sender='444')=>{
+   const response=await webhook.POST(signed(meta('messenger','111',mid,text,sender)));
+   expect(response.status).toBe(200);await runChannelWorker();
+  };
+  await message('ask-tomorrow','can i schedule for tomorrow?');
+  expect(sends().at(-1).message.text).toContain('which service');
+  await message('choose-service','Bridal Makeup');
+  expect(sends().at(-1).message.text).toContain('10:30');
+  await message('review-booking','10:30 for Test Guest, +1 650 555 0100');
+  const reviewMessage=sends().at(-1).message;
+  expect(reviewMessage.text).toContain('phone ending 0100');
+  expect(reviewMessage.text).not.toContain('+1 650 555 0100');
+  expect(reviewMessage.quick_replies).toHaveLength(2);
+  const [review]=await sql`SELECT id,status FROM messenger_booking_reviews WHERE business_id=${id}`;
+  expect(review.status).toBe('pending');
+  expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toHaveLength(0);
+  const calls=fixture.aiCalls;
+  const code=review.id.slice(0,8);
+  await message('different-sender','Confirm booking '+code,'555');
+  expect(sends().at(-1).message.text).toContain('unavailable');
+  expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toHaveLength(0);
+  const confirmation=meta('messenger','111','quick-confirm','Confirm booking') as any;
+  confirmation.entry[0].messaging[0].message.quick_reply={payload:reviewMessage.quick_replies[0].payload};
+  await webhook.POST(signed(confirmation));await runChannelWorker();
+  expect(sends().at(-1)).toMatchObject({recipient:{id:'444'},message:{text:expect.stringContaining('appointment is confirmed')}});
+  const sendCount=sends().length;
+  await webhook.POST(signed(confirmation));await runChannelWorker();
+  expect(sends()).toHaveLength(sendCount);
+  await message('typed-confirm','Confirm booking '+code);
+  expect(sends().at(-1).message.text).toContain('already confirmed');
+  expect(await sql`SELECT id FROM appointments WHERE business_id=${id}`).toEqual([{id:review.id}]);
+  expect((await sql`SELECT status,details FROM messenger_booking_reviews WHERE id=${review.id}`)[0]).toEqual({status:'confirmed',details:null});
+  expect(fixture.aiCalls).toBe(calls);
+ });
+ it('lets another thread get a reply while keeping sequential delivery within the slower thread',async()=>{
+  await directChannel();
+  let release!:()=>void,markStarted!:()=>void;
+  const firstStarted=new Promise<void>(resolve=>{markStarted=resolve;});
+  const unblock=new Promise<void>(resolve=>{release=resolve;});
+  fixture.aiResponder=async request=>{
+   const question=request.input.at(-1).content;
+   if(question==='Slow question'){markStarted();await unblock;}
+   return aiReply(question+' answered.');
+  };
+  await enqueueMetaPayload(meta('messenger','111','slow','Slow question'));
+  const first=runChannelWorker();
+  try{
+   await Promise.race([firstStarted,first.then(()=>{throw new Error('The first chat did not reach AI.');})]);
+   await enqueueMetaPayload(meta('messenger','111','same-thread','Next question'));
+   await enqueueMetaPayload(meta('messenger','111','other-thread','Other question','555'));
+   await runChannelWorker();
+   expect(sends()).toEqual([expect.objectContaining({recipient:{id:'555'},message:{text:'Other question answered.'}})]);
+  }finally{release();await first;}
+  expect(sends().slice(1).map(send=>send.message.text)).toEqual(['Slow question answered.','Next question answered.']);
  });
  it('keeps paused-channel messages in the owner inbox and sends staff replies through the same channel',async()=>{
   await directChannel('messenger','111',false);await enqueueMetaPayload(meta());await runChannelWorker();expect(fixture.aiCalls).toBe(0);

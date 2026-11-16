@@ -1,0 +1,48 @@
+import {messageLink} from './chat-message';
+import {normalizeGalleryCards,productCardPhoto,splitMessageMedia,type GalleryCard} from './product-media';
+import type {WebsiteKnowledgePage} from './website-knowledge';
+import {galleryPageHint} from './website-gallery';
+import {messengerBookingLanguage} from './messenger-booking';
+
+export function messengerGreeting(question:string):string|null {
+  const salutation=question.trim().replace(/[!.?👋\s]+$/u,'');
+  if(!/^(?:hi|hey|hello|good morning|good afternoon|good evening|kamusta|kumusta|boss|hi boss|hello boss)(?: po)?$/i.test(salutation))return null;
+  return messengerBookingLanguage(salutation)==='fil'?'Hi po! 👋 Anong maitutulong namin?':'Hi! 👋 How can we help you today?';
+}
+
+export function messengerSamples(question:string,galleries:GalleryCard[],pages:WebsiteKnowledgePage[]){
+  const clean=question.trim().replace(/[!.?]+$/u,'').trim();
+  if(!/^(?:(?:do you have|can i see|could i see|may|meron ba kayong|patingin ng) (?:any |some |mga )?)?(?:work samples?|makeup samples?|samples?|your portfolio|portfolio)(?: ba(?: kayo)?| po)?$/i.test(clean))return null;
+  const fil=messengerBookingLanguage(clean)==='fil';
+  const preview=normalizeGalleryCards(galleries.length>1?galleries.map(gallery=>({...gallery,photos:gallery.photos.slice(0,1)})):galleries);
+  if(preview.length)return {text:fil?'Oo, heto ang ilang sample ng work namin.':'Yes! Here are a few examples of our work.',galleries:preview};
+  const portfolio=pages.filter(page=>{
+    try {
+      const slug=new URL(page.url).pathname.split('/').filter(Boolean).at(-1)||'';
+      return galleryPageHint.test(page.title+' '+slug.replaceAll('-',' '))||
+        /^(?:beauty|bridal|creative|editorial|lookbook|portfolio)$/i.test(slug);
+    } catch {return false;}
+  }).slice(0,3);
+  if(!portfolio.length)return null;
+  const linkText=portfolio.map(page=>messageLink(page.title.split(/\s+\|\s+/)[0]||'Portfolio',page.url)).join('\n');
+  return {text:(fil?'Makikita ang samples sa portfolio namin.':'You can see our work in these galleries.')+'\n\n'+linkText,galleries:[]};
+}
+
+export function messengerPhotoTemplate(content:string) {
+  const saved=splitMessageMedia(content);
+  const photos=[
+    ...saved.galleries.flatMap(gallery=>gallery.photos.map(photo=>({title:photo.alt||gallery.name,link:gallery.url,
+      image:photo.thumbnailUrl??photo.url,button:'View gallery'}))),
+    ...saved.cards.flatMap(card=>{
+      const image=productCardPhoto(card,false);
+      return image?[{title:card.name,link:card.url,image,button:'View product'}]:[];
+    }),
+  ];
+  const unique=new Map<string,(typeof photos)[number]>();
+  for(const photo of photos)if(!unique.has(photo.image))unique.set(photo.image,photo);
+  const elements=[...unique.values()].slice(0,3).map(photo=>({
+    title:photo.title.slice(0,80),image_url:photo.image,
+    buttons:[{type:'web_url',title:photo.button,url:photo.link}],
+  }));
+  return elements.length?{attachment:{type:'template',payload:{template_type:'generic',image_aspect_ratio:'square',elements}}}:null;
+}

@@ -9,7 +9,7 @@ export async function conversationRevision(business:string,session:string,since=
     ), control AS (
       SELECT coalesce((SELECT mode FROM chat_controls WHERE business_id=${business} AND session_id=${session}),'ai') AS mode
     ) SELECT control.mode,count(m.id)::int AS message_count,
-      md5(coalesce(jsonb_agg(jsonb_build_array(m.id,o.status,o.error) ORDER BY m.id) FILTER(WHERE m.id IS NOT NULL),'[]'::jsonb)::text || ':' || control.mode || ':' || ${since}::text) AS revision
+      md5(coalesce(jsonb_agg(jsonb_build_array(m.id,o.status,o.error,o.media_status) ORDER BY m.id) FILTER(WHERE m.id IS NOT NULL),'[]'::jsonb)::text || ':' || control.mode || ':' || ${since}::text) AS revision
     FROM control LEFT JOIN recent m ON true LEFT JOIN channel_outgoing o ON o.message_id=m.id AND o.business_id=${business}
     GROUP BY control.mode`;
   return row as {mode:'ai'|'human';message_count:number;revision:string};

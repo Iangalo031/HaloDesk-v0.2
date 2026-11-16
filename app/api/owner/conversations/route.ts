@@ -18,8 +18,10 @@ export async function GET(req:Request){
   const channel=await sql`SELECT c.provider,c.display_name FROM channel_conversations v JOIN business_channels c ON c.id=v.channel_id WHERE v.business_id=${access.business.id} AND v.session_id=${session}`;
   const meta={mode:snapshot.mode,revision:snapshot.revision,channel:channel[0]??null};
   if(url.searchParams.get('revision')===snapshot.revision)return NextResponse.json({...meta,unchanged:true},{headers:{'Cache-Control':'no-store'}});
-  const rows=await sql`SELECT m.role,m.content,m.id,o.status AS delivery_status,o.error AS delivery_error FROM (SELECT role,content,id FROM messages WHERE business_id=${access.business.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m LEFT JOIN channel_outgoing o ON o.message_id=m.id AND o.business_id=${access.business.id} ORDER BY m.id ASC`;
-  return NextResponse.json({...meta,messages:rows.map(row=>messageWithMedia({id:row.id,role:row.role,content:row.content,delivery_status:row.delivery_status,delivery_error:row.delivery_error}))},{headers:{'Cache-Control':'no-store'}});
+  const rows=await sql`SELECT m.role,m.content,m.id,o.status AS delivery_status,o.error AS delivery_error,o.media_status
+    FROM (SELECT role,content,id FROM messages WHERE business_id=${access.business.id} AND session_id=${session} ORDER BY id DESC LIMIT 100) m
+    LEFT JOIN channel_outgoing o ON o.message_id=m.id AND o.business_id=${access.business.id} ORDER BY m.id ASC`;
+  return NextResponse.json({...meta,messages:rows.map(row=>messageWithMedia({id:row.id,role:row.role,content:row.content,delivery_status:row.delivery_status,delivery_error:row.delivery_error,media_status:row.media_status}))},{headers:{'Cache-Control':'no-store'}});
 }
 export async function POST(req:Request){
   if(!sameOrigin(req))return NextResponse.json({error:'Invalid origin.'},{status:403});

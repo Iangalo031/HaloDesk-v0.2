@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {db} from './db';
 import {RequestError} from './request-security';
 import {numericAsset,type ChannelProvider} from './channels';
+import {messengerBookingReplyText} from './messenger-booking';
 
 export function validMetaSignature(raw:Uint8Array,signature:string){
  const secret=process.env.META_FACEBOOK_APP_SECRET;
@@ -26,7 +27,8 @@ export function metaIncoming(payload:unknown):Incoming[]{
   }else if(data.object==='page'||data.object==='instagram'){
    for(const event of Array.isArray(entry.messaging)?entry.messaging.slice(0,100):[]){
     if(!event.message||event.message.is_echo||event.message.is_deleted||String(event.recipient?.id)!==String(entry.id))continue;
-    const text=event.message.text;
+    const text=(data.object==='page'&&!event.message.attachments?.length
+      ?messengerBookingReplyText(event.message.quick_reply?.payload):undefined)??event.message.text;
     result.push({provider:data.object==='page'?'messenger':'instagram',asset:String(entry.id||''),sender:String(event.sender?.id||''),id:String(event.message.mid||''),text:typeof text==='string'?text:'[Customer sent an attachment. Open the connected channel to review it.]',textOnly:typeof text==='string'&&!event.message.attachments?.length,time:Number(event.timestamp)});
    }
   }

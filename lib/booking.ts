@@ -79,26 +79,63 @@ export async function availableSlots(business:Business,day:string,serviceName:st
   return {date:day,service:service.name,timezone:business.timezone,available_times:times,staff_names:[...staffNames],requested_staff:staffName||null};
 }
 export type BookingValues={service_name:string;date:string;start_time:string;customer_name:string;customer_phone:string;customer_email:string|null;staff_name?:string|null};
-export async function createBooking(business:Business,values:BookingValues){
+type MessengerReview={id:string;session:string;trackNotification?:(task:Promise<void>)=>void};
+export function bookingContact(values:BookingValues):{name:string;phone:string;email:string|null}|{error:string}{
+  const name=values.customer_name.trim(),phone=values.customer_phone.trim(),email=values.customer_email?.trim()||null;
+  if(name.length<2||name.length>100||phone.replace(/\D/g,'').length<7||phone.length>32||!/^[+\d\s()\-]+$/.test(phone))return {error:'Valid customer name and phone are required.'};
+  if(email&&(email.length>150||!/^\S+@\S+\.\S+$/.test(email)))return {error:'Invalid email.'};
+  return {name,phone,email};
+}
+export async function createBooking(business:Business,values:BookingValues,review?:MessengerReview){
   const service:Service|null=await serviceNamed(business,values.service_name);
   if(!service)return {success:false,error:'Unknown service.'};
   const slot=getSlot(business,values.date,values.start_time,service.duration_minutes);
   if(!slot)return {success:false,error:'Invalid or unavailable time. Check availability first.'};
-  const name=values.customer_name.trim(),phone=values.customer_phone.trim();
-  if(name.length<2||name.length>100||phone.length<7||phone.length>32||!/^[+\d\s()\-]+$/.test(phone)) return {success:false,error:'Valid customer name and phone are required.'};
-  const email=values.customer_email?.trim()||null;
-  if(email&&(email.length>150||!/^\S+@\S+\.\S+$/.test(email)))return {success:false,error:'Invalid email.'};
+  const contact=bookingContact(values);
+  if('error' in contact)return {success:false,error:contact.error};
+  const {name,phone,email}=contact;
   const staff=await eligibleStaff(business,slot.start.weekday,values.staff_name);
   if(!staff.length)return {success:false,error:'Requested staff is not scheduled at that time.'};
   const sql=db();
   for(const member of staff){
     if(!(await canStaffTake(business,member,slot.start,slot.end)))continue;
     try{
-      const rows=await sql`INSERT INTO appointments(business_id,staff_id,service_id,starts_at,ends_at,customer_name,customer_phone,customer_email)
-        VALUES(${business.id},${member.id},${service.id},${slot.start.toUTC().toISO() as string},${slot.end.toUTC().toISO() as string},${name},${phone},${email}) RETURNING id`;
+      const starts=slot.start.toUTC().toISO(),ends=slot.end.toUTC().toISO();
+      const rows=review?await sql`WITH active_business AS (
+        SELECT id FROM businesses WHERE id=${business.id} AND active AND hours_verified
+          AND brain_revision=${business.brain_revision??0} FOR SHARE
+      ), eligible AS (
+        SELECT r.id,r.business_id FROM messenger_booking_reviews r
+        JOIN active_business b ON b.id=r.business_id
+        JOIN channel_conversations v ON v.business_id=r.business_id AND v.session_id=r.session_id
+        JOIN business_channels c ON c.id=v.channel_id AND c.business_id=v.business_id
+        JOIN owner_users u ON u.id=c.connected_owner_id AND u.active AND NOT u.force_password_change
+        JOIN business_memberships m ON m.business_id=r.business_id AND m.owner_user_id=u.id AND m.active AND m.role='owner'
+        WHERE r.id=${review.id} AND r.session_id=${review.session} AND r.status='pending'
+          AND r.expires_at>now() AND r.brain_revision=${business.brain_revision??0}
+          AND c.provider='messenger' AND c.subscribed AND c.auto_reply AND c.expires_at>now()
+          AND v.last_customer_message_at>now()-interval '24 hours'
+          AND NOT EXISTS(SELECT 1 FROM chat_controls WHERE business_id=r.business_id AND session_id=r.session_id AND mode='human')
+          AND EXISTS(SELECT 1 FROM services s WHERE s.id=${service.id} AND s.business_id=r.business_id AND s.active)
+          AND EXISTS(SELECT 1 FROM staff_members s WHERE s.id=${member.id} AND s.business_id=r.business_id AND s.active)
+        FOR UPDATE OF r
+      ), appointment AS (
+        INSERT INTO appointments(id,business_id,staff_id,service_id,starts_at,ends_at,customer_name,customer_phone,customer_email)
+        SELECT id,business_id,${member.id}::uuid,${service.id}::uuid,${starts}::timestamptz,${ends}::timestamptz,${name},${phone},${email}
+        FROM eligible RETURNING id
+      ) UPDATE messenger_booking_reviews r SET status='confirmed',details=NULL FROM appointment a WHERE r.id=a.id RETURNING a.id`:
+      await sql`INSERT INTO appointments(business_id,staff_id,service_id,starts_at,ends_at,customer_name,customer_phone,customer_email)
+        VALUES(${business.id},${member.id},${service.id},${starts},${ends},${name},${phone},${email}) RETURNING id`;
+      if(!rows.length)return {success:false,error:'The booking review is no longer available. Please request a new time.'};
       const appointmentId=String(rows[0].id);
-      const notification=await notifyBooking(business,{id:appointmentId,service:service.name,customer_name:name,customer_email:email,date:values.date,time:values.start_time,staff_name:member.name},'confirmed');
-      try{await notifyOwners(business,'booking_created',`Customer: ${name}\nService: ${service.name}\nStaff: ${member.name}\nWhen: ${values.date} ${values.start_time} (${business.timezone})`,{appointmentId});}catch(e){console.error('Owner booking email failed',e);}
+      const notices=async()=>{
+        const notification=await notifyBooking(business,{id:appointmentId,service:service.name,customer_name:name,customer_email:email,date:values.date,time:values.start_time,staff_name:member.name},'confirmed');
+        try{await notifyOwners(business,'booking_created',`Customer: ${name}\nService: ${service.name}\nStaff: ${member.name}\nWhen: ${values.date} ${values.start_time} (${business.timezone})`,{appointmentId});}catch(e){console.error('Owner booking email failed',e);}
+        return notification;
+      };
+      const notificationTask=notices();
+      if(review?.trackNotification)review.trackNotification(notificationTask.then(()=>{},()=>console.error('Booking notification failed.')));
+      const notification=review?.trackNotification?'queued':await notificationTask;
       return {success:true,appointment_id:appointmentId,service:service.name,date:values.date,time:values.start_time,staff_name:member.name,timezone:business.timezone,email_notification:notification};
     }catch(e:unknown){
       if(typeof e==='object'&&e!==null&&'code' in e&&(e as {code:string}).code==='23P01')continue;

@@ -88,7 +88,7 @@ function productEvidence(products: PreviewProduct[], focus?: ConversationFocus):
 
 const websiteLabel=(title:string)=>title.split(/\s+\|\s+/,1)[0].trim()||title;
 
-export function conversationGalleries(passages:WebsitePassage[]): GalleryCard[] {
+export function conversationGalleries(passages:Pick<WebsitePassage,'url'|'title'|'galleryPhotos'>[]): GalleryCard[] {
  const galleries=new Map<string,GalleryCard>();
  for(const passage of passages){
   if(galleries.has(passage.url)||!passage.galleryPhotos?.length)continue;

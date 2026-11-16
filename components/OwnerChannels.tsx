@@ -4,7 +4,7 @@ import Link from 'next/link';
 import styles from './owner-channels.module.css';
 type Provider='messenger'|'instagram'|'whatsapp';
 type Channel={id:string;provider:Provider;external_id:string;display_name:string;expires_at:string;subscribed:boolean;auto_reply:boolean};
-type Status={channels:Channel[];readiness:{configured:boolean;messenger:boolean;instagram:boolean;whatsapp:boolean};events:{provider:Provider;display_name:string;status:string;error:string;created_at:string}[];failures:{provider:Provider;error:string}[]};
+type Status={channels:Channel[];readiness:{configured:boolean;messenger:boolean;instagram:boolean;whatsapp:boolean};events:{provider:Provider;display_name:string;status:string;error:string;created_at:string}[];failures:{provider:Provider;error:string}[];messengerCalendar?:{hours:boolean;service:boolean;staff:boolean}};
 type Signup={state:string;appId:string;version:string;configId:string};
 type MetaSDK={init:(settings:Record<string,unknown>)=>void;login:(callback:(response:{authResponse?:{code?:string}})=>void,options:Record<string,unknown>)=>void};
 declare global{interface Window{FB?:MetaSDK}}
@@ -67,6 +67,17 @@ export default function OwnerChannels({slug,authorized,error}:{slug:string;autho
     <h3>{labels[provider]}</h3><p>{provider==='messenger'?'Reply to people who message your Facebook Page.':provider==='instagram'?'Connect a professional Instagram account linked to your Facebook Page.':'Connect your WhatsApp Business account through Meta Embedded Signup.'}</p>
     {provider==='whatsapp'?<><label className={styles.check}><input type="checkbox" checked={register} onChange={e=>setRegister(e.target.checked)}/>Register a newly verified Cloud API number</label>{register&&<label className={styles.pin}>Your 6-digit registration PIN<input type="password" value={pin} maxLength={6} inputMode="numeric" autoComplete="off" onChange={e=>setPin(e.target.value.replace(/\D/g,''))}/></label>}<button className="btn btn-secondary" disabled={!!busy||!status.readiness.whatsapp||register&&pin.length!==6} onClick={()=>signup?launchWhatsApp():void prepareWhatsApp()}>{busy==='whatsapp'?'Connecting…':signup?'Continue with Meta →':'Prepare WhatsApp connection'}</button></>:<><form action="/api/auth/facebook/start" method="post"><input type="hidden" name="intent" value="channels"/><input type="hidden" name="provider" value={provider}/><input type="hidden" name="slug" value={slug}/><button className="btn btn-secondary" disabled={!!busy||!status.readiness[provider]}>Authorize with Meta →</button></form><button className={styles.textButton} disabled={!!busy||!status.readiness[provider]} onClick={()=>void listAssets(provider)}>Choose an authorized Page</button></>}
     {status.channels.filter(c=>c.provider===provider).map(channel=><div className={styles.connected} key={channel.id}><strong>{channel.display_name}</strong><small>{new Date(channel.expires_at)<=new Date()?'Access expired — reconnect':channel.auto_reply?'AI replies are on':'AI replies are off'}</small><div className={styles.channelActions}><button disabled={!!busy||!channel.auto_reply&&!reviewed} onClick={()=>void mutate({id:channel.id,enabled:!channel.auto_reply,reviewed},'PATCH')}>{channel.auto_reply?'Pause AI':'Enable AI replies'}</button><button disabled={!!busy} onClick={()=>void mutate({id:channel.id},'DELETE')}>Disconnect</button></div></div>)}
+    {provider==='messenger'&&status.channels.some(channel=>channel.provider==='messenger')&&status.messengerCalendar&&
+      <div className={styles.connected}>
+        <strong>Appointment calendar</strong>
+        {status.messengerCalendar.hours&&status.messengerCalendar.service&&status.messengerCalendar.staff
+          ?<small>Ready to check available times and offer booking reviews.</small>
+          :<small>Add missing calendar details.{' '}
+            {!status.messengerCalendar.hours&&<Link className="table-link" href={`/owner/${slug}/settings#hours`}>Confirm business hours. </Link>}
+            {!status.messengerCalendar.service&&<Link className="table-link" href={`/owner/${slug}/settings#services`}>Add a bookable service. </Link>}
+            {!status.messengerCalendar.staff&&<Link className="table-link" href={`/owner/${slug}/staff`}>Set staff hours.</Link>}
+          </small>}
+      </div>}
    </section>)}</div>
    {assets&&<section className={styles.selector}><h3>Choose your {assets.provider==='instagram'?'linked Facebook Page':'Facebook Page'}</h3><p>{assets.provider==='instagram'?'HaloDesk will verify the professional Instagram account linked to the selected Page.':'Only Pages returned by your authorization are listed.'}</p><label htmlFor="channel-account">Business Page</label><select id="channel-account" value={selection} onChange={e=>setSelection(e.target.value)}><option value="">Choose an account</option>{assets.items.map(item=><option value={item.id} key={item.id}>{item.name}</option>)}</select><button className="btn" disabled={!selection||!!busy} onClick={()=>void mutate({provider:assets.provider,pageId:selection})}>Connect selected account</button></section>}
    <label className={`${styles.check} ${styles.review}`}><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/><span>I reviewed my business information and tested the chatbot. Enable AI replies only when I choose it for a channel.</span></label>

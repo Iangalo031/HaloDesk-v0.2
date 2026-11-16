@@ -100,8 +100,16 @@ export async function completeWhatsAppSignup(owner:OwnerUser,businessId:string,b
 
 export async function channelStatus(businessId:string){
  const sql=db();
- const channels=await sql`SELECT id,provider,external_id,display_name,expires_at,subscribed,auto_reply,connected_at FROM business_channels WHERE business_id=${businessId} ORDER BY provider,display_name`;
- const events=await sql`SELECT c.provider,c.display_name,o.status,o.error,o.created_at,o.sent_at FROM channel_outgoing o JOIN channel_conversations v ON v.business_id=o.business_id AND v.session_id=o.session_id JOIN business_channels c ON c.id=v.channel_id WHERE o.business_id=${businessId} ORDER BY o.created_at DESC LIMIT 15`;
- const failures=await sql`SELECT c.provider,i.status,i.error,i.received_at FROM channel_incoming i JOIN business_channels c ON c.id=i.channel_id WHERE i.business_id=${businessId} AND i.status='failed' ORDER BY i.received_at DESC LIMIT 10`;
- return {channels,events,failures,readiness:channelReadiness()};
+ const [channels,events,failures,calendar]=await Promise.all([
+  sql`SELECT id,provider,external_id,display_name,expires_at,subscribed,auto_reply,connected_at FROM business_channels WHERE business_id=${businessId} ORDER BY provider,display_name`,
+  sql`SELECT c.provider,c.display_name,o.status,o.error,o.created_at,o.sent_at FROM channel_outgoing o JOIN channel_conversations v ON v.business_id=o.business_id AND v.session_id=o.session_id JOIN business_channels c ON c.id=v.channel_id WHERE o.business_id=${businessId} ORDER BY o.created_at DESC LIMIT 15`,
+  sql`SELECT c.provider,i.status,i.error,i.received_at FROM channel_incoming i JOIN business_channels c ON c.id=i.channel_id WHERE i.business_id=${businessId} AND i.status='failed' ORDER BY i.received_at DESC LIMIT 10`,
+  sql`SELECT b.hours_verified AS hours,
+    EXISTS(SELECT 1 FROM services s WHERE s.business_id=b.id AND s.active) AS service,
+    EXISTS(SELECT 1 FROM staff_members s JOIN staff_hours h ON h.staff_id=s.id AND h.business_id=s.business_id
+      WHERE s.business_id=b.id AND s.active AND h.weekday=ANY(b.open_days)
+      AND GREATEST(h.start_time,b.open_time)<LEAST(h.end_time,b.close_time)) AS staff
+    FROM businesses b WHERE b.id=${businessId}`,
+ ]);
+ return {channels,events,failures,readiness:channelReadiness(),messengerCalendar:calendar[0]};
 }

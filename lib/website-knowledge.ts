@@ -86,9 +86,9 @@ function terms(value: string) {
     .map(word => word.length > 5 && word.endsWith('ies') ? word.slice(0, -3) + 'y' : word.length > 4 ? word.replace(/s$/, '') : word) ?? []);
 }
 
-export function websitePassages(pages: WebsiteKnowledgePage[], question: string, recentQuestions: string[] = []) {
+export function websitePassages(pages: WebsiteKnowledgePage[], question: string, recentQuestions: string[] = [], contextBudget=maxContextText) {
   const candidates = pages.flatMap(passagesFor);
-  if (candidates.reduce((sum, item) => sum + item.text.length, 0) <= maxContextText) return candidates;
+  if (candidates.reduce((sum, item) => sum + item.text.length, 0) <= contextBudget) return candidates;
   const asked = terms(question), history = terms(recentQuestions.slice(-2).join(' '));
   const ranked = candidates.map(item => {
     const title = terms(item.title), body = terms(item.text);
@@ -98,7 +98,7 @@ export function websitePassages(pages: WebsiteKnowledgePage[], question: string,
     return {item, score};
   }).sort((a, b) => b.score - a.score);
   const selected = new Map<string, WebsitePassage>();
-  let budget = maxContextText;
+  let budget = contextBudget;
   const keep = (item: WebsitePassage | undefined) => {
     if (!item || selected.has(item.id) || item.text.length > budget) return;
     selected.set(item.id, item);
