@@ -7,15 +7,16 @@ import BusinessDataSync from './BusinessDataSync';
 import BusinessFaqs from './BusinessFaqs';
 import LearningCenter from './LearningCenter';
 import BusinessCatalog from './BusinessCatalog';
+import WorkspaceBrainActions,{type InformationalService} from './WorkspaceBrainActions';
+import settingsStyles from './workspace-settings.module.css';
 import styles from './business-brain.module.css';
 
 const sections=[{id:'overview',label:'Overview'},{id:'sources',label:'Add sources'},{id:'catalog',label:'Products & services'},
   {id:'answers',label:'Saved answers'},{id:'improve',label:'Improve answers'}] as const;
 type Section=typeof sections[number]['id'];
-type Service={id:string;name:string;price_mode:string;price_text:string;duration_mode:string;duration_text:string};
 
-export default function BusinessBrainHub({slug,timezone,summary,informational,syncEnabled}:{
-  slug:string;timezone:string;summary:BrainSummary;informational:Service[];syncEnabled:boolean;
+export default function BusinessBrainHub({slug,timezone,summary,informational,syncEnabled,revision=0}:{
+  slug:string;timezone:string;summary:BrainSummary;informational:InformationalService[];syncEnabled:boolean;revision?:number;
 }) {
   const router=useRouter(),id=useId(),base='/owner/'+slug;
   const [section,setSection]=useState<Section>('overview'),[visited,setVisited]=useState<Set<Section>>(new Set(['overview']));
@@ -69,7 +70,7 @@ export default function BusinessBrainHub({slug,timezone,summary,informational,sy
             <section className={styles.card}><div className={styles.sectionHeading}><div><h2>What your AI knows</h2><p className={styles.muted}>Business contacts captured from your published source.</p></div></div>
               {summary.facts.length?<dl className={styles.factList}>{summary.facts.slice(0,6).map((fact,index)=><div key={index}><dt>{({email:'Email',phone:'Phone',contact_name:'Public contact',owner:'Owner',founder:'Founder'} as Record<string,string>)[fact.kind]??fact.kind}</dt><dd>{fact.value}<a href={fact.url} target="_blank" rel="noopener noreferrer" aria-label={'Source for '+fact.value}>Source ↗</a></dd></div>)}</dl>
                 :<p className={styles.muted}>No published contact details yet. Add a source or a verified customer answer.</p>}
-              <a className={styles.textLink} href={base+'/settings'}>Edit business profile & hours →</a></section>
+              <a className={styles.textLink} href={base+'/settings#profile'}>Edit business profile →</a></section>
             <section className={styles.card}><h2>Quick checks</h2><p className={styles.muted}>Keep the facts useful and current.</p>
               <ul className={styles.checks}><li><span className={summary.partial?styles.amberDot:styles.greenDot}/><div><strong>{summary.partial?'Catalog coverage is partial':'Review your source coverage'}</strong><p>{summary.partial?'Some pages were unavailable or the scan limit was reached.':'A scan captures the pages it can read, not guaranteed live stock.'}</p><button type="button" onClick={()=>navigate('sources')}>View source status →</button></div></li>
                 <li><span className={styles.purpleDot}/><div><strong>{summary.media?.without_photos?summary.media.without_photos+' products without photos':'Check product photos & options'}</strong><p>Review sizes, colors and images together for each item.</p><button type="button" onClick={()=>navigate('catalog')}>Browse published products →</button></div></li>
@@ -79,7 +80,11 @@ export default function BusinessBrainHub({slug,timezone,summary,informational,sy
         </>}
 
         {tab.id==='sources'&&<>
-          <div className={styles.sectionIntro}><h2>Add or refresh your sources</h2><p>Choose one way to start. Every import has a review step before publishing.</p></div>
+          <div className={styles.sectionIntro}><h2>Add or refresh your sources</h2><p>Review each import before your AI uses it.</p>
+            <div className={settingsStyles.brainActions}>
+              <WorkspaceBrainActions slug={slug} revision={revision} action="remove-sources"/>
+            </div>
+          </div>
           {syncEnabled?<>
             <div className={styles.sourceChoices} role="group" aria-label="Import source type"><button type="button" aria-pressed={sourceMode==='website'} onClick={()=>source('website')}><span aria-hidden="true">↗</span><strong>Website</strong><small>Read your site and schedule updates.</small></button>
               <button type="button" aria-pressed={sourceMode==='csv'} onClick={()=>source('csv')}><span aria-hidden="true">▦</span><strong>Catalog CSV</strong><small>Import a product catalog with variants.</small></button>
@@ -91,7 +96,14 @@ export default function BusinessBrainHub({slug,timezone,summary,informational,sy
         </>}
 
         {tab.id==='catalog'&&<><BusinessCatalog slug={slug}/><section className={styles.card}><div className={styles.sectionHeading}><div><h2>Services</h2><p className={styles.muted}>Informational listings explain your services. Only configured bookable services can make appointments.</p></div><a className={styles.textLink} href={base+'/settings#services'}>Manage bookable services →</a></div>
-          {informational.length?<ul className={styles.serviceList}>{informational.map(service=><li key={service.id}><strong>{service.name}</strong><span>{service.price_text||'Price: '+service.price_mode.replaceAll('_',' ')} · {service.duration_text||'Duration: '+service.duration_mode.replaceAll('_',' ')}</span></li>)}</ul>:<p className={styles.muted}>No informational service listings yet. You can add a service menu from Add sources.</p>}</section></>}
+          {informational.length?<ul className={styles.serviceList}>{informational.map(service=><li key={service.id}>
+            <strong>{service.name}</strong>{service.description&&<span>{service.description}</span>}
+            <span>{service.price_text||'Price '+service.price_mode.replaceAll('_',' ')} · {service.duration_text||'Duration '+service.duration_mode.replaceAll('_',' ')}</span>
+            <div className={settingsStyles.brainActions}>
+              <WorkspaceBrainActions slug={slug} revision={revision} action="edit-note" listing={service}/>
+              <WorkspaceBrainActions slug={slug} revision={revision} action="remove-note" listing={service}/>
+            </div>
+          </li>)}</ul>:<p className={styles.muted}>No informational service listings yet. You can add a service menu from Add sources.</p>}</section></>}
         {tab.id==='answers'&&<BusinessFaqs slug={slug} onPublished={()=>router.refresh()}/>}
         {tab.id==='improve'&&<><div className={styles.sectionIntro}><h2>Help your AI answer more customer questions</h2><p>Add missing facts in Saved answers, or review optional suggestions from your team’s replies.</p><button className="btn btn-secondary" type="button" onClick={()=>navigate('answers')}>+ Add a verified answer</button></div><LearningCenter slug={slug}/></>}
       </>}

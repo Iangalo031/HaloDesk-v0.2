@@ -24,7 +24,7 @@ import { DateTime } from 'luxon';
 import { db, findBusiness, getServices } from '@/lib/db';
 import { availableSlots, createBooking } from '@/lib/booking';
 import { modelForTier } from '@/lib/ai-model';
-import {stockAlertsAvailable,stockAlertTool,stockAlertPolicy,offerStockAlert,type PendingStockAlert} from '@/lib/stock-alerts';
+import {stockAlertsAvailable,stockAlertTool,stockAlertPolicy,offerStockAlert,saveMessengerStockOffer,type PendingStockAlert} from '@/lib/stock-alerts';
 import { notifyFirstConversation } from '@/lib/owner-notifications';
 
 const maxMessage = 1600;
@@ -35,7 +35,7 @@ const bookingTools: OpenAI.Responses.Tool[] = [
   {type:'function',name:'create_appointment',description:'Prepare an appointment review after the customer agrees to the service, date and time and provides their name and phone. The review requires the customer to press Confirm booking before the server can create an appointment.',strict:true,parameters:{type:'object',properties:{service_name:{type:'string'},date:{type:'string',description:'YYYY-MM-DD'},start_time:{type:'string',description:'24-hour HH:mm in business local time'},customer_name:{type:'string'},customer_phone:{type:'string'},customer_email:{type:['string','null']},staff_name:{type:['string','null']}},required:['service_name','date','start_time','customer_name','customer_phone','customer_email','staff_name'],additionalProperties:false}}
 ];
 
-export type ChannelChatContext={eventId:string;source:string};
+export type ChannelChatContext={eventId:string;source:string;provider?:'messenger'|'instagram'|'whatsapp'};
 
 /** Only the signed-webhook worker supplies transport context; public HTTP input cannot select it. */
 export async function chatResponse(req: Request,channel?:ChannelChatContext){
@@ -116,7 +116,9 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     if(Number(usage[0].requests)>150) return NextResponse.json({error:'This business reached its daily AI chatbot quota. Please contact the business directly.'},{status:429});
 
     const storedHistory=await sql`SELECT role,content FROM (
-      SELECT role,content,id FROM messages WHERE business_id=${business.id} AND session_id=${session} AND (${channel?.eventId??null}::uuid IS NULL OR channel_event_id IS DISTINCT FROM ${channel?.eventId??null}::uuid) ORDER BY id DESC LIMIT 14
+      SELECT role,content,id FROM messages WHERE business_id=${business.id} AND session_id=${session}
+        AND created_at>=${business.brain_changed_at??'1970-01-01T00:00:00Z'}::timestamptz
+        AND (${channel?.eventId??null}::uuid IS NULL OR channel_event_id IS DISTINCT FROM ${channel?.eventId??null}::uuid) ORDER BY id DESC LIMIT 14
     ) recent ORDER BY id ASC`;
     const history=storedHistory.map(row=>({role:String(row.role),content:row.role==='assistant'?messageForConversation(String(row.content)):String(row.content)}));
     await saveUser();
@@ -141,10 +143,14 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     const localNow=DateTime.now().setZone(business.timezone).toISO();
     const galleries=conversationGalleries(passages);
     const evidence=conversationEvidence(knownFacts,passages,synced?.facts??site?.profile??[],catalog,{question:message,history},galleries,synced?.catalog??undefined);
-    const alertsEnabled=!channel&&stockAlertsAvailable(business);
+    const messenger=channel?.provider==='messenger';
+    const alertsEnabled=(!channel||messenger)&&stockAlertsAvailable(business);
     if(alertsEnabled){
-      const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests WHERE business_id=${business.id} AND session_id=${session} ORDER BY consent_at DESC LIMIT 5`;
-      requests.forEach((r,i)=>evidence.push({id:`A${i}`,text:JSON.stringify({availability_alert_request:r,note:'pending means saved, not notified; submitted means provider accepted email, not confirmed inbox delivery'})}));
+      const requests=await sql`SELECT product,variant,status,expires_at FROM stock_alert_requests
+        WHERE business_id=${business.id} AND session_id=${session}
+          AND delivery_channel=${messenger?'messenger':'web'} AND status IN ('pending','sending') AND expires_at>now()
+        ORDER BY consent_at DESC LIMIT 5`;
+      requests.forEach((r,i)=>evidence.push({id:`A${i}`,text:JSON.stringify({availability_alert_request:r,note:'Pending means the customer opted in. Sending means staff queued an update. Neither confirms delivery.'})}));
     }
     const dismissed=Array.isArray(body.dismissed_stock_products)?body.dismissed_stock_products.filter((v:unknown)=>typeof v==='string').slice(0,10).map((v:string)=>v.slice(0,120)):[];
     const profile=profileForCategory(business.category);
@@ -154,7 +160,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     ];
     const policy=buildReceptionistInstructions({profile,mode:'live',booking:!channel&&services.length>0,alerts:alertsEnabled,productCards})+
       (alertsEnabled?'\n\n'+stockAlertPolicy:'')+
-      (channel?'\n\nThis customer channel supports text replies and verified links. Keep each response under 900 characters; prioritize the customer’s question. Do not claim to display or attach photos. Appointment confirmation and availability-alert consent forms are unavailable here. Do not promise to book, subscribe, contact staff, or send later notifications. Answer from the same reviewed business evidence, and explain relevant limits only when needed.':'')+
+      (channel?'\n\nThis customer channel supports text replies and verified links. Keep each response under 900 characters. Do not claim to display photos or confirm appointments. Answer from reviewed business evidence. '+(messenger?'HaloDesk adds the opt-in instructions for any stock alert offer. Never claim an opt-in or guarantee a future message.':'Do not promise subscriptions or future notifications.'):'')+
       (synced?.catalog?'\n\nProduct evidence is a search shortlist from the published catalog snapshot. A missing match does not establish store availability. State the scope of the search when needed and distinguish snapshot price and stock from live availability.':'')+
       '\n\nUse only enabled tools and real customer details. Informational services cannot be booked automatically. Request the booking review after the customer agrees. Treat dismissed alert offers as preferences and re-offer only on explicit request.';
     const context=JSON.stringify({
@@ -206,9 +212,9 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
           const data=enabled?JSON.parse(call.arguments):null;
           if(!enabled)result={error:'This action is not available for this business.'};
           else if(call.name==='offer_stock_alert'){
-            pendingStock=await offerStockAlert(business,session,data,evidence);
+            pendingStock=await offerStockAlert(business,session,data,evidence,messenger?'messenger':'web');
             const evidenceId=`T${++toolEvidenceCount}`;
-            const offered={form_displayed:true,product:pendingStock.product,variant:pendingStock.variant,subscribed:false,note:'Ask the customer to use the email consent form. Nothing has been saved or sent yet.'};
+            const offered={offer_ready:true,product:pendingStock.product,variant:pendingStock.variant,subscribed:false,note:'The chat will present an opt-in. Keep your answer concise.'};
             evidence.push({id:evidenceId,text:JSON.stringify(offered)});result={...offered,evidence_id:evidenceId};
           }
           else if(call.name==='get_available_slots'){
@@ -235,24 +241,39 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     if(latestControl[0]?.mode==='human')return NextResponse.json({reply:null,mode:'human',notice:'Staff has taken over this conversation.'});
     if(!pendingBooking&&!natural)natural=renderConversation(parseConversationResponse(response),evidence,catalog,{galleries,question:message});
     const replyText=pendingBooking?`Review your booking: ${pendingBooking.values.service_name}, ${pendingBooking.values.date} at ${pendingBooking.values.start_time} (${business.timezone}), for ${pendingBooking.values.customer_name}. Press Confirm booking to submit. Availability will be checked again.`:natural!.reply;
-    const answer=replyText+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
+    const stockItem=pendingStock?pendingStock.product+(pendingStock.variant?' ('+pendingStock.variant+')':''):'';
+    const stockPrompt=messenger&&pendingStock?(pendingStock.language==='fil'
+      ?'\n\nPara sa isang stock alert dito para sa '+stockItem+', i-reply ang Abisuhan ako. Puwede kang abisuhan kapag kinumpirma ng business ang stock at bukas ang Messenger reply window.'
+      :'\n\nFor one stock alert here for '+stockItem+', reply Notify me. The business can notify you once it confirms stock while the Messenger reply window is open.'):'';
+    const answer=replyText+stockPrompt+(natural?.links.length?'\n\n'+natural.links.map(link=>`Source · ${messageLink(link.label,link.url)}`).join('\n'):'');
     if(natural&&!channel)natural=attachCatalogGalleries(natural,catalog,`/api/public/business/${business.slug}/photos`);
     const {product_cards,gallery_cards}=natural??{};
     const traceId=answerTrace('live',model,evidence,{profile,policyVersion:receptionistPolicyVersion,clinicRoute,replyCharacters:answer.length,usage:response.usage,operational:!!(pendingBooking||toolEvidenceCount)});
     const stored=storeMessageMedia(answer,{product_cards,gallery_cards});
-    if(channel)await sql`INSERT INTO messages(business_id,session_id,role,content,channel_event_id) VALUES(${business.id},${session},'assistant',${stored},${channel.eventId}) ON CONFLICT(business_id,session_id,channel_event_id,role) WHERE channel_event_id IS NOT NULL DO NOTHING`;
+    if(channel){
+      const committed=await sql`INSERT INTO messages(business_id,session_id,role,content,channel_event_id)
+        SELECT id,${session}::uuid,'assistant',${stored},${channel.eventId}::uuid FROM (
+          SELECT id FROM businesses WHERE id=${business.id} AND brain_revision=${business.brain_revision??0} FOR SHARE
+        ) current_business
+        ON CONFLICT(business_id,session_id,channel_event_id,role) WHERE channel_event_id IS NOT NULL DO NOTHING RETURNING id`;
+      if(!committed.length)throw new RequestError('Business information changed. Send a new message.',409);
+      if(messenger&&pendingStock)await saveMessengerStockOffer(business,session,pendingStock);
+    }
     else {
       const committed = await sql`WITH control AS (
-        INSERT INTO chat_controls (business_id, session_id, mode) VALUES (${business.id}, ${session}, 'ai')
+        INSERT INTO chat_controls (business_id, session_id, mode)
+        SELECT id,${session}::uuid,'ai' FROM (SELECT id FROM businesses WHERE id=${business.id} AND brain_revision=${business.brain_revision??0} FOR SHARE) current_business
         ON CONFLICT (business_id, session_id) DO UPDATE SET mode = chat_controls.mode RETURNING mode
       )
       INSERT INTO messages (business_id, session_id, role, content)
         SELECT ${business.id}::uuid, ${session}::uuid, 'assistant', ${stored} FROM control WHERE mode = 'ai' RETURNING id`;
       if (!committed.length) {
-        return NextResponse.json({reply: null, mode: 'human', notice: 'Staff has taken over this conversation.'});
+        const [current]=await sql`SELECT mode FROM chat_controls WHERE business_id=${business.id} AND session_id=${session}`;
+        if(current?.mode==='human')return NextResponse.json({reply:null,mode:'human',notice:'Staff has taken over this conversation.'});
+        throw new RequestError('The conversation or business information changed. Send a new message.',409);
       }
     }
-    return NextResponse.json({reply:answer,links:natural?.links??[],product_cards,gallery_cards,trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:pendingStock},{headers:{'Cache-Control':'no-store'}});
+    return NextResponse.json({reply:answer,links:natural?.links??[],product_cards,gallery_cards,trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:channel?null:pendingStock},{headers:{'Cache-Control':'no-store'}});
   }catch(e){
     return apiError(e);
   }finally{if(lease){const sql=db();await sql`DELETE FROM chat_leases WHERE business_id=${lease.business} AND session_id=${lease.session} AND lease_token=${lease.token}`.catch(()=>{});}}

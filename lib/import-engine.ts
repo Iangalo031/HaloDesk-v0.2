@@ -145,6 +145,7 @@ export async function applyImportedDraft(business:Business,draft:ImportDraft,dec
  if(b.open_days.length&&(JSON.stringify(b.open_days)===JSON.stringify([...business.open_days].sort())||decision['business:days']==='update')){const literal=`{${b.open_days.join(',')}}`;queries.push(sql`UPDATE businesses SET open_days=${literal}::smallint[] WHERE id=${business.id}`);report.business_changes++;}
  if(b.timezone!==null&&(b.timezone===business.timezone||decision['business:timezone']==='update')){queries.push(sql`UPDATE businesses SET timezone=${b.timezone} WHERE id=${business.id}`);report.business_changes++;}
  if(job)queries.push(sql`UPDATE import_jobs SET status='applied',report=${JSON.stringify(report)}::jsonb,applied_at=now() WHERE id=${job.id} AND owner_user_id=${job.ownerId} AND business_id=${business.id} AND status='applying'`);
+ if(job)queries.unshift(sql`SELECT halodesk_require_brain_revision(${business.id}::uuid,${business.brain_revision??0}::integer)`);
  if(queries.length)await sql.transaction(queries);
  return report;
 }

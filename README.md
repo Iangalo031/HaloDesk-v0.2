@@ -1,4 +1,6 @@
-> **Current v0.9.26.** Fixes the Netlify channel worker startup failure that left Messenger messages queued. See [UPGRADE-v0.9.26.md](UPGRADE-v0.9.26.md) for deployment and a real Messenger test.
+> **Current v0.9.27.** Edit or remove Business Brain information, reuse the same workspace for a different business, and send stock alerts in the customer’s website chat or Messenger thread. Apply [db/migrate-v0.9.27.sql](db/migrate-v0.9.27.sql) before deployment. See [UPGRADE-v0.9.27.md](UPGRADE-v0.9.27.md).
+
+> **v0.9.26.** Fixes the Netlify channel worker startup failure that left Messenger messages queued. See [UPGRADE-v0.9.26.md](UPGRADE-v0.9.26.md) for deployment and a real Messenger test.
 
 > **v0.9.25.** Live Chat requests route to an available agent, with alerts across the workspace and quote or callback follow-ups. Marketplace website imports guide sellers to their own catalog CSV. Pricing shows the proposed pilot and Scale plans. Apply [db/migrate-v0.9.25.sql](db/migrate-v0.9.25.sql) before deploying. See [UPGRADE-v0.9.25.md](UPGRADE-v0.9.25.md).
 

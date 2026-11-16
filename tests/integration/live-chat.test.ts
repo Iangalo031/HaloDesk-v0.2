@@ -52,7 +52,7 @@ beforeAll(async () => {
   vi.stubEnv('HALODESK_BASE_URL', site);
   vi.stubEnv('OPENAI_API_KEY', 'unused-test-key');
   pg = new PGlite({extensions: {btree_gist, pgcrypto}});
-  for (const version of ['0.3', '0.4', '0.4.2', '0.5', '0.6', '0.7', '0.8.4', '0.9.4', '0.9.5', '0.9.11', '0.9.13', '0.9.14', '0.9.25']) {
+  for (const version of ['0.3', '0.4', '0.4.2', '0.5', '0.6', '0.7', '0.8.4', '0.9.4', '0.9.5', '0.9.11', '0.9.13', '0.9.14', '0.9.25', '0.9.27']) {
     if (version === '0.3') await pg.exec(readFileSync('db/schema.sql', 'utf8'));
     await pg.exec(readFileSync(`db/migrate-v${version}.sql`, 'utf8'));
   }

@@ -26,6 +26,7 @@ import * as publicPreview from '@/app/api/preview/route';
 import {GET as previewTestMode} from '@/app/api/preview/test-mode/route';
 import {POST as previewChat} from '@/app/api/preview/chat/route';
 import * as ownerImport from '@/app/api/owner/import/route';
+import {POST as ownerBrain} from '@/app/api/owner/brain/route';
 import * as ownerConversation from '@/app/api/owner/conversations/route';
 import {PATCH as ownerSettings} from '@/app/api/owner/businesses/[slug]/route';
 import * as ownerFaqs from '@/app/api/owner/faqs/route';
@@ -43,6 +44,7 @@ import {learnFromNewStaffReply} from '@/lib/learning';
 import {validateImport} from '@/lib/import-draft';
 import {websitePassages} from '@/lib/website-knowledge';
 import {hashToken,rateLimit} from '@/lib/request-security';
+import {readBrainSummary} from '@/lib/business-brain';
 import OwnerBusinessPage from '@/app/owner/[slug]/page';
 let pg:PGlite,business:any,other:any,owner:any,previewCookie='';
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);},then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);}};}
@@ -64,7 +66,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -802,10 +804,77 @@ describe('plan/trial limits in PostgreSQL',()=>{
 });
 
 
-describe('opt-in availability alerts using real SQL and mocked email transport',()=>{
+describe('owner knowledge changes',()=>{
+ it('edits profile and individual listings under owner access',async()=>{
+  await signIn();
+  const sql=fixture.sql,slug='edit-brain-'+randomUUID();
+  const [workspace]=await sql`INSERT INTO businesses(slug,name) VALUES(${slug},'My prior shop') RETURNING *`;
+  await sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${workspace.id})`;
+  try{
+   const [listing]=await sql`INSERT INTO service_import_notes(business_id,name,description,price_mode,price_text)
+     VALUES(${workspace.id},'Gift wrapping','Old description','starts_at','PHP 50') RETURNING id`;
+   const [unowned]=await sql`INSERT INTO service_import_notes(business_id,name) VALUES(${other.id},'Other listing') RETURNING id`;
+   const profile=await ownerSettings(json('/api/owner/businesses/'+slug,{section:'profile',name:'My new shop',category:'Retail',description:'Scarves',revision:0},'PATCH'),
+     {params:Promise.resolve({slug})});
+   expect(profile.status).toBe(200);
+   expect((await sql`SELECT name,category,description,instructions,hours_verified FROM businesses WHERE id=${workspace.id}`)[0])
+    .toEqual({name:'My new shop',category:'Retail',description:'Scarves',instructions:workspace.instructions,hours_verified:workspace.hours_verified});
+   const edit={slug,action:'edit-note',id:listing.id,confirmed:true,name:'Gift wrapping',description:'New description',price_text:'PHP 50'};
+   expect((await ownerBrain(json('/api/owner/brain',edit))).status).toBe(200);
+   expect((await sql`SELECT description,price_mode FROM service_import_notes WHERE id=${listing.id}`)[0])
+    .toEqual({description:'New description',price_mode:'starts_at'});
+   const remove={slug,action:'remove-note',confirmed:true};
+   expect((await ownerBrain(json('/api/owner/brain',{...remove,id:unowned.id}))).status).toBe(404);
+   expect((await ownerBrain(json('/api/owner/brain',{...remove,id:listing.id}))).status).toBe(200);
+   expect(await sql`SELECT 1 FROM service_import_notes WHERE id=${listing.id}`).toHaveLength(0);
+   expect(await sql`SELECT 1 FROM service_import_notes WHERE id=${unowned.id}`).toHaveLength(1);
+   await sql`DELETE FROM service_import_notes WHERE id=${unowned.id}`;
+  }finally{await sql`DELETE FROM businesses WHERE id=${workspace.id}`;}
+ });
+ it('clears sources or replaces a business without resetting its plan or quotas',async()=>{
+  await signIn();
+  const sql=fixture.sql,slug='replace-brain-'+randomUUID(),session=randomUUID();
+  const [workspace]=await sql`INSERT INTO businesses(slug,name,instructions,hours_verified)
+    VALUES(${slug},'Previous business','Old custom instructions',true) RETURNING *`;
+  try{
+   await sql`INSERT INTO business_memberships(owner_user_id,business_id) VALUES(${owner.id},${workspace.id})`;
+   await sql`INSERT INTO business_entitlements(business_id,plan,status,trial_ends_at) VALUES(${workspace.id},'free','trial',now()+interval '7 days')`;
+   await sql`INSERT INTO daily_usage(business_id,day,requests) VALUES(${workspace.id},current_date,111)`;
+   expect((await sql`SELECT halodesk_claim_conversation(${workspace.id}::uuid,${session}::uuid) AS ok`)[0].ok).toBe(true);
+   const usage=await sql`SELECT * FROM business_entitlements WHERE business_id=${workspace.id}`;
+   await sql`INSERT INTO business_sync_settings(business_id,website_url) VALUES(${workspace.id},'https://old-shop.example')`;
+   await sql`INSERT INTO business_sync_runs(business_id,source,status,product_count,catalog_live) VALUES(${workspace.id},'csv','published',4,true)`;
+   await sql`INSERT INTO business_faqs(business_id,question,answer) VALUES(${workspace.id},'Old FAQ','Hello')`;
+   await sql`INSERT INTO services(business_id,name,duration_minutes,price) VALUES(${workspace.id},'Old service',30,500)`;
+   await sql`INSERT INTO messages(business_id,session_id,role,content) VALUES(${workspace.id},${session},'assistant','Old answer')`;
+   const url=`https://halodesk.test/api/chat/session?slug=${slug}&session_id=${session}`;
+   const request=(fields:{[key:string]:unknown})=>ownerBrain(json('/api/owner/brain',{slug,confirmed:true,...fields}));
+   expect((await request({slug:other.slug,action:'remove-sources',revision:0})).status).toBe(403);
+   expect((await request({action:'remove-sources',revision:0,confirmed:false})).status).toBe(400);
+   expect((await request({action:'remove-sources',revision:0})).status).toBe(200);
+   const overview=await readBrainSummary(workspace.id,owner.id);
+   expect(overview).toMatchObject({products:0,pages:0,answers:1,services:1,website:null});
+   expect((await (await chatSession(new Request(url))).json()).messages).toHaveLength(1);
+   expect((await request({action:'replace-business',revision:0,name:'New shop',category:'Retail'})).status).toBe(409);
+   expect((await request({action:'replace-business',revision:1,name:'New shop',category:'Retail',description:'Current shop'})).status).toBe(200);
+   expect((await sql`SELECT id,slug,name,category,brain_revision,instructions,hours_verified FROM businesses WHERE id=${workspace.id}`)[0])
+    .toMatchObject({id:workspace.id,slug,name:'New shop',category:'Retail',brain_revision:2,instructions:'',hours_verified:false});
+   expect(await sql`SELECT * FROM business_entitlements WHERE business_id=${workspace.id}`).toEqual(usage);
+   expect((await sql`SELECT requests FROM daily_usage WHERE business_id=${workspace.id}`)[0].requests).toBe(111);
+   expect((await sql`SELECT conversations FROM conversation_allowances WHERE business_id=${workspace.id}`)[0].conversations).toBe(1);
+   expect(await sql`SELECT 1 FROM metered_sessions WHERE business_id=${workspace.id} AND session_id=${session}`).toHaveLength(1);
+   expect(await readBrainSummary(workspace.id,owner.id)).toMatchObject({products:0,answers:0,services:0});
+   expect(await sql`SELECT 1 FROM messages WHERE business_id=${workspace.id} AND session_id=${session}`).toHaveLength(1);
+   expect((await (await chatSession(new Request(url))).json()).messages).toHaveLength(0);
+   await expect(sql`SELECT halodesk_require_brain_revision(${workspace.id}::uuid,1)`).rejects.toThrow('changed');
+  }finally{await sql`DELETE FROM businesses WHERE id=${workspace.id}`;}
+ });
+});
+
+describe('opt-in availability alerts in the customer chat',()=>{
  beforeEach(async()=>{
   await signIn();
-  vi.stubEnv('RESEND_API_KEY','fake-mail-key');vi.stubEnv('NOTIFY_FROM_EMAIL','alerts@example.org');vi.stubEnv('HALODESK_BASE_URL','https://halodesk.test');
+  vi.stubEnv('RESEND_API_KEY','');vi.stubEnv('HALODESK_BASE_URL','https://halodesk.test');
   await fixture.sql`UPDATE businesses SET stock_alerts_enabled=true WHERE id=${business.id}`;
   await fixture.sql`DELETE FROM rate_limits WHERE key LIKE 'ip:%' OR key LIKE 'stock-%'`;
   business.stock_alerts_enabled=true;
@@ -819,13 +888,13 @@ describe('opt-in availability alerts using real SQL and mocked email transport',
  it('requires explicit consent, validates session binding, and keeps signup idempotent',async()=>{
   const {offer,session}=await offered();
   const network=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No outbound mail on signup'));
-  await expect(registerStockAlert(business,session,offer.token,'buyer@example.org',false)).rejects.toThrow('Confirm');
-  await expect(registerStockAlert(business,randomUUID(),offer.token,'buyer@example.org',true)).rejects.toThrow('Invalid');
-  await expect(registerStockAlert({...business,id:other.id},session,offer.token,'buyer@example.org',true)).rejects.toThrow('Invalid');
-  await expect(registerStockAlert(business,session,offer.token,'bad address',true)).rejects.toThrow('email');
-  await expect(registerStockAlert(business,session,offer.token+'broken','buyer@example.org',true)).rejects.toThrow();
-  const first=await registerStockAlert(business,session,offer.token,'buyer@example.org',true);
-  const second=await registerStockAlert(business,session,offer.token,'buyer@example.org',true);
+  await expect(registerStockAlert(business,session,offer.token,false)).rejects.toThrow('Confirm');
+  await expect(registerStockAlert(business,randomUUID(),offer.token,true)).rejects.toThrow('Invalid');
+  await expect(registerStockAlert({...business,id:other.id},session,offer.token,true)).rejects.toThrow('Invalid');
+  await expect(registerStockAlert(business,session,offer.token,true,'messenger')).rejects.toThrow('Invalid');
+  await expect(registerStockAlert(business,session,offer.token+'broken',true)).rejects.toThrow();
+  const first=await registerStockAlert(business,session,offer.token,true);
+  const second=await registerStockAlert(business,session,offer.token,true);
   expect(first.id).toBe(second.id);expect(first.status).toBe('pending');
   expect((await fixture.sql`SELECT count(*) AS n FROM stock_alert_requests WHERE session_id=${session}`)[0].n).toBe(1);
   expect(network).not.toHaveBeenCalled();
@@ -835,46 +904,54 @@ describe('opt-in availability alerts using real SQL and mocked email transport',
  });
  it('allows fresh consent after cancellation or expiry without resurrecting an old offer',async()=>{
   const {offer,session}=await offered();
-  const first=await registerStockAlert(business,session,offer.token,'renew@example.org',true);
-  await expect(registerStockAlert(business,session,offer.token,'different@example.org',true)).rejects.toThrow('already used');
+  const first=await registerStockAlert(business,session,offer.token,true);
   await cancelStockAlert(first.cancel_token);
-  await expect(registerStockAlert(business,session,offer.token,'renew@example.org',true)).rejects.toThrow('already used');
+  await expect(registerStockAlert(business,session,offer.token,true)).rejects.toThrow('already used');
   const next=await offered(session);
-  const renewed=await registerStockAlert(business,session,next.offer.token,'renew@example.org',true);
+  const renewed=await registerStockAlert(business,session,next.offer.token,true);
   expect(renewed.id).not.toBe(first.id);
   await fixture.sql`UPDATE stock_alert_requests SET expires_at=now()-interval '1 day' WHERE id=${renewed.id}`;
   const last=await offered(session);
-  const fresh=await registerStockAlert(business,session,last.offer.token,'renew@example.org',true);
+  const fresh=await registerStockAlert(business,session,last.offer.token,true);
   expect(fresh.id).not.toBe(renewed.id);
   expect((await fixture.sql`SELECT count(*) AS n FROM stock_alert_requests WHERE session_id=${session} AND status='pending'`)[0].n).toBe(1);
  });
- it('sends once only after owner checks stock and exposes provider acceptance honestly',async()=>{
-  const {offer,session}=await offered(),request=await registerStockAlert(business,session,offer.token,'buyer@example.org',true);
-  const network=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({id:'mail-provider-id'}),{status:200}));
+ it('posts once in the original session after the owner confirms and without email or AI',async()=>{
+  const {offer,session}=await offered();
+  const subscription=await stockPublic(json('/api/chat/stock-alert',{action:'subscribe',slug:business.slug,session_id:session,token:offer.token,consent:true}));
+  expect(subscription.status).toBe(200);
+  const request=await subscription.json(),network=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('Unexpected network request'));
   await expect(sendStockAlert(business,request.id,owner.id,false)).rejects.toThrow('Confirm');expect(network).not.toHaveBeenCalled();
-  const results=await Promise.allSettled([sendStockAlert(business,request.id,owner.id,true),sendStockAlert(business,request.id,owner.id,true)]);
-  expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(network).toHaveBeenCalledOnce();
-  const record=(await fixture.sql`SELECT * FROM stock_alert_requests WHERE id=${request.id}`)[0];expect(record.status).toBe('submitted');expect(record.provider_id).toBe('mail-provider-id');
-  const payload=JSON.parse(String(network.mock.calls[0][1]?.body));expect(payload.to).toEqual(['buyer@example.org']);expect(payload.text).toContain('16 oz, red grip');expect(payload.text).toContain('/stock-alerts/cancel?token=');
+  const notify=()=>stockOwner.POST(json('/api/owner/stock-alerts',{slug:business.slug,action:'notify',id:request.id,confirmed:true}));
+  expect((await Promise.all([notify(),notify()])).map(response=>response.status).sort()).toEqual([200,409]);
+  expect(network).not.toHaveBeenCalled();
+  expect(fixture.calls).toBe(0);
+  const [record]=await fixture.sql`SELECT * FROM stock_alert_requests WHERE id=${request.id}`;
+  expect(record).toMatchObject({status:'submitted',delivery_channel:'web',email:null});
+  const snapshot=async(id:string)=>await (await chatSession(new Request(`https://halodesk.test/api/chat/session?slug=${business.slug}&session_id=${id}`))).json();
+  expect((await snapshot(session)).messages).toEqual([expect.objectContaining({role:'staff',content:expect.stringContaining('16 oz, red grip')})]);
+  expect((await snapshot(randomUUID())).messages).toHaveLength(0);
+  const ownerView=await (await stockOwner.GET(new Request('https://halodesk.test/api/owner/stock-alerts?slug='+business.slug))).json();
+  expect(ownerView.requests.find((row:any)=>row.id===request.id)).toMatchObject({status:'posted'});
  });
- it('does not resend ambiguous delivery or expired requests',async()=>{
-  const {offer,session}=await offered(),request=await registerStockAlert(business,session,offer.token,'timeout@example.org',true);
-  const network=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('timeout'));
-  expect((await sendStockAlert(business,request.id,owner.id,true)).status).toBe('delivery_unknown');
-  await expect(sendStockAlert(business,request.id,owner.id,true)).rejects.toThrow('closed');expect(network).toHaveBeenCalledOnce();
-  const next=await offered(),expired=await registerStockAlert(business,next.session,next.offer.token,'expired@example.org',true);
+ it('keeps old email consent and expired requests out of the chat delivery flow',async()=>{
+  const {offer,session}=await offered(),expired=await registerStockAlert(business,session,offer.token,true);
   await fixture.sql`UPDATE stock_alert_requests SET expires_at=now()-interval '1 day' WHERE id=${expired.id}`;
-  await expect(sendStockAlert(business,expired.id,owner.id,true)).rejects.toThrow('expired');expect(network).toHaveBeenCalledOnce();
+  const [legacy]=await fixture.sql`INSERT INTO stock_alert_requests(id,business_id,session_id,product,email)
+    VALUES(${randomUUID()},${business.id},${session},'Steel Hammer','old@example.org') RETURNING id,delivery_channel`;
+  expect(legacy.delivery_channel).toBe('legacy_email');
+  await expect(sendStockAlert(business,expired.id,owner.id,true)).rejects.toThrow('expired');
+  await expect(sendStockAlert(business,legacy.id,owner.id,true)).rejects.toThrow('closed');
+  expect(await fixture.sql`SELECT 1 FROM messages WHERE business_id=${business.id} AND session_id=${session}`).toHaveLength(0);
  });
- it('denies other tenants, forged origins and disabled or unconfigured mail',async()=>{
+ it('denies other tenants, forged origins, and disabled alerts',async()=>{
   const {offer,session}=await offered();
   expect((await stockOwner.GET(new Request('https://halodesk.test/api/owner/stock-alerts?slug='+other.slug))).status).toBe(403);
   expect((await stockOwner.POST(json('/api/owner/stock-alerts',{slug:other.slug,action:'settings',enabled:true}))).status).toBe(403);
-  const forged=new Request('https://halodesk.test/api/chat/stock-alert',{method:'POST',headers:{origin:'https://evil.test','Content-Type':'application/json'},body:JSON.stringify({slug:business.slug,session_id:session,token:offer.token,email:'a@example.org',consent:true})});
+  const forged=new Request('https://halodesk.test/api/chat/stock-alert',{method:'POST',headers:{origin:'https://evil.test','Content-Type':'application/json'},body:JSON.stringify({action:'subscribe',slug:business.slug,session_id:session,token:offer.token,consent:true})});
   expect((await stockPublic(forged)).status).toBe(403);
   await expect(offerStockAlert(business,session,{product:'Invented drill',variant:'',evidence_id:'W1'},evidence)).rejects.toThrow('approved');
-  await expect(registerStockAlert({...business,stock_alerts_enabled:false},session,offer.token,'a@example.org',true)).rejects.toThrow('not enabled');
-  vi.stubEnv('RESEND_API_KEY','');await expect(offerStockAlert(business,session,{product:'Steel Hammer',variant:'',evidence_id:'W1'},evidence)).rejects.toThrow('not enabled');
+  await expect(registerStockAlert({...business,stock_alerts_enabled:false},session,offer.token,true)).rejects.toThrow('disabled');
  });
  it('offers the form through the live tool without saving a recipient or sending mail',async()=>{
   const session=randomUUID();
@@ -884,7 +961,7 @@ describe('opt-in availability alerts using real SQL and mocked email transport',
    const fact=evidence.find((e:any)=>e.text.includes('Steel Hammer'));
    expect(fact).toBeTruthy();
    return {status:'completed',output_text:'',output:[{type:'function_call',name:'offer_stock_alert',call_id:'stock',arguments:JSON.stringify({product:'Steel Hammer',variant:'red grip',evidence_id:fact.id,language:'fil'})}]};
-  },{status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Gusto mo ng email alert? Puwede mong gamitin ang form; wala pang naka-save na request.',kind:'conversation',evidence_ids:[]}]})}];
+  },{status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Gusto mo ng alert dito sa chat?',kind:'conversation',evidence_ids:[]}]})}];
   const response=await chat(json('/api/chat',{slug:business.slug,session_id:session,message:'Paki notify ako sa Steel Hammer na red grip.'}));
   expect(response.status).toBe(200);expect((await response.json()).pending_stock_alert).toMatchObject({product:'Steel Hammer',variant:'red grip'});
   expect((await fixture.sql`SELECT count(*) AS n FROM stock_alert_requests WHERE session_id=${session}`)[0].n).toBe(0);

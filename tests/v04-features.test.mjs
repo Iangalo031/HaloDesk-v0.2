@@ -34,7 +34,8 @@ test('live owner dashboard includes chatbox, file import and mail settings',()=>
  assert.match(read('app/owner/[slug]/conversations/page.tsx'),/OwnerLiveInbox/);
  assert.match(read('app/owner/[slug]/brain/page.tsx'),/BusinessBrainHub/);
  assert.match(read('components/BusinessBrainHub.tsx'),/SmartImport/);
- assert.match(read('app/owner/[slug]/settings/page.tsx'),/OwnerNotificationSettings/);
+ assert.match(read('app/owner/[slug]/settings/page.tsx'),/WorkspaceSettings/);
+ assert.match(read('components/WorkspaceSettings.tsx'),/OwnerNotificationSettings/);
  const inbox=read('components/OwnerLiveInbox.tsx');assert.match(inbox,/4000/);assert.match(inbox,/takeover/);assert.match(inbox,/reply/);assert.match(inbox,/unread/);
 });
 test('owner email alerts are opt-in and use owner membership emails, not arbitrary user recipient',()=>{

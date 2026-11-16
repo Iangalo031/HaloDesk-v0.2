@@ -5,7 +5,7 @@ const messages: Record<string, string> = {
   denied: 'Google sign-in was canceled. You can try again.',
   expired: 'This Google sign-in request expired. Start again from HaloDesk.',
   invite: 'New Google accounts are invite-only during the beta.',
-  link_required: 'This email already has a HaloDesk account. Sign in to that account and choose Link Google account in your dashboard.',
+  link_required: 'This email already has a HaloDesk account. Sign in, open Account settings, and choose Link Google account.',
   conflict: 'This Google account or HaloDesk session could not be linked. Sign in again and choose the matching account.',
   unavailable: 'Google sign-in could not finish. Try again or use your existing owner login.',
   linked: 'Your Google account is linked for future sign-ins.',

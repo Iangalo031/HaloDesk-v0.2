@@ -7,6 +7,7 @@ import {chatResponse} from './chat-response';
 import {messagePresentation} from './chat-message';
 import {splitMessageMedia} from './product-media';
 import {RequestError} from './request-security';
+import {messengerStockConsent} from './stock-alerts';
 
 export async function dispatchChannelWorker(){
  if(!channelReadiness().configured)return;
@@ -30,14 +31,33 @@ async function recordIncoming(event:any){
 async function processIncoming(event:any){
  const sql=db();
  try{
-  const [channel]=await sql`SELECT c.*,b.slug,b.active,u.active AS owner_active,m.active AS member_active,v.last_customer_message_at FROM business_channels c JOIN businesses b ON b.id=c.business_id JOIN owner_users u ON u.id=c.connected_owner_id JOIN business_memberships m ON m.business_id=b.id AND m.owner_user_id=u.id AND m.role='owner' JOIN channel_conversations v ON v.channel_id=c.id AND v.session_id=${event.session_id} WHERE c.id=${event.channel_id} AND c.business_id=${event.business_id}`;
+  const [channel]=await sql`SELECT c.*,b.slug,b.active,b.brain_revision,b.brain_changed_at,b.stock_alerts_enabled,
+    u.active AS owner_active,m.active AS member_active,v.last_customer_message_at,ctrl.mode AS chat_mode
+    FROM business_channels c JOIN businesses b ON b.id=c.business_id JOIN owner_users u ON u.id=c.connected_owner_id
+    JOIN business_memberships m ON m.business_id=b.id AND m.owner_user_id=u.id AND m.role='owner'
+    JOIN channel_conversations v ON v.channel_id=c.id AND v.session_id=${event.session_id}
+    LEFT JOIN chat_controls ctrl ON ctrl.business_id=b.id AND ctrl.session_id=v.session_id
+    WHERE c.id=${event.channel_id} AND c.business_id=${event.business_id}`;
   if(!channel)throw new RequestError('Channel disconnected.',409);
-  if(!channel.auto_reply||!channel.subscribed||!channel.active||!channel.owner_active||!channel.member_active||new Date(channel.expires_at)<=new Date()||!event.text_only||new Date(channel.last_customer_message_at).getTime()<=Date.now()-86400000||new Date(event.customer_at).getTime()<=Date.now()-86400000){
+  const beforeKnowledgeChange=new Date(event.customer_at)<new Date(channel.brain_changed_at);
+  if(!channel.auto_reply||!channel.subscribed||!channel.active||!channel.owner_active||!channel.member_active||new Date(channel.expires_at)<=new Date()||!event.text_only||new Date(channel.last_customer_message_at).getTime()<=Date.now()-86400000||new Date(event.customer_at).getTime()<=Date.now()-86400000||beforeKnowledgeChange){
    await recordIncoming(event);
-   if(!event.text_only)await sql`INSERT INTO chat_controls(business_id,session_id,mode) VALUES(${event.business_id},${event.session_id},'human') ON CONFLICT(business_id,session_id) DO UPDATE SET mode='human',updated_at=now()`;
+   if(!event.text_only&&!beforeKnowledgeChange)await sql`INSERT INTO chat_controls(business_id,session_id,mode) VALUES(${event.business_id},${event.session_id},'human') ON CONFLICT(business_id,session_id) DO UPDATE SET mode='human',updated_at=now()`;
   }else{
-   const response=await chatResponse(new Request(facebookConfig().origin+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:channel.slug,session_id:event.session_id,message:event.content})}),{eventId:event.id,source:`${event.business_id}:${event.session_id}`});
-   if(!response.ok){const body=await response.json();throw new RequestError(response.status===429?'AI allowance or request limit reached. Staff can reply from the inbox.':response.status===409?'A conversation change prevented this reply. Review the inbox.':'AI reply failed. Review the business setup and inbox.',response.status,typeof body.code==='string'?body.code:'CHANNEL_AI_ERROR');}
+   const confirmation=channel.provider==='messenger'&&channel.chat_mode!=='human'?await messengerStockConsent({
+     id:channel.business_id,brain_revision:channel.brain_revision,stock_alerts_enabled:channel.stock_alerts_enabled,
+   },event.session_id,channel.id,event.content):null;
+   if(confirmation){
+    await recordIncoming(event);
+    await sql`INSERT INTO messages(business_id,session_id,role,content,channel_event_id)
+     SELECT id,${event.session_id}::uuid,'assistant',${confirmation},${event.id}::uuid
+     FROM (SELECT id FROM businesses WHERE id=${event.business_id}
+       AND brain_revision=${channel.brain_revision} FOR SHARE) current_business
+     ON CONFLICT(business_id,session_id,channel_event_id,role) WHERE channel_event_id IS NOT NULL DO NOTHING`;
+   }else{
+    const response=await chatResponse(new Request(facebookConfig().origin+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:channel.slug,session_id:event.session_id,message:event.content})}),{eventId:event.id,provider:channel.provider,source:`${event.business_id}:${event.session_id}`});
+    if(!response.ok){const body=await response.json();throw new RequestError(response.status===429?'AI allowance or request limit reached. Staff can reply from the inbox.':response.status===409?'A conversation change prevented this reply. Review the inbox.':'AI reply failed. Review the business setup and inbox.',response.status,typeof body.code==='string'?body.code:'CHANNEL_AI_ERROR');}
+   }
    const [assistant]=await sql`SELECT id,content FROM messages WHERE business_id=${event.business_id} AND session_id=${event.session_id} AND channel_event_id=${event.id} AND role='assistant'`;
    if(assistant){const text=channelText(String(assistant.content),channel.provider);if(text)await sql`INSERT INTO channel_outgoing(business_id,session_id,message_id,content) VALUES(${event.business_id},${event.session_id},${assistant.id},${text}) ON CONFLICT(message_id) DO NOTHING`;}
   }
@@ -51,13 +71,13 @@ async function processIncoming(event:any){
 
 async function sendOutgoing(item:any){
  const sql=db();
- const [target]=await sql`SELECT c.*,b.active,v.sender_id,v.last_customer_message_at,u.active AS owner_active,m.active AS member_active,ctrl.mode AS chat_mode
+ const [target]=await sql`SELECT c.*,b.active,b.brain_changed_at,v.sender_id,v.last_customer_message_at,u.active AS owner_active,m.active AS member_active,ctrl.mode AS chat_mode
   FROM channel_conversations v JOIN business_channels c ON c.id=v.channel_id AND c.business_id=v.business_id
   JOIN businesses b ON b.id=v.business_id JOIN owner_users u ON u.id=c.connected_owner_id
   JOIN business_memberships m ON m.business_id=b.id AND m.owner_user_id=u.id AND m.role='owner'
   LEFT JOIN chat_controls ctrl ON ctrl.business_id=v.business_id AND ctrl.session_id=v.session_id WHERE v.business_id=${item.business_id} AND v.session_id=${item.session_id}`;
- const [message]=await sql`SELECT role FROM messages WHERE id=${item.message_id} AND business_id=${item.business_id}`;
- if(!target||!target.active||!target.owner_active||!target.member_active||!target.subscribed||new Date(target.expires_at)<=new Date()||new Date(target.last_customer_message_at).getTime()<=Date.now()-86400000||message?.role==='assistant'&&(!target.auto_reply||target.chat_mode==='human')){
+ const [message]=await sql`SELECT role,created_at FROM messages WHERE id=${item.message_id} AND business_id=${item.business_id}`;
+ if(!target||!target.active||!target.owner_active||!target.member_active||!target.subscribed||new Date(target.expires_at)<=new Date()||new Date(target.last_customer_message_at).getTime()<=Date.now()-86400000||message?.role==='assistant'&&(!target.auto_reply||target.chat_mode==='human'||new Date(message.created_at)<new Date(target.brain_changed_at))){
   await sql`UPDATE channel_outgoing SET status='failed',error='Channel access, reply setting, takeover, or 24-hour reply window changed.' WHERE id=${item.id}`;return;
  }
  let token:string;
@@ -85,6 +105,7 @@ export async function runChannelWorker(){
  if(!lease.length)return {processed:0};
  let processed=0;const deadline=Date.now()+240000;
  try{
+  await sql`DELETE FROM stock_messenger_offers WHERE expires_at<=now()`;
   await sql`UPDATE channel_outgoing SET status='delivery_unknown',error='Sending was interrupted. Check the native channel before sending again.' WHERE status='sending' AND created_at<now()-interval '9 minutes'`;
   await sql`UPDATE channel_incoming SET status=CASE WHEN attempts<3 THEN 'queued' ELSE 'failed' END,error='Processing was interrupted. Review the inbox.' WHERE status='processing' AND started_at<now()-interval '9 minutes'`;
   for(let count=0;count<20&&Date.now()<deadline;count++){

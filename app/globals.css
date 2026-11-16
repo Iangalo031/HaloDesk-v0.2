@@ -133,4 +133,4 @@
  .v4-inbox-details{grid-column:auto;border-top:0;border-left:1px solid #e7e4f2}
 }
 
-.stock-alert-form{flex-shrink:0;max-height:min(360px,50dvh);overflow-y:auto;overflow-wrap:anywhere;margin:8px 12px;padding:14px;border-radius:14px;font-size:12px;line-height:1.5}.stock-alert-form input[type=email]{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #d9d1f5;border-radius:8px;background:#fff}.stock-alert-form .btn{padding:9px 12px;font-size:12px}.stock-alert-form label{display:block}
+.stock-alert-form{flex-shrink:0;max-height:min(360px,50dvh);overflow-y:auto;overflow-wrap:anywhere;margin:8px 12px;padding:14px;border-radius:14px;font-size:12px;line-height:1.5}.stock-alert-form .btn{padding:9px 12px;font-size:12px}

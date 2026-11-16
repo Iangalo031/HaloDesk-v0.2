@@ -8,6 +8,18 @@ import type {MessageMedia} from '@/lib/product-media';
 import {profileForCategory} from '@/lib/receptionist-style';
 type Entry={role:'assistant'|'user'|'staff',content:string}&MessageMedia;
 type PublicService={name:string;price:string;currency:string;duration_minutes:number};
+const chatSessionId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const stockChatKey=(slug:string)=>'halodesk-stock-chat-'+slug;
+function savedStockChat(slug:string):{session:string;expiresAt:number}|null{
+  try{
+    const key=stockChatKey(slug),raw=localStorage.getItem(key);
+    if(!raw)return null;
+    const saved=JSON.parse(raw);
+    if(typeof saved.session==='string'&&chatSessionId.test(saved.session)&&Number.isFinite(saved.expiresAt)&&saved.expiresAt>Date.now())return saved;
+    localStorage.removeItem(key);
+  }catch{/* The chat still works when browser storage is restricted. */}
+  return null;
+}
 export default function Chat({slug,name,category,description,services,embedded=false}:{slug:string;name:string;category:string;description:string;services:PublicService[];embedded?:boolean}){
   const retail=profileForCategory(category)==='retail',clinic=profileForCategory(category)==='clinic';
   const welcome:Entry={role:'assistant',content:`Hi! Welcome to ${name}. I can help with ${retail?'products, sizes, colors, and shop policies':services.length?'services, business details, and appointments':'services and business details'}. What would you like to know?`};
@@ -19,7 +31,23 @@ export default function Chat({slug,name,category,description,services,embedded=f
   const [stockOffer,setStockOffer]=useState<{token:string;product:string;variant:string;language:'en'|'fil'}|null>(null);
   const bottom=useRef<HTMLDivElement|null>(null);
   const transcriptRevision=useRef({key:'',revision:''});
-  useEffect(()=>{const key=`halodesk-session-${slug}`;let id='';try{id=sessionStorage.getItem(key)||'';if(!id){id=crypto.randomUUID();sessionStorage.setItem(key,id);}}catch{id=crypto.randomUUID();}setSession(id);},[slug]);
+  useEffect(()=>{
+    const key=`halodesk-session-${slug}`;
+    let id=savedStockChat(slug)?.session??'';
+    try{
+      id=id||sessionStorage.getItem(key)||crypto.randomUUID();
+      sessionStorage.setItem(key,id);
+    }catch{id=id||crypto.randomUUID();}
+    setSession(id);
+  },[slug]);
+  function rememberStockChat(expiresAt:string){
+    const expires=new Date(expiresAt).getTime();
+    if(!Number.isFinite(expires)||expires<=Date.now())return;
+    try{
+      const saved=savedStockChat(slug);
+      localStorage.setItem(stockChatKey(slug),JSON.stringify({session,expiresAt:Math.max(expires,saved?.session===session?saved.expiresAt:0)}));
+    }catch{/* The original tab still receives the alert. */}
+  }
   useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'end'});},[messages,busy]);
   useEffect(()=>{
     if(!session||busy)return;
@@ -60,7 +88,8 @@ export default function Chat({slug,name,category,description,services,embedded=f
     <div className="messages" aria-live="polite">{messages.map((msg,i)=><div className={`chat-line ${msg.role==='user'?'from-user':'from-ai'}`} key={i}>{msg.role!=='user'&&<div className="line-avatar">{msg.role==='staff'?'👤':'✳'}</div>}<div className="message-bubble">{msg.role==='staff'&&<strong className="chat-staff-label">Business staff</strong>}{msg.role==='assistant'?<AssistantMessage content={msg.content} products={msg.product_cards} galleries={msg.gallery_cards}/>:msg.content}</div></div>)}
       {busy&&<div className="chat-line from-ai"><div className="line-avatar">✳</div><div className="message-bubble"><div className="typing"><i/><i/><i/></div></div></div>}<div ref={bottom}/></div>
     {pending&&mode==='ai'&&<div className="usage-notice"><strong>Review appointment</strong><p>{pending.values.service_name} · {pending.values.date} · {pending.values.start_time}</p><p>{pending.values.customer_name} · {pending.values.customer_phone}</p><button className="btn" disabled={busy} onClick={()=>void send('Confirm the displayed booking',pending.token)}>Confirm booking</button><button className="btn btn-secondary" disabled={busy} onClick={()=>setPending(null)}>Cancel request</button><small>Nothing is booked until confirmation succeeds. This request expires in 5 minutes.</small></div>}
-    {stockOffer&&mode==='ai'&&<StockAlertForm key={stockOffer.token} offer={stockOffer} slug={slug} session={session} onDismiss={()=>{setDismissedStock(v=>[...new Set([...v,stockOffer.product])].slice(-10));setStockOffer(null);}}/>}
+    {stockOffer&&mode==='ai'&&<StockAlertForm key={stockOffer.token} offer={stockOffer} slug={slug} session={session} onSaved={rememberStockChat}
+      onDismiss={()=>{setDismissedStock(v=>[...new Set([...v,stockOffer.product])].slice(-10));setStockOffer(null);}}/>}
     <CustomerLiveChat slug={slug} session={session} mode={mode} status={supportStatus}
       onStatus={status=>{
         setSupportStatus(status);

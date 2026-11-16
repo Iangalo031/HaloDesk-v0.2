@@ -4,10 +4,21 @@ import {btree_gist} from '@electric-sql/pglite/contrib/btree_gist';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 import {randomUUID,createHmac} from 'node:crypto';
-const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),aiCalls:0,aiRequest:null as any,aiError:false,apiCalls:[] as {url:URL;init:RequestInit}[],sendError:false,sendReject:false,debugApp:'123456',debugScopes:['whatsapp_business_management','whatsapp_business_messaging'],phoneId:'333',owner:null as any,business:null as any}));
+const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),aiCalls:0,aiRequest:null as any,aiError:false,offerStock:false,apiCalls:[] as {url:URL;init:RequestInit}[],sendError:false,sendReject:false,debugApp:'123456',debugScopes:['whatsapp_business_management','whatsapp_business_messaging'],phoneId:'333',owner:null as any,business:null as any}));
 vi.mock('@/lib/db',()=>({db:()=>fixture.sql,findBusiness:async(slug:string)=>(await fixture.sql`SELECT * FROM businesses WHERE slug=${slug} AND active=true`)[0]||null,getServices:async(id:string)=>fixture.sql`SELECT * FROM services WHERE business_id=${id} AND active=true ORDER BY name`}));
 vi.mock('next/headers',()=>({cookies:async()=>({get:(name:string)=>fixture.cookies.has(name)?{value:fixture.cookies.get(name)}:undefined})}));
-vi.mock('openai',()=>({default:class{responses={create:async(request:any)=>{fixture.aiCalls++;fixture.aiRequest=request;if(fixture.aiError)throw Error('private provider failure');return {status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Hi! Ano po ang maitutulong ko?',kind:'conversation',evidence_ids:[]}]}),usage:{input_tokens:100,output_tokens:20}};}}}}));
+vi.mock('openai',()=>({default:class{responses={create:async(request:any)=>{
+ fixture.aiCalls++;fixture.aiRequest=request;
+ if(fixture.aiError)throw Error('private provider failure');
+ if(fixture.offerStock&&!request.input.some((message:any)=>message.type==='function_call_output')){
+  expect(request.tools.some((tool:any)=>tool.name==='offer_stock_alert')).toBe(true);
+  const evidence=JSON.parse(request.input[1].content).evidence;
+  const fact=evidence.find((item:{text:string})=>item.text.includes('Poppy Top'));
+  return {status:'completed',output_text:'',output:[{type:'function_call',name:'offer_stock_alert',call_id:'stock',
+    arguments:JSON.stringify({product:'Poppy Top',variant:'White, size M',evidence_id:fact.id,language:'en'})}]};
+ }
+ return {status:'completed',output:[],output_text:JSON.stringify({parts:[{text:'Hi! Ano po ang maitutulong ko?',kind:'conversation',evidence_ids:[]}]}),usage:{input_tokens:100,output_tokens:20}};
+}}}}));
 import {makeOwnerToken,OWNER_COOKIE} from '@/lib/owner-auth';
 import {createTrialWorkspace} from '@/lib/owner-onboarding';
 import {createFacebookFlow,consumeFacebookFlow} from '@/lib/facebook/oauth';
@@ -22,6 +33,8 @@ import {POST as setup} from '@/app/api/owner/setup/route';
 import * as ownerConversations from '@/app/api/owner/conversations/route';
 import {POST as publicChat} from '@/app/api/chat/route';
 import {GET as publicSession} from '@/app/api/chat/session/route';
+import {POST as publicStockAlert} from '@/app/api/chat/stock-alert/route';
+import * as stockAlerts from '@/app/api/owner/stock-alerts/route';
 let pg:PGlite;
 const env={ADMIN_SESSION_SECRET:'owner-test-session-secret-at-least-32-characters',DATABASE_URL:'test-only',OPENAI_API_KEY:'mock-ai-key',HALODESK_FACEBOOK_ENABLED:'true',HALODESK_CHANNELS_ENABLED:'true',HALODESK_PUBLIC_SIGNUP_ENABLED:'true',HALODESK_BASE_URL:'https://halodesk.test',META_FACEBOOK_APP_ID:'123456',META_FACEBOOK_APP_SECRET:'private-meta-app-secret-1234567890',META_FACEBOOK_GRAPH_VERSION:'v99.0',META_TOKEN_ENCRYPTION_KEY:'ab'.repeat(32),META_WEBHOOK_VERIFY_TOKEN:'private-webhook-verify-token-1234567890',REMINDER_CRON_SECRET:'private-worker-secret-at-least-32-characters',META_WHATSAPP_CONFIG_ID:'12345'};
 function op(strings:TemplateStringsArray,...values:any[]){const text=strings.reduce((a,s,i)=>a+s+(i<values.length?'$'+(i+1):''),'');return {text,values,then(resolve:any,reject:any){return pg.query(text,values).then(r=>r.rows).then(resolve,reject);},catch(reject:any){return pg.query(text,values).then(r=>r.rows).catch(reject);}};}
@@ -45,13 +58,13 @@ async function directChannel(provider='messenger',asset='111',auto=true,business
 }
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
+ for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
 },30000);
 afterAll(async()=>{await pg?.close();});
 beforeEach(async()=>{
  for(const [key,value] of Object.entries(env))vi.stubEnv(key,value);
- fixture.cookies.clear();fixture.aiCalls=0;fixture.aiError=false;fixture.aiRequest=null;fixture.apiCalls=[];fixture.sendError=false;fixture.sendReject=false;fixture.debugApp='123456';fixture.debugScopes=['whatsapp_business_management','whatsapp_business_messaging'];fixture.phoneId='333';
+ fixture.cookies.clear();fixture.aiCalls=0;fixture.aiError=false;fixture.offerStock=false;fixture.aiRequest=null;fixture.apiCalls=[];fixture.sendError=false;fixture.sendReject=false;fixture.debugApp='123456';fixture.debugScopes=['whatsapp_business_management','whatsapp_business_messaging'];fixture.phoneId='333';
  await fixture.sql`TRUNCATE business_channels,owner_facebook_connections,owner_oauth_identities,channel_signup_transactions,channel_worker_lease CASCADE`;
  fixture.owner=(await fixture.sql`INSERT INTO owner_users(display_name,email,password_hash,force_password_change) VALUES('New Owner',${randomUUID()+'@example.com'},NULL,false) RETURNING *`)[0];
  fixture.business=(await fixture.sql`INSERT INTO businesses(slug,name,category,description) VALUES(${'tenant-'+randomUUID()},'My shop','Retail & e-commerce','Clothing store') RETURNING *`)[0];
@@ -173,6 +186,42 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   const delivery=await (await ownerConversations.GET(new Request(threadUrl))).json();
   expect(delivery.revision).not.toBe(history.revision);expect(delivery.messages.at(-1).delivery_status).toBe('delivery_unknown');
   await fixture.sql`UPDATE business_channels SET auto_reply=true`;await enqueueMetaPayload(meta());await runChannelWorker();expect(fixture.aiCalls).toBe(0);
+ });
+ it('delivers a consented restock alert to the same Messenger recipient only within the reply window',async()=>{
+  await directChannel();
+  const sql=fixture.sql,id=fixture.business.id,slug=fixture.business.slug;
+  await sql`UPDATE businesses SET stock_alerts_enabled=true WHERE id=${id}`;
+  await sql`INSERT INTO business_faqs(business_id,question,answer)
+    VALUES(${id},'Is Poppy Top available?','Poppy Top in White, size M, is out of stock.')`;
+  fixture.offerStock=true;
+  await webhook.POST(signed(meta('messenger','111','stock-question','Can I be notified for the Poppy Top?')));
+  await runChannelWorker();
+  fixture.offerStock=false;
+  const sent=()=>fixture.apiCalls.filter(call=>call.url.pathname.endsWith('/messages')).map(call=>JSON.parse(String(call.init.body)));
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0].message.text).toContain('reply Notify me');
+  expect(await sql`SELECT 1 FROM stock_alert_requests WHERE business_id=${id}`).toHaveLength(0);
+  const [offer]=await sql`SELECT session_id,token FROM stock_messenger_offers WHERE business_id=${id}`;
+  expect((await publicStockAlert(json('/api/chat/stock-alert',{action:'subscribe',slug,session_id:offer.session_id,token:offer.token,consent:true}))).status).toBe(403);
+  const aiCalls=fixture.aiCalls;
+  await webhook.POST(signed(meta('messenger','111','stock-consent','Notify me')));
+  await runChannelWorker();
+  expect(fixture.aiCalls).toBe(aiCalls);
+  expect(sent()[1].message.text).toContain('One alert is saved for Poppy Top');
+  const [saved]=await sql`SELECT id,session_id,email,variant,delivery_channel FROM stock_alert_requests WHERE business_id=${id}`;
+  expect(saved).toMatchObject({session_id:offer.session_id,email:null,variant:'White, size M',delivery_channel:'messenger'});
+  const notify=()=>stockAlerts.POST(json('/api/owner/stock-alerts',{slug,id:saved.id,action:'notify',confirmed:true}));
+  await sql`UPDATE channel_conversations SET last_customer_message_at=now()-interval '25 hours' WHERE business_id=${id}`;
+  expect((await notify()).status).toBe(409);
+  expect(sent()).toHaveLength(2);
+  await sql`UPDATE channel_conversations SET last_customer_message_at=now() WHERE business_id=${id}`;
+  expect(await (await notify()).json()).toEqual({status:'queued',channel:'messenger'});
+  await runChannelWorker();
+  expect(sent()).toHaveLength(3);
+  expect(sent()[2]).toMatchObject({recipient:{id:'444'},messaging_type:'RESPONSE',message:{text:expect.stringContaining('Poppy Top (White, size M)')}});
+  expect((await notify()).status).toBe(409);
+  const result=await stockAlerts.GET(new Request('https://halodesk.test/api/owner/stock-alerts?slug='+slug));
+  expect((await result.json()).requests).toEqual([expect.objectContaining({id:saved.id,status:'sent'})]);
  });
  it('blocks public chat/session access to private channel conversations and ignores client-supplied transport flags',async()=>{
   await directChannel('messenger','111',false);await enqueueMetaPayload(meta());await runChannelWorker();const [event]=await fixture.sql`SELECT * FROM channel_incoming`;

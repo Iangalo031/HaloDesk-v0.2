@@ -5,6 +5,7 @@ import OwnerWorkspace from '@/components/OwnerWorkspace';
 import {businessSyncEnabled} from '@/lib/business-sync';
 import {readBrainSummary} from '@/lib/business-brain';
 import BusinessBrainHub from '@/components/BusinessBrainHub';
+import type {InformationalService} from '@/components/WorkspaceBrainActions';
 
 export const dynamic='force-dynamic';
 
@@ -17,12 +18,13 @@ export default async function OwnerBusinessBrain({params}:{params:Promise<{slug:
   if(!access)notFound();
   const business=access.business,sql=db();
   const [informational,summary]=await Promise.all([
-    sql`SELECT id,name,price_mode,price_text,duration_mode,duration_text
+    sql`SELECT id,name,description,price_mode,price_text,duration_mode,duration_text
       FROM service_import_notes WHERE business_id=${business.id} ORDER BY name LIMIT 100`,
     readBrainSummary(business.id,owner.id),
   ]);
 
   return <OwnerWorkspace business={business} ownerName={owner.display_name} section="brain" title="Business Brain" description="Your business information, in one place. Review what your AI knows and fill in the gaps.">
-    <BusinessBrainHub slug={slug} timezone={business.timezone} summary={summary} informational={informational as {id:string;name:string;price_mode:string;price_text:string;duration_mode:string;duration_text:string}[]} syncEnabled={businessSyncEnabled()}/>
+    <BusinessBrainHub key={slug+':'+(business.brain_revision??0)} revision={business.brain_revision??0} slug={slug} timezone={business.timezone}
+      summary={summary} informational={informational as InformationalService[]} syncEnabled={businessSyncEnabled()}/>
   </OwnerWorkspace>;
 }

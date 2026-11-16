@@ -115,7 +115,10 @@ async function stageImport(
 async function stageDraft(access:NonNullable<Awaited<ReturnType<typeof ownerBusiness>>>,draft:ImportDraft,filename:string){
  const questions=await detectConflicts(access.business,draft),sql=db();
  const rows=await sql`INSERT INTO import_jobs(business_id,owner_user_id,filename,status,draft,questions)
-   VALUES(${access.business.id},${access.owner.id},${filename},'review',${JSON.stringify(draft)}::jsonb,${JSON.stringify(questions)}::jsonb) RETURNING id,revision`;
+    SELECT id,${access.owner.id}::uuid,${filename},'review',${JSON.stringify(draft)}::jsonb,${JSON.stringify(questions)}::jsonb
+    FROM (SELECT id FROM businesses WHERE id=${access.business.id}
+      AND brain_revision=${access.business.brain_revision??0} FOR SHARE) current_business RETURNING id,revision`;
+ if(!rows.length)return NextResponse.json({error:'Business information changed while this source was processed. Start a new import.'},{status:409});
  return NextResponse.json({revision:Number(rows[0].revision),status:'review',job_id:String(rows[0].id),filename,summary:summary(draft),questions,preview:draft,
   message:'Review and correct all details. Nothing is published until you approve this import.'},{headers:{'Cache-Control':'no-store'}});
 }

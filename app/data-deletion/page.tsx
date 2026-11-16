@@ -27,7 +27,7 @@ export default function DataDeletion() {
     <h2>Disconnecting Facebook or another business channel</h2>
     <p>To stop future business-channel access, disconnect the channel in the HaloDesk owner dashboard. You can also remove HaloDesk from the relevant Apps and websites or Business integrations settings in Facebook. If you no longer have access to the dashboard, include that in your email request.</p>
     <p>Disconnecting removes the affected saved channel token and routing/delivery records. Facebook deauthorization also invalidates affected HaloDesk sessions and removes associated Facebook connections. <strong>These actions do not automatically delete your HaloDesk account, published business knowledge, or retained conversation transcripts.</strong> Request deletion of those records by email.</p>
-    <p>For an availability alert, the form or email cancellation link can cancel future notification for that request. Cancellation does not itself delete the stored request.</p>
+    <p>Use the chat’s cancellation control or the cancellation link from an older alert email to close the request. To delete a stored request, follow the steps above.</p>
 
     <h2>Information held by a business or provider</h2>
     <p>If your request concerns a business you contacted, include its name; you can also contact that business directly about copies of your information it holds outside HaloDesk. Deleting information from HaloDesk does not delete your Facebook or Google account or messages held in those providers’ own services.</p>

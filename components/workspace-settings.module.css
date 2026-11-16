@@ -1,0 +1,134 @@
+.dialog {
+  background: #fff;
+  border: 1px solid #e5e0f5;
+  border-radius: 20px;
+  box-shadow: 0 24px 80px #24175145;
+  color: var(--ink);
+  margin: auto;
+  max-height: min(780px, calc(100dvh - 40px));
+  max-width: min(660px, calc(100% - 32px));
+  overscroll-behavior: contain;
+  padding: 0;
+  width: 100%;
+}
+.dialog::backdrop { background: #21193666; }
+.dialogHeader {
+  align-items: flex-start;
+  background: #fff;
+  border-bottom: 1px solid #efecf6;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 20px 24px 17px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.dialogHeader h2 { font-size: 22px; letter-spacing: -.45px; margin: 0; }
+.dialogHeader p { color: #625c76; line-height: 1.55; margin: 7px 0 0; }
+.dismiss {
+  background: #f6f3ff;
+  border: 1px solid #e9e3f8;
+  border-radius: 9px;
+  color: #514579;
+  flex: 0 0 34px;
+  font-size: 22px;
+  height: 34px;
+  line-height: 1;
+}
+.dismiss:hover { background: #ede6ff; }
+.dialogBody { padding: 20px 24px 24px; }
+.dialogBody :global(.settings-card) { border: 0; padding: 0; }
+.dialogBody :global(.settings-card) p { color: #625c76; margin: 0 0 4px; }
+.dialogBody input:focus-visible,
+.dialogBody textarea:focus-visible,
+.dialogBody button:focus-visible,
+.dialogBody a:focus-visible,
+.settingRow:focus-visible,
+.actionLink:focus-visible { outline: 2px solid #6957e7; outline-offset: 3px; }
+.dialogActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.dialogActions :global(.btn) { padding: 11px 14px; }
+.formError { color: #a52b44; }
+.formStatus { color: #2b684d; }
+.groups { display: grid; gap: 16px; }
+.group {
+  background: #fff;
+  border: 1px solid #e8e3f2;
+  border-radius: 18px;
+  min-width: 0;
+  overflow: hidden;
+}
+.group h2 { font-size: 16px; margin: 0; padding: 18px 20px 10px; }
+.group .settingRow { border-top: 1px solid #f0edf7; }
+.settingRow {
+  align-items: center;
+  background: #fff;
+  border: 0;
+  color: var(--ink);
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  min-height: 72px;
+  padding: 13px 20px;
+  text-align: left;
+  width: 100%;
+}
+.settingRow:hover { background: #faf8ff; }
+.settingRow:focus-visible { outline-offset: -3px; }
+.settingRow strong { display: block; font-size: 14px; margin-bottom: 3px; }
+.settingRow small { color: #625c76; display: block; font-size: 12px; line-height: 1.45; }
+.chevron { color: #6558d5; font-size: 20px; }
+.actionLink {
+  background: transparent;
+  border: 0;
+  color: #5b46c6;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 0;
+  text-align: left;
+}
+.actionLink:hover { text-decoration: underline; }
+.danger { color: #a32742; }
+.dangerButton { background: #a32742; border-color: #a32742; }
+.dangerButton:hover { background: #852035; }
+.brainActions { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 14px; }
+.check { align-items: flex-start; display: flex; gap: 8px; line-height: 1.55; }
+.check input { accent-color: #6253dc; flex: 0 0 auto; margin-top: 3px; }
+.alertToolbar { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
+.alertToolbar :global(.btn), .requestActions :global(.btn) { font-size: 12px; padding: 8px 12px; }
+.alertIntro { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.alertIntro h2 { margin-bottom: 0; }
+.request {
+  border-top: 1px solid #eae5f4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  justify-content: space-between;
+  padding: 14px 0;
+}
+.request h3 { margin: 0; }
+.request p { margin: 4px 0; }
+.request small { color: #625c76; }
+.requestActions { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 6px; }
+.channelLabel { color: #554b75; }
+.accountActions { display: grid; gap: 7px; }
+.accountActions > :global(.btn) { width: 100%; }
+.workspaceList { list-style: none; margin: 0; padding: 0 18px; }
+.workspaceRow {
+  align-items: center;
+  border-top: 1px solid #f0edf7;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 16px 0;
+}
+.workspaceIdentity { flex: 1 1 160px; overflow-wrap: anywhere; }
+.workspaceIdentity strong, .workspaceIdentity small { display: block; }
+.workspaceIdentity small { color: #625c76; margin-top: 4px; }
+.workspaceLinks { display: flex; flex-wrap: wrap; gap: 6px; }
+.workspaceLinks :global(.btn) { font-size: 12px; padding: 9px 13px; }
+@media (max-width: 540px) {
+  .dialogHeader, .dialogBody { padding: 16px; }
+  .settingRow { padding-inline: 15px; }
+}
