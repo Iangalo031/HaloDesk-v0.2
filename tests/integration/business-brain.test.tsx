@@ -181,3 +181,19 @@ it('applies the chosen preview category only after the knowledge review is confi
   await act(async()=>approve.click());
   expect(JSON.parse(String(request.mock.calls[0][1].body))).toMatchObject({receptionist_profile:'general',reviewed:true,revision:1});
 });
+
+
+it('lets an owner retry a failed source-status load without losing the saved website or reading server instructions',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({error:'Service unavailable. Check server configuration and try again. No data was published.'},{status:503}))
+    .mockResolvedValueOnce(Response.json({settings:{website_url:'https://example.org/',frequency:'manual',approved:true},published:{product_count:0,galleries:[]},review:null,local_worker:false}));
+  vi.stubGlobal('fetch',fetcher);
+  const mount=document.createElement('div');document.body.append(mount);root=createRoot(mount);
+  await act(async()=>root?.render(<BusinessDataSync slug="my-shop" timezone="Asia/Manila"/>));
+  expect(mount.textContent).toContain('Your saved information is unchanged');
+  expect(mount.textContent).not.toContain('server configuration');
+  const retry=[...mount.querySelectorAll('button')].find(button=>button.textContent==='Try again')!;
+  await act(async()=>retry.click());
+  expect(mount.querySelector<HTMLInputElement>('input[placeholder="https://yourbusiness.com"]')?.value).toBe('https://example.org/');
+  expect(mount.textContent).not.toContain('We couldn’t load');
+});

@@ -1,0 +1,21 @@
+.setup { background: #fff; border: 1px solid #e4dcf5; border-radius: 18px; margin-bottom: 24px; overflow: hidden; }
+.next { align-items: center; background: linear-gradient(110deg,#f5f1ff,#fcfbff); display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; padding: 24px; }
+.next > div { flex: 1 1 300px; }
+.eyebrow { color: #6750bd; font-size: .75rem; font-weight: 750; letter-spacing: 1.5px; }
+.next h2 { color: #28203e; font-size: 1.35rem; letter-spacing: -.5px; line-height: 1.35; margin: 8px 0; }
+.next p { color: #625c76; font-size: 1rem; line-height: 1.6; margin: 0; max-width: 65ch; }
+.next > a { flex: 0 1 auto; font-size: .875rem; text-align: center; }
+.setup details { padding: 0 24px; }
+.setup summary { align-items: center; color: #433958; cursor: pointer; font-size: 1rem; font-weight: 650; padding: 18px 0; }
+.setup summary > span { color: #766986; font-size: .875rem; font-weight: 400; margin-left: 12px; }
+.steps { list-style: none; margin: 0; padding: 0; }
+.steps li { align-items: start; border-top: 1px solid #eeeaf6; display: flex; gap: 14px; padding: 18px 0; }
+.number { align-items: center; background: #f0ebfc; border-radius: 10px; color: #6543b0; display: flex; flex: 0 0 32px; font-size: .875rem; font-weight: 700; height: 32px; justify-content: center; }
+.steps li > div { flex: 1; min-width: 0; }
+.steps strong { font-size: 1rem; }
+.steps p, .optional p { color: #625c76; font-size: .875rem; line-height: 1.6; margin: 6px 0 8px; }
+.steps a, .optional a { color: #6044b7; font-size: .875rem; font-weight: 650; }
+.steps small { background: #f7f4fc; border-radius: 20px; color: #665575; font-size: .75rem; padding: 5px 10px; white-space: nowrap; }
+.optional { border-top: 1px solid #eeeaf6; display: grid; gap: 20px; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 18px 0 24px; }
+.optional strong { font-size: .875rem; }
+@media(max-width:540px) { .next { padding: 20px; } .next > a { width: 100%; } .setup details { padding: 0 16px; } .steps small { display: none; } .optional { grid-template-columns: 1fr; } }

@@ -5,6 +5,7 @@ import BusinessSettings,{type BusinessServiceSettings,type BusinessSettingsIniti
 import OwnerNotificationSettings from './OwnerNotificationSettings';
 import WorkspaceBrainActions from './WorkspaceBrainActions';
 import WorkspaceDialog from './WorkspaceDialog';
+import AIUsageSettings from './AIUsageSettings';
 import type {ImportDraft} from '@/lib/import-draft';
 import type {BookingCalendarStatus} from '@/lib/booking';
 import styles from './workspace-settings.module.css';
@@ -15,15 +16,16 @@ const settings={
   receptionist:{title:'AI receptionist',description:'Review the preset and set instructions for replies.',anchor:'receptionist-instructions'},
   services:{title:'Booking setup',description:'Choose which services customers can book.',anchor:'services'},
   notifications:{title:'Owner notifications',description:'Choose which workspace events email you.',anchor:'notifications'},
+  usage:{title:'AI usage & limits',description:'See what you’ve used and control daily and monthly AI requests.',anchor:'usage'},
 };
-type Section=BusinessSettingsSection|'notifications';
+type Section=BusinessSettingsSection|'notifications'|'usage';
 const businessSections:Section[]=['profile','hours','receptionist','services'];
 
 export default function WorkspaceSettings({initial,services,websiteServices,preferredService,bookingCalendar}:{
   initial:BusinessSettingsInitial;services:BusinessServiceSettings[];
   websiteServices:ImportDraft['services'];preferredService?:string;bookingCalendar?:BookingCalendarStatus;
 }){
-  const [section,setSection]=useState<Section|null>(null);
+  const [section,setSection]=useState<Section|null>(null),[savingUsage,setSavingUsage]=useState(false);
   useEffect(()=>{
     const sync=()=>{
       const current=window.location.hash.slice(1);
@@ -55,10 +57,11 @@ export default function WorkspaceSettings({initial,services,websiteServices,pref
       </Link>
     </section>
     <section className={styles.group}><h2>Workspace</h2>
+      {settingButton('usage')}
       <WorkspaceBrainActions slug={initial.slug} revision={initial.revision??0} action="replace-business" businessName={initial.name} row/>
     </section>
-    {section&&<WorkspaceDialog key={section} title={settings[section].title} onDismiss={()=>select(null)}>
-      {section==='notifications'?<OwnerNotificationSettings slug={initial.slug} inDialog/>:
+    {section&&<WorkspaceDialog key={section} title={settings[section].title} busy={savingUsage} onDismiss={()=>select(null)}>
+      {section==='usage'?<AIUsageSettings slug={initial.slug} onBusyChange={setSavingUsage}/>:section==='notifications'?<OwnerNotificationSettings slug={initial.slug} inDialog/>:
         <BusinessSettings apiBase="/api/owner" initial={initial} initialServices={services} section={section}
           websiteServices={websiteServices} preferredService={preferredService} bookingCalendar={bookingCalendar}/>}
     </WorkspaceDialog>}

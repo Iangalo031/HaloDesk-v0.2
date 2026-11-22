@@ -70,7 +70,7 @@ beforeAll(async()=>{
  process.env.ADMIN_SESSION_SECRET='test-session-secret-for-ephemeral-db-only-123456789';process.env.OPENAI_API_KEY='test-not-a-real-key';process.env.DATABASE_URL='test-only';process.env.HALODESK_PUBLIC_PREVIEW_ENABLED='true';
  delete process.env.RESEND_API_KEY;delete process.env.HALODESK_LEARNING_AUTO_APPROVE;
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql','migrate-v0.9.35.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
+ for(const file of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql','migrate-v0.9.35.sql','migrate-v0.9.36.sql'])await pg.exec(readFileSync('db/'+file,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push((await tx.query(q.text,q.values)).rows);return out;});fixture.sql=sql;
  business=(await sql`SELECT * FROM businesses WHERE slug='demo-dental'`)[0];
  other=(await sql`INSERT INTO businesses(slug,name) VALUES('other-tenant','Other tenant') RETURNING *`)[0];
@@ -932,6 +932,8 @@ describe('owner knowledge changes',()=>{
    await sql`INSERT INTO daily_usage(business_id,day,requests) VALUES(${workspace.id},current_date,111)`;
    expect((await sql`SELECT halodesk_claim_conversation(${workspace.id}::uuid,${session}::uuid) AS ok`)[0].ok).toBe(true);
    const usage=await sql`SELECT * FROM business_entitlements WHERE business_id=${workspace.id}`;
+   await sql`INSERT INTO business_ai_limits(business_id,daily_limit,monthly_limit) VALUES(${workspace.id},120,2000)`;
+   const aiLimits=await sql`SELECT * FROM business_ai_limits WHERE business_id=${workspace.id}`;
    await sql`INSERT INTO business_sync_settings(business_id,website_url) VALUES(${workspace.id},'https://old-shop.example')`;
    await sql`INSERT INTO business_sync_runs(business_id,source,status,product_count,catalog_live) VALUES(${workspace.id},'csv','published',4,true)`;
    await sql`INSERT INTO business_faqs(business_id,question,answer) VALUES(${workspace.id},'Old FAQ','Hello')`;
@@ -950,6 +952,7 @@ describe('owner knowledge changes',()=>{
    expect((await sql`SELECT id,slug,name,category,brain_revision,instructions,hours_verified FROM businesses WHERE id=${workspace.id}`)[0])
     .toMatchObject({id:workspace.id,slug,name:'New shop',category:'Retail',brain_revision:2,instructions:'',hours_verified:false});
    expect(await sql`SELECT * FROM business_entitlements WHERE business_id=${workspace.id}`).toEqual(usage);
+   expect(await sql`SELECT * FROM business_ai_limits WHERE business_id=${workspace.id}`).toEqual(aiLimits);
    expect((await sql`SELECT requests FROM daily_usage WHERE business_id=${workspace.id}`)[0].requests).toBe(111);
    expect((await sql`SELECT conversations FROM conversation_allowances WHERE business_id=${workspace.id}`)[0].conversations).toBe(1);
    expect(await sql`SELECT 1 FROM metered_sessions WHERE business_id=${workspace.id} AND session_id=${session}`).toHaveLength(1);

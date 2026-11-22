@@ -1,7 +1,17 @@
 'use client';
-import {useEffect,useState} from 'react';
-export default function UsageNotice({slug}:{slug:string}){
- const [usage,setUsage]=useState<any>(null),[error,setError]=useState('');
- useEffect(()=>{let live=true;fetch(`/api/owner/usage?slug=${encodeURIComponent(slug)}`,{cache:'no-store'}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);if(live)setUsage(d);}).catch(()=>{if(live)setError('Usage information is unavailable. Check the staged v0.5 migration in your development database.');});return()=>{live=false;};},[slug]);
- return <section className="usage-notice" aria-label="Plan and usage">{error?<p>{error}</p>:!usage?<p>Loading usage…</p>:<><strong>{usage.plan==='legacy'?'Existing account':usage.plan.toUpperCase()} · {usage.status}</strong>{usage.limit!==undefined&&<p>{usage.conversations} / {usage.limit} AI conversations {usage.status==='trial'?'during trial':'this month'}</p>}<p>{usage.daily_requests} / {usage.daily_limit} daily AI requests</p>{usage.trial_ends_at&&<p>Trial ends {new Date(usage.trial_ends_at).toLocaleString()}.</p>}<small>Billing is disabled. Human inbox access remains available when AI limits are reached.</small></>}</section>;
+import Link from 'next/link';
+import {AIUsageSummary,useBusinessUsage} from './AIUsageSettings';
+import styles from './ai-usage.module.css';
+import type {BusinessUsage} from '@/lib/ai-usage-model';
+export default function UsageNotice({slug,initial}:{slug:string;initial?:BusinessUsage}){
+ const {usage,error,loading,reload}=useBusinessUsage(slug,initial);
+ return <section className={styles.notice} aria-label="AI usage">
+  <div className={styles.heading}><h2>AI usage</h2><Link href={`/owner/${slug}/settings#usage`}>Manage usage limits</Link></div>
+  {loading&&!usage?<p role="status">Loading usage…</p>:!usage?<div role="alert"><p>{error}</p><button className="btn btn-secondary" onClick={reload}>Try again</button></div>:<>
+   {error&&<p role="alert">We couldn’t refresh usage. The last loaded values are shown.</p>}
+   <AIUsageSummary usage={usage}/>
+   {usage.limit!==undefined&&<p>{usage.conversations?.toLocaleString()} / {usage.limit.toLocaleString()} plan conversations {usage.status==='trial'?'during your trial':'this month'}.</p>}
+   {usage.status==='expired'&&<p role="status">Your trial has ended. Your staff inbox remains available.</p>}
+  </>}
+ </section>;
 }

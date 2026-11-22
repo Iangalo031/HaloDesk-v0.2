@@ -5,6 +5,11 @@ import {db} from '@/lib/db';
 import {getOwner,ownerBusiness} from '@/lib/owner-auth';
 import OwnerWorkspace from '@/components/OwnerWorkspace';
 import UsageNotice from '@/components/UsageNotice';
+import SetupChecklist from '@/components/SetupChecklist';
+import {readBrainSummary} from '@/lib/business-brain';
+import {readBookingCalendar} from '@/lib/booking';
+import {businessUsage} from '@/lib/usage';
+import {usageState} from '@/lib/ai-usage-model';
 import styles from '@/components/owner-workspace.module.css';
 
 export const dynamic='force-dynamic';
@@ -20,7 +25,7 @@ export default async function OwnerBusinessPage({params}:{params:Promise<{slug:s
   const business=access.business,sql=db(),base='/owner/'+slug;
   const today=DateTime.now().setZone(business.timezone).startOf('day');
   const start=today.toUTC().toISO(),end=today.plus({days:1}).toUTC().toISO();
-  const [attention,appointments,ai]=await Promise.all([
+  const [attention,appointments,ai,summary,calendar,usage]=await Promise.all([
     sql`SELECT c.session_id,r.id AS ticket,left(latest.content,110) AS preview,count(*) OVER()::int AS total
       FROM chat_controls c JOIN LATERAL (
         SELECT role,content,created_at FROM messages
@@ -38,9 +43,13 @@ export default async function OwnerBusinessPage({params}:{params:Promise<{slug:s
     sql`SELECT count(DISTINCT session_id)::int AS total FROM messages
       WHERE business_id=${business.id} AND role='assistant'
         AND created_at>=${start}::timestamptz AND created_at<${end}::timestamptz`,
+    readBrainSummary(business.id,owner.id),
+    readBookingCalendar(business.id),
+    businessUsage(business),
   ]);
 
   return <OwnerWorkspace business={business} ownerName={owner.display_name} section="today" title="Today" description={`A quick look at what needs your attention at ${business.name}.`}>
+    <SetupChecklist slug={slug} summary={summary} calendar={calendar} aiPaused={usageState(usage)==='paused'}/>
     <div className={styles.metrics}>
       <article className={styles.metric}><span>Needs your attention</span><strong>{attention[0]?.total??0}</strong><small>Staff chats awaiting a reply</small></article>
       <article className={styles.metric}><span>Appointments today</span><strong>{appointments[0]?.total??0}</strong><small>Confirmed bookings</small></article>
@@ -56,6 +65,6 @@ export default async function OwnerBusinessPage({params}:{params:Promise<{slug:s
         {appointments.length?<ul>{appointments.map(booking=><li key={booking.id}><strong>{booking.local_time} · {booking.service}</strong><small>Confirmed</small></li>)}</ul>:<p className={styles.empty}>No confirmed appointments today.</p>}
       </section>
     </div>
-    <UsageNotice slug={slug}/>
+    <UsageNotice slug={slug} initial={usage}/>
   </OwnerWorkspace>;
 }

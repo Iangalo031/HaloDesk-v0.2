@@ -1,4 +1,6 @@
-> **Current v0.9.35.** Messenger checks the booking calendar directly, sends reviewed photos as attachments, and routes requests to agents in Live Chat. Apply [db/migrate-v0.9.35.sql](db/migrate-v0.9.35.sql) and follow [UPGRADE-v0.9.35.md](UPGRADE-v0.9.35.md).
+> **Current v0.9.36 — review candidate, not published.** Start with [START-HERE-v0.9.36.md](START-HERE-v0.9.36.md). Adds a clearer owner setup guide and enforced workspace-wide daily/monthly AI usage limits, with a Next.js 16.4.5 security patch. Apply [db/migrate-v0.9.36.sql](db/migrate-v0.9.36.sql) before the matching code. See [UPGRADE-v0.9.36.md](UPGRADE-v0.9.36.md), [LAUNCH-READINESS-v0.9.36.md](LAUNCH-READINESS-v0.9.36.md) and [VERIFICATION-v0.9.36.md](VERIFICATION-v0.9.36.md).
+
+> **Previous v0.9.35.** Messenger checks the booking calendar directly, sends reviewed photos as attachments, and routes requests to agents in Live Chat. Apply [db/migrate-v0.9.35.sql](db/migrate-v0.9.35.sql) and follow [UPGRADE-v0.9.35.md](UPGRADE-v0.9.35.md).
 
 > **v0.9.34.** Enable bookings for website services from one review. See [UPGRADE-v0.9.34.md](UPGRADE-v0.9.34.md).
 

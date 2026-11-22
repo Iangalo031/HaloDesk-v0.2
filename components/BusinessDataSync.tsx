@@ -15,7 +15,7 @@ const labels:Record<NonNullable<SyncState['run']>['status'],string> = {
 async function requestSync(endpoint:string,init?:RequestInit):Promise<SyncState> {
   const response=await fetch(endpoint,{cache:'no-store',...init});
   const result=await response.json();
-  if (!response.ok) throw new Error(result.error||'Business data sync is temporarily unavailable.');
+  if (!response.ok) throw new Error(response.status>=500?'We couldn’t load or finish this scan. Your saved information is unchanged. Try again, or use Documents & photos.':result.error||'We couldn’t complete this action. Please try again.');
   return result;
 }
 const actionRequest = (action:string,values:Record<string,unknown>={}) => ({
@@ -74,6 +74,7 @@ function SyncBookingDrafts({booking,slug}:{booking:WebsiteBookingDrafts|null|und
 export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{slug:string;timezone:string;sourceMode?:'website'|'csv'}) {
   const router=useRouter();
   const id=useId(),endpoint='/api/owner/business-sync?slug='+encodeURIComponent(slug);
+  const [reloadKey,setReloadKey]=useState(0);
   const [state,setState]=useState<SyncState|null>(null),[url,setUrl]=useState(''),[frequency,setFrequency]=useState<SyncFrequency>('manual');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[confirmed,setConfirmed]=useState(false);
   const [page,setPage]=useState(1),[csv,setCsv]=useState<File|null>(null);
@@ -92,7 +93,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
       setState(next);setUrl(next.settings?.website_url??'');setFrequency(next.settings?.frequency??'manual');
     }).catch(reason=>{if(!controller.signal.aborted)setError(reason.message);});
     return ()=>controller.abort();
-  },[endpoint]);
+  },[endpoint,reloadKey]);
 
   useEffect(()=>{
     if(!scanning)return;
@@ -205,7 +206,7 @@ export default function BusinessDataSync({slug,timezone,sourceMode='website'}:{s
     </div>
     {sourceMode==='website'&&<SyncBookingDrafts booking={state?.published.booking} slug={slug}/>}
     {sourceMode==='website'&&<SyncGalleryPreview galleries={publishedGalleries} label="View published work samples"/>}
-    {error&&<p className="v4-warning" role="alert">{error}</p>}
+    {error&&<div className="v4-warning" role="alert"><p>{error}</p>{!state&&<button type="button" className="btn btn-secondary" onClick={()=>{setError('');setReloadKey(value=>value+1);}}>Try again</button>}</div>}
     {review&&run&&<div className={styles.reviewNotice} role="status"><div>
       <strong>Your {run.source==='csv'?'catalog import':'website scan'} is ready to review</strong>
       <p>{run.product_count} catalog products{bookingDraftCount>0?' · '+bookingDraftCount+' '+(bookingDraftCount===1?'service':'services')+' found':''}

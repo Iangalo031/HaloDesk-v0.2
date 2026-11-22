@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import OpenAI from 'openai';
 import {db} from './db';
+import {reserveBusinessAIRequest} from './ai-usage';
 import type {PreviewProduct} from './preview-catalog';
 import {catalogColorVersion,colorFamilies,colorSearchText,labelColorFamilies,productColorLabels,productColorPhoto,type CatalogColor,type CatalogColors,type ColorFamily} from './catalog-colors';
 import {readColorImage} from './catalog-color-image';
@@ -104,6 +105,10 @@ export async function syncCatalogColors(job: ColorJob, token: string, signal: Ab
           if (productPhotos>=2||!await reserve(job,token,'vision')) {entries.push(uncertain('budget'));continue;}
           productPhotos++;
           const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:20_000,maxRetries:0});
+          try{await reserveBusinessAIRequest(job.business_id);}catch(error){
+            if(error instanceof Error&&'code' in error&&['AI_DAILY_LIMIT','AI_MONTHLY_LIMIT'].includes(String(error.code))){entries.push(uncertain('budget'));continue;}
+            throw error;
+          }
           const response=await client.responses.create({model,instructions,store:false,max_output_tokens:180,
             input:[{role:'user',content:[
               {type:'input_text',text:JSON.stringify({product:row.product.name,description:row.product.description,variant_label:label})},

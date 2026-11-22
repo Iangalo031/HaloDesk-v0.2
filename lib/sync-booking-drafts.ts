@@ -24,7 +24,7 @@ function serviceText(knowledge:WebsiteKnowledgePage[],hasCatalog:boolean){
 
 export async function prepareSyncBookingDrafts(job:Target,token:string,knowledge:WebsiteKnowledgePage[],deadline:number):Promise<StoredBookingDrafts|null>{
   if(!knowledge.length)return null;
-  const [current]=await db()`SELECT b.name,b.category,b.ai_tier,r.product_count,(
+  const [current]=await db()`SELECT b.id,b.name,b.category,b.ai_tier,r.product_count,(
       SELECT booking_drafts FROM business_sync_runs past
       WHERE past.business_id=r.business_id AND past.website_url=r.website_url AND past.source='website' AND past.status='published'
       ORDER BY past.published_at DESC,past.id DESC LIMIT 1
@@ -35,7 +35,7 @@ export async function prepareSyncBookingDrafts(job:Target,token:string,knowledge
   if(!current)return null;
   const text=serviceText(knowledge,Number(current.product_count)>0);
   if(!text)return null;
-  const business=current as Pick<Business,'name'|'category'|'ai_tier'>;
+  const business=current as Pick<Business,'id'|'name'|'category'|'ai_tier'>;
   const fingerprint=createHash('sha256').update(JSON.stringify([business.name,business.category,text])).digest('hex');
   const previous=current.previous as StoredBookingDrafts|null;
   if(previous?.status==='ready'&&previous.fingerprint===fingerprint)return previous;

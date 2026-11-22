@@ -76,8 +76,8 @@
 }
 .settingRow:hover { background: #faf8ff; }
 .settingRow:focus-visible { outline-offset: -3px; }
-.settingRow strong { display: block; font-size: 14px; margin-bottom: 3px; }
-.settingRow small { color: #625c76; display: block; font-size: 12px; line-height: 1.45; }
+.settingRow strong { display: block; font-size: 1rem; margin-bottom: 4px; }
+.settingRow small { color: #625c76; display: block; font-size: .875rem; line-height: 1.5; }
 .chevron { color: #6558d5; font-size: 20px; }
 .actionLink {
   background: transparent;

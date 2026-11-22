@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import {db,type Business} from './db';
 import {modelForTier} from './ai-model';
+import {reserveBusinessAIRequest} from './ai-usage';
 import type {ImportPhoto} from './photo-extract';
 import {normalizePreviewProducts,type PreviewDraft} from './preview-catalog';
 import {readWebsiteBusinessFacts,websiteClaimKinds,type WebsiteBusinessPage} from './website-business';
@@ -36,7 +37,7 @@ export class WebsiteAnalysisTimeoutError extends Error {
 }
 
 type ImportOptions={websitePages?:WebsiteBusinessPage[];websiteDeadline?:number;servicesOnly?:boolean};
-export async function structureImport(business:Pick<Business,'name'|'category'|'ai_tier'>,text:string,previous?:ImportDraft,answers?:Record<string,string>,photos:ImportPhoto[]=[],{websitePages,websiteDeadline,servicesOnly=false}:ImportOptions={}):Promise<PreviewDraft>{
+export async function structureImport(business:Pick<Business,'name'|'category'|'ai_tier'>&Partial<Pick<Business,'id'>>,text:string,previous?:ImportDraft,answers?:Record<string,string>,photos:ImportPhoto[]=[],{websitePages,websiteDeadline,servicesOnly=false}:ImportOptions={}):Promise<PreviewDraft>{
  if(!process.env.OPENAI_API_KEY)throw new Error('AI API key is not configured.');
  const timeout=websiteDeadline===undefined?45_000:Math.min(45_000,Math.floor(websiteDeadline-performance.now()));
  if(timeout<=0)throw new WebsiteAnalysisTimeoutError();
@@ -48,6 +49,7 @@ export async function structureImport(business:Pick<Business,'name'|'category'|'
  // A business may select a text-only model. Keep the import-vision model configurable.
  const model=photos.length?(process.env.OPENAI_IMPORT_VISION_MODEL||'gpt-4.1-mini'):modelForTier(business.ai_tier);
  const serviceSchema={type:'object',required:['services'],properties:{services:schema.properties.services},additionalProperties:false} as const;
+ if(business.id)await reserveBusinessAIRequest(business.id);
  const response=await client.responses.create({
   model,instructions:servicesOnly
     ?instructions+'\nFind up to twelve named services listed as offerings by the business. Exclude testimonials, products and headings that group several services. Give each exact service name and preserve its published price and duration wording, including ranges and conditions.'

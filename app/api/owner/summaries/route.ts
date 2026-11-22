@@ -16,7 +16,7 @@ export async function POST(req:Request){try{
  const cached=await sql`SELECT summary FROM conversation_summaries WHERE business_id=${access.business.id} AND session_id=${session} AND through_message_id=${through}`;
  if(cached.length)return NextResponse.json({summary:cached[0].summary,cached:true},{headers:noStore});
  await rateLimit('summary:'+access.business.id,20);
- const summary=await summarizeConversation(messages as any);
+ const summary=await summarizeConversation(messages as any,access.business.id);
  await sql`INSERT INTO conversation_summaries(business_id,session_id,through_message_id,summary) VALUES(${access.business.id},${session},${through},${JSON.stringify(summary)}::jsonb)
   ON CONFLICT(business_id,session_id) DO UPDATE SET through_message_id=EXCLUDED.through_message_id,summary=EXCLUDED.summary,created_at=now()
   WHERE conversation_summaries.through_message_id<=EXCLUDED.through_message_id`;

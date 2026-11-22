@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import {randomUUID} from 'node:crypto';
 import {reserveConversation} from '@/lib/usage';
+import {reserveBusinessAIRequest} from '@/lib/ai-usage';
 import {bookingIntent,confirmedBooking} from '@/lib/booking-confirmation';
 import {boundedJson,sourceKey,hashToken,isSameOrigin,RequestError} from '@/lib/request-security';
 import {validateImport} from '@/lib/import-draft';
@@ -77,6 +78,7 @@ async function saveChannelAnswer(business:NonNullable<Awaited<ReturnType<typeof 
 /** Only the signed-webhook worker supplies transport context; public HTTP input cannot select it. */
 export async function chatResponse(req: Request,channel?:ChannelChatContext){
   let lease:{business:string;session:string;token:string}|null=null;
+  let budgetBusiness:Awaited<ReturnType<typeof findBusiness>>=null,budgetMessage='';
   try{
     if(!channel&&!isSameOrigin(req))throw new RequestError('Invalid origin.',403);
     const body=await boundedJson(req,12_000);
@@ -87,6 +89,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       return NextResponse.json({error:'Invalid message, business or session.'},{status:400});
     const business=await findBusiness(slug);
     if(!business) return NextResponse.json({error:'Business not available.'},{status:404});
+    budgetBusiness=business;budgetMessage=message;
     const sql=db();
     if(!channel&&(await sql`SELECT 1 FROM channel_conversations WHERE business_id=${business.id} AND session_id=${session} UNION ALL SELECT 1 FROM messages WHERE business_id=${business.id} AND session_id=${session} AND channel_event_id IS NOT NULL LIMIT 1`).length)
       throw new RequestError('Use the connected customer channel for this conversation.',403);
@@ -197,9 +200,6 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     }
     if(!process.env.OPENAI_API_KEY) return NextResponse.json({error:'AI API key is not configured. Please contact business staff.'},{status:503});
     await requireConversationAllowance();
-    const usage=await sql`INSERT INTO daily_usage (business_id,day,requests) VALUES (${business.id}, (now() AT TIME ZONE ${business.timezone})::date,1)
-      ON CONFLICT (business_id,day) DO UPDATE SET requests=daily_usage.requests+1 RETURNING requests`;
-    if(Number(usage[0].requests)>150) return NextResponse.json({error:'This business reached its daily AI chatbot quota. Please contact the business directly.'},{status:429});
 
     const storedHistory=await sql`SELECT role,content FROM (
       SELECT role,content,id FROM messages WHERE business_id=${business.id} AND session_id=${session}
@@ -281,6 +281,7 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
       :'I couldn’t complete that answer. Which service or detail can I help you with?';
     let modelMs=0, modelCalls=0;
     const requestReply=async (clinicScreen=false):Promise<Pick<OpenAI.Responses.Response,'status'|'output'|'output_text'|'usage'>>=>{
+      await reserveBusinessAIRequest(business.id,true);
       const start=Date.now();
       modelCalls++;
       try{return await client.responses.create({
@@ -404,6 +405,13 @@ export async function chatResponse(req: Request,channel?:ChannelChatContext){
     }
     return NextResponse.json({reply:answer,links:natural?.links??[],product_cards,gallery_cards,trace_id:traceId,mode:'ai',pending_booking:pendingBooking,pending_stock_alert:channel?null:pendingStock},{headers:{'Cache-Control':'no-store'}});
   }catch(e){
+    if(channel&&budgetBusiness&&e instanceof RequestError&&['AI_DAILY_LIMIT','AI_MONTHLY_LIMIT'].includes(e.code??'')){
+      const reply=messengerBookingLanguage(budgetMessage)==='fil'
+        ?'Pansamantalang naka-pause ang AI replies. Puwede ka pa ring mag-request na makausap ang team dito sa chat.'
+        :'AI replies are temporarily paused. You can still ask to speak to our team here in this chat.';
+      try{await saveChannelAnswer(budgetBusiness,lease!.session,channel.eventId,reply);return NextResponse.json({reply,mode:'ai'},{headers:{'Cache-Control':'no-store'}});}
+      catch(error){return apiError(error);}
+    }
     return apiError(e);
   }finally{if(lease){const sql=db();await sql`DELETE FROM chat_leases WHERE business_id=${lease.business} AND session_id=${lease.session} AND lease_token=${lease.token}`.catch(()=>{});}}
 }

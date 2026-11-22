@@ -67,7 +67,7 @@ async function directChannel(provider='messenger',asset='111',auto=true,business
 }
 beforeAll(async()=>{
  pg=new PGlite({extensions:{btree_gist,pgcrypto}});
- for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql','migrate-v0.9.35.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
+ for(const name of ['schema.sql','migrate-v0.3.sql','migrate-v0.4.sql','migrate-v0.4.2.sql','migrate-v0.5.sql','migrate-v0.6.sql','migrate-v0.7.sql','migrate-v0.8.4.sql','migrate-v0.9.4.sql','migrate-v0.9.5.sql','migrate-v0.9.11.sql','migrate-v0.9.13.sql','migrate-v0.9.14.sql','migrate-v0.9.25.sql','migrate-v0.9.27.sql','migrate-v0.9.28.sql','migrate-v0.9.33.sql','migrate-v0.9.34.sql','migrate-v0.9.35.sql','migrate-v0.9.36.sql'])await pg.exec(readFileSync('db/'+name,'utf8'));
  const sql:any=op;sql.transaction=async(queries:any[])=>pg.transaction(async tx=>{const result=[];for(const q of queries)result.push((await tx.query(q.text,q.values)).rows);return result;});fixture.sql=sql;
 },30000);
 afterAll(async()=>{await pg?.close();});
@@ -495,6 +495,16 @@ describe('signed webhooks, shared AI, outbox and staff takeover',()=>{
   expect(await fixture.sql`SELECT 1 FROM messenger_booking_progress WHERE business_id=${fixture.business.id}`).toHaveLength(0);
   await fixture.sql`UPDATE channel_conversations SET last_customer_message_at=now()-interval '25 hours'`;
   await expect(queueChannelStaffReply(fixture.business.id,event.session_id,'Late reply')).rejects.toThrow('24-hour');expect(fixture.apiCalls.filter(c=>c.url.pathname.endsWith('/messages'))).toHaveLength(0);
+ });
+ it('delivers a clear usage-pause message without a provider call and still accepts requests for a person',async()=>{
+  await directChannel();await fixture.sql`INSERT INTO business_ai_limits(business_id,daily_limit,monthly_limit) VALUES(${fixture.business.id},0,0)`;
+  await enqueueMetaPayload(meta('messenger','111','budget-capped','What products do you sell?'));await runChannelWorker();
+  expect(fixture.aiCalls).toBe(0);
+  expect((await fixture.sql`SELECT status FROM channel_incoming WHERE external_message_id='budget-capped'`)[0].status).toBe('processed');
+  expect(sends().some(message=>message.message?.text?.includes('temporarily paused'))).toBe(true);
+  await enqueueMetaPayload(meta('messenger','111','request-person','Can I talk to a real agent?'));await runChannelWorker();
+  expect(fixture.aiCalls).toBe(0);
+  expect((await fixture.sql`SELECT status FROM channel_incoming WHERE external_message_id='request-person'`)[0].status).toBe('processed');
  });
  it('sends attachments to staff without asking the model to invent image understanding',async()=>{
   await directChannel();const payload=meta() as any;delete payload.entry[0].messaging[0].message.text;payload.entry[0].messaging[0].message.attachments=[{type:'image',payload:{url:'http://127.0.0.1/private'}}];await enqueueMetaPayload(payload);await runChannelWorker();expect(fixture.aiCalls).toBe(0);expect(fixture.apiCalls).toHaveLength(0);expect((await fixture.sql`SELECT mode FROM chat_controls WHERE business_id=${fixture.business.id}`)[0].mode).toBe('human');

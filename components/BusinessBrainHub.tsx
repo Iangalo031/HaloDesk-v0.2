@@ -82,7 +82,8 @@ export default function BusinessBrainHub({slug,timezone,summary,informational,sy
         {tab.id==='sources'&&<>
           <div className={styles.sectionIntro}><h2>Add or refresh your sources</h2><p>Review each import before your AI uses it.</p>
             <div className={settingsStyles.brainActions}>
-              <WorkspaceBrainActions slug={slug} revision={revision} action="remove-sources"/>
+              {Boolean(summary.publishedAt||summary.website||summary.pages||summary.products||informational.length)&&
+                <WorkspaceBrainActions slug={slug} revision={revision} action="remove-sources"/>}
             </div>
           </div>
           {syncEnabled?<>

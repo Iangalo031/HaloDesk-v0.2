@@ -28,7 +28,7 @@
 .brand small{display:block;margin-top:2px;color:var(--workspace-muted);font-size:9px;letter-spacing:.8px;font-weight:700}
 .navigation{display:grid;gap:5px}
 .navigation a,.mobile a{display:flex;align-items:center;gap:10px;color:var(--workspace-muted);font-weight:650;text-decoration:none}
-.navigation a{padding:11px 13px;border-radius:12px;font-size:13px}
+.navigation a{padding:12px 13px;border-radius:12px;font-size:14px}
 .navigation a span,.mobile a span{font-size:18px;line-height:1}
 .navigation a:hover,.navigation a[aria-current=page]{background:var(--workspace-tint);color:var(--workspace-accent)}
 .switcher{margin-top:auto;padding:13px 8px;border-top:1px solid var(--workspace-border);font-size:12px}
@@ -43,7 +43,7 @@
 .content{max-width:1390px;margin:0 auto;padding:34px 36px 70px}
 .heading{margin:0 0 24px}
 .heading h1{margin:0 0 7px;font-size:clamp(25px,3vw,35px);line-height:1.15;letter-spacing:-1px;overflow-wrap:anywhere}
-.heading p{margin:0;color:var(--workspace-muted);font-size:14px;line-height:1.5}
+.heading p{margin:0;color:var(--workspace-muted);font-size:16px;line-height:1.5}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin-bottom:24px}
 .metric,.panel{min-width:0;background:#fff;border:1px solid var(--workspace-border);box-shadow:var(--workspace-shadow);border-radius:19px}
 .metric{padding:20px 22px}
