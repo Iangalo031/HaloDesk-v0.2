@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { getOwner } from '@/lib/owner-auth';
-import {googleOwnerConfiguration} from '@/lib/google-owner';
+import {googleOwnerReadiness} from '@/lib/google-config';
 import OwnerLogin from '@/components/OwnerLogin';
 import {facebookReadiness} from '@/lib/facebook/config';
 import {publicSignupEnabled} from '@/lib/owner-onboarding';
@@ -9,5 +9,6 @@ export default async function OwnerLoginPage({searchParams}: {searchParams: Prom
   const user=await getOwner();
   if(user)redirect(user.force_password_change?'/owner/change-password':'/owner');
   const params=await searchParams;
-  return <main className="login-page"><OwnerLogin googleEnabled={!!googleOwnerConfiguration()} facebookEnabled={facebookReadiness().ready} signupEnabled={publicSignupEnabled()} googleStatus={params.google} googleReference={params.ref}/></main>;
+  const google=googleOwnerReadiness();
+  return <main className="login-page"><OwnerLogin googleEnabled={google.ready} googleSetupPending={google.enabled&&!google.ready} facebookEnabled={facebookReadiness().ready} signupEnabled={publicSignupEnabled()} googleStatus={params.google} googleReference={params.ref}/></main>;
 }

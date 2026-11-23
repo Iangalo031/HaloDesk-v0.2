@@ -1,6 +1,6 @@
 {
   "name": "halodesk-ai",
-  "version": "0.9.36",
+  "version": "0.9.37",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -14,7 +14,8 @@
     "diagnose:preview": "node --experimental-strip-types scripts/diagnose-preview.mjs",
     "diagnose:channels": "node --import tsx scripts/diagnose-channels.mjs",
     "diagnose:facebook": "node --import tsx scripts/diagnose-facebook.mjs",
-    "eval:conversations": "node --import tsx scripts/evaluate-conversations.ts"
+    "eval:conversations": "node --import tsx scripts/evaluate-conversations.ts",
+    "diagnose:google": "node --import tsx scripts/diagnose-google.mjs"
   },
   "dependencies": {
     "@fast-csv/parse": "4.3.6",

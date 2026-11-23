@@ -7,6 +7,7 @@ import {ownerBetaEligible} from './owner-beta';
 import {publicSignupEnabled} from './owner-onboarding';
 import {hashToken, RequestError} from './request-security';
 import {OAuthDiagnosticError} from './oauth-diagnostics';
+import {googleOwnerCredentials} from './google-config';
 
 export const GOOGLE_FLOW_COOKIE = 'halodesk_google_flow';
 export const googleFlowCookieOptions = {
@@ -17,24 +18,11 @@ const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 
 export function googleOwnerConfiguration() {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
-  if (process.env.HALODESK_GOOGLE_ENABLED !== 'true' ||
-      !clientId?.endsWith('.apps.googleusercontent.com') || !clientSecret ||
-      !process.env.DATABASE_URL?.trim() || (process.env.ADMIN_SESSION_SECRET || '').length < 32) return null;
-  try {
-    const base = new URL(process.env.HALODESK_BASE_URL || '');
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-    if (base.username || base.password || base.pathname !== '/' || base.search || base.hash ||
-        (base.protocol !== 'https:' && !(local && process.env.NODE_ENV !== 'production' && base.protocol === 'http:'))) return null;
-    return {clientId, clientSecret, origin: base.origin, redirectUri: base.origin + '/api/auth/google/callback'};
-  } catch {
-    return null;
-  }
+  return googleOwnerCredentials();
 }
 
 type GoogleConfig = NonNullable<ReturnType<typeof googleOwnerConfiguration>>;
-type GoogleFlow = {verifier: string; nonce: string; owner_user_id: string | null; owner_token_version: number | null};
+export type GoogleFlow = {verifier: string; nonce: string; owner_user_id: string | null; owner_token_version: number | null};
 
 export async function createGoogleOwnerFlow(config: GoogleConfig, owner: OwnerUser | null) {
   const state = randomBytes(32).toString('base64url');
@@ -73,18 +61,30 @@ export async function verifyGoogleOwner(config: GoogleConfig, code: string, flow
     }),
     redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new OAuthDiagnosticError('Google sign-in was rejected.',401,'GOOGLE_EXCHANGE_REJECTED',{httpStatus:response.status});
+  if (!response.ok) {
+    const detail=await response.json().catch(()=>null);
+    throw new OAuthDiagnosticError('Google sign-in was rejected.',401,'GOOGLE_EXCHANGE_REJECTED',{
+      httpStatus:response.status,providerError:typeof detail?.error==='string'?detail.error:undefined,
+    });
+  }
   const token = (await response.json()).id_token;
   if (typeof token !== 'string' || token.length > 16_000) throw new RequestError('Missing Google identity.',401,'GOOGLE_IDENTITY_INVALID');
-  const {payload} = await jwtVerify(token, googleKeys, {
-    algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
-    audience: config.clientId, requiredClaims: ['sub', 'exp', 'iat', 'nonce'], maxTokenAge: '10m',
-  });
-  if (payload.nonce !== flow.nonce || typeof payload.sub !== 'string' || !/^[!-~]{1,255}$/.test(payload.sub) ||
-      (payload.azp !== undefined && payload.azp !== config.clientId) ||
-      (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId)) {
-    throw new RequestError('Google identity did not match this sign-in.',401,'GOOGLE_IDENTITY_INVALID');
+  let payload:Awaited<ReturnType<typeof jwtVerify>>['payload'];
+  try{
+    ({payload}=await jwtVerify(token, googleKeys, {
+      algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
+      audience: config.clientId, requiredClaims: ['sub', 'exp', 'iat', 'nonce'], maxTokenAge: '10m',
+    }));
+  }catch(error){
+    const code=typeof error==='object'&&error!==null&&'code' in error?error.code:'';
+    const claim=typeof error==='object'&&error!==null&&'claim' in error?error.claim:'';
+    const identityCheck=code==='ERR_JWT_EXPIRED'?'expiry':claim==='iss'?'issuer':claim==='aud'?'audience':code==='ERR_JWS_SIGNATURE_VERIFICATION_FAILED'?'signature':'claims';
+    throw new OAuthDiagnosticError('Google identity could not be verified.',401,'GOOGLE_IDENTITY_INVALID',{identityCheck});
   }
+  if(payload.nonce!==flow.nonce)throw new OAuthDiagnosticError('Google identity did not match this sign-in.',401,'GOOGLE_IDENTITY_INVALID',{identityCheck:'nonce'});
+  if(typeof payload.sub!=='string'||!/^[!-~]{1,255}$/.test(payload.sub))throw new OAuthDiagnosticError('Google identity is missing.',401,'GOOGLE_IDENTITY_INVALID',{identityCheck:'subject'});
+  if((payload.azp!==undefined&&payload.azp!==config.clientId)||(Array.isArray(payload.aud)&&payload.aud.length>1&&payload.azp!==config.clientId))
+    throw new OAuthDiagnosticError('Google identity did not match this app.',401,'GOOGLE_IDENTITY_INVALID',{identityCheck:'application'});
   const email = payload.email_verified === true ? normalizeEmail(payload.email) : null;
   const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : '';
   return {subject: payload.sub, email, name: name.length >= 2 ? name : 'Business Owner'};
@@ -94,30 +94,47 @@ type GoogleProfile = Awaited<ReturnType<typeof verifyGoogleOwner>>;
 
 export async function resolveGoogleOwner(profile: GoogleProfile, flow: GoogleFlow) {
   const sql = db();
-  const existing = await sql`SELECT u.* FROM owner_oauth_identities i JOIN owner_users u ON u.id=i.owner_user_id
-    WHERE i.provider='google' AND i.provider_subject=${profile.subject} AND i.revoked_at IS NULL`;
-  const owner = existing[0] as OwnerUser | undefined;
-  if (owner) {
+  const findIdentity=async()=>{
+    const rows=await sql`SELECT u.* FROM owner_oauth_identities i JOIN owner_users u ON u.id=i.owner_user_id
+      WHERE i.provider='google' AND i.provider_subject=${profile.subject} AND i.revoked_at IS NULL`;
+    return rows[0] as OwnerUser|undefined;
+  };
+  async function signIn(owner:OwnerUser){
     if (!owner.active || (flow.owner_user_id && (owner.id !== flow.owner_user_id ||
         owner.token_version !== flow.owner_token_version || owner.force_password_change))) {
       throw new RequestError('Google account does not match this owner.', 409, 'GOOGLE_CONFLICT');
     }
-    await sql`UPDATE owner_oauth_identities SET last_login_at=now() WHERE provider='google' AND provider_subject=${profile.subject}`;
-    return owner;
+    const touched=await sql`UPDATE owner_oauth_identities i SET last_login_at=now()
+      WHERE i.provider='google' AND i.provider_subject=${profile.subject} AND i.owner_user_id=${owner.id} AND i.revoked_at IS NULL
+      AND EXISTS(SELECT 1 FROM owner_users u WHERE u.id=i.owner_user_id AND u.active AND u.token_version=${owner.token_version}) RETURNING owner_user_id`;
+    if(!touched.length)throw new RequestError('Your account access changed. Start sign-in again.',409,'GOOGLE_CONFLICT');
+    return {owner,created:false};
   }
+  const owner=await findIdentity();
+  if(owner)return signIn(owner);
   if (flow.owner_user_id) {
-    const rows = await sql`WITH eligible AS (
-      SELECT * FROM owner_users WHERE id=${flow.owner_user_id} AND token_version=${flow.owner_token_version}
-        AND active=true AND force_password_change=false FOR UPDATE
-    ), linked AS (
-      INSERT INTO owner_oauth_identities(owner_user_id,provider,provider_subject)
-      SELECT id,'google',${profile.subject} FROM eligible ON CONFLICT DO NOTHING RETURNING owner_user_id
-    ) SELECT e.* FROM eligible e JOIN linked l ON l.owner_user_id=e.id`;
-    if (!rows.length) throw new RequestError('This Google account could not be linked.', 409, 'GOOGLE_CONFLICT');
-    return rows[0] as OwnerUser;
+    try{
+      const rows = await sql`WITH eligible AS (
+        SELECT * FROM owner_users WHERE id=${flow.owner_user_id} AND token_version=${flow.owner_token_version}
+          AND active=true AND force_password_change=false FOR UPDATE
+      ), linked AS (
+        INSERT INTO owner_oauth_identities(owner_user_id,provider,provider_subject)
+        SELECT id,'google',${profile.subject} FROM eligible
+        ON CONFLICT(provider,provider_subject) DO UPDATE SET revoked_at=NULL,last_login_at=now()
+          WHERE owner_oauth_identities.owner_user_id=excluded.owner_user_id
+        RETURNING owner_user_id
+      ) SELECT e.* FROM eligible e JOIN linked l ON l.owner_user_id=e.id`;
+      if(!rows.length)throw new RequestError('This Google account could not be linked.',409,'GOOGLE_CONFLICT');
+      return {owner:rows[0] as OwnerUser,created:false};
+    }catch(error){
+      if(typeof error==='object'&&error!==null&&'code' in error&&error.code==='23505')
+        throw new RequestError('This owner already has a different Google account linked.',409,'GOOGLE_CONFLICT');
+      throw error;
+    }
   }
 
   // The verified email permits beta enrollment. A matching existing email never links an account.
+  if(!profile.email)throw new RequestError('Choose a Google account with a verified email address.',401,'GOOGLE_EMAIL_REQUIRED');
   if (!ownerBetaEligible(profile.email) && !(publicSignupEnabled() && profile.email)) throw new RequestError('Google signup is invite-only.', 403, 'GOOGLE_INVITE');
   const id = randomUUID();
   try {
@@ -126,9 +143,13 @@ export async function resolveGoogleOwner(profile: GoogleProfile, flow: GoogleFlo
         VALUES(${id},${profile.email},${profile.name},NULL,false) RETURNING *`,
       sql`INSERT INTO owner_oauth_identities(owner_user_id,provider,provider_subject) VALUES(${id},'google',${profile.subject})`,
     ]);
-    return owners[0] as OwnerUser;
+    return {owner:owners[0] as OwnerUser,created:true};
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      // A concurrent first sign-in may already have committed this exact Google subject.
+      // The email alone is never used to recover an identity or join accounts.
+      const concurrent=await findIdentity();
+      if(concurrent)return signIn(concurrent);
       throw new RequestError('Sign in to your existing owner account before linking Google.', 409, 'GOOGLE_LINK_REQUIRED');
     }
     throw error;

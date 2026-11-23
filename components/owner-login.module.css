@@ -1,0 +1,17 @@
+.card { font-size: 1rem; }
+.card h1 { font-size: 2rem; letter-spacing: -.8px; }
+.card > p { color: #625c76; font-size: 1rem; line-height: 1.6; }
+.card :global(.google-owner-primary) { margin: 16px 0 10px; }
+.card :global(.google-owner-primary) button { background: white; border: 1px solid #c8bfdc; color: #302a41; font-size: 1rem; min-height: 50px; }
+.card :global(.google-owner-primary) button:hover { background: #f7f5fc; border-color: #9e8cc9; }
+.card :global(.google-owner-primary) button:focus-visible { outline: 2px solid #6957e7; outline-offset: 3px; }
+.hint { font-size: .875rem !important; text-align: center; }
+.pending { background: #f7f4fc; border: 1px solid #e6def4; border-radius: 12px; color: #625c76; font-size: .875rem; line-height: 1.6; padding: 14px; }
+.alternatives { border-top: 1px solid #e8e2f2; margin-top: 18px; padding-top: 16px; }
+.alternatives summary { color: #594679; cursor: pointer; font-size: .875rem; font-weight: 600; text-align: center; }
+.alternatives[open] summary { margin-bottom: 16px; }
+.passwordForm { display: grid; gap: 10px; }
+.passwordForm label { color: #4c435e; font-size: .875rem; margin-top: 4px; }
+.passwordForm input { font-size: 1rem; min-height: 46px; }
+.passwordForm button { margin-top: 6px; }
+.card :global(.error-message) { font-size: .875rem; line-height: 1.6; }

@@ -6,6 +6,7 @@ import {consumeGoogleOwnerFlow, GOOGLE_FLOW_COOKIE, googleFlowCookieOptions, goo
 import {getOwner, makeOwnerToken, OWNER_COOKIE, ownerCookieOptions} from '@/lib/owner-auth';
 import {boundedRequest, requireSameOrigin, RequestError} from '@/lib/request-security';
 import {reportOAuthFailure,type OAuthStage} from '@/lib/oauth-diagnostics';
+import {googleOwnerReadiness} from '@/lib/google-config';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,8 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const config = googleOwnerConfiguration();
   if (!config) {
+    const origin=googleOwnerReadiness().origin;
+    if(origin)return NextResponse.redirect(new URL('/owner/login?google=setup',origin),{status:303,headers:{...privateHeaders,'Referrer-Policy':'no-referrer'}});
     return NextResponse.json({error: 'Google sign-in is unavailable.'}, {status: 503, headers: privateHeaders});
   }
   if (url.search.length > 6000) {
@@ -76,13 +79,13 @@ export async function POST(request: Request) {
 
     stage='google_verification';const profile = await verifyGoogleOwner(config, code, flow);
     stage='account';
-    const owner = await resolveGoogleOwner(profile, flow);
-    const response = finish(owner.force_password_change ? '/owner/change-password' : link ? '/owner?google=linked' : '/owner');
+    const {owner,created} = await resolveGoogleOwner(profile, flow);
+    const response = finish(owner.force_password_change ? '/owner/change-password' : link ? '/owner?google=linked' : created ? '/owner/setup' : '/owner');
     stage='session';if (!link) response.cookies.set(OWNER_COOKIE, await makeOwnerToken(owner), ownerCookieOptions);
     return response;
   } catch (error) {
     const code = error instanceof RequestError ? error.code : '';
-    const status=code === 'GOOGLE_INVITE' ? 'invite' : code === 'GOOGLE_LINK_REQUIRED' ? 'link_required' : code === 'GOOGLE_CONFLICT' ? 'conflict' : 'unavailable';
+    const status=code === 'GOOGLE_INVITE' ? 'invite' : code === 'GOOGLE_EMAIL_REQUIRED' ? 'email_required' : code === 'GOOGLE_LINK_REQUIRED' ? 'link_required' : code === 'GOOGLE_CONFLICT' ? 'conflict' : 'unavailable';
     return failure(status,status==='unavailable'?reportOAuthFailure('google',stage,error):'');
   }
 }

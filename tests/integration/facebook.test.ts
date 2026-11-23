@@ -5,7 +5,7 @@ import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 import {createHmac,createHash,randomUUID} from 'node:crypto';
 import {exportJWK,generateKeyPair,SignJWT} from 'jose';
-import {GOOGLE_FLOW_COOKIE} from '@/lib/google-owner';
+import {GOOGLE_FLOW_COOKIE,resolveGoogleOwner} from '@/lib/google-owner';
 import {POST as startGoogle} from '@/app/api/auth/google/start/route';
 import {GET as bridgeGoogle,POST as finishGoogle} from '@/app/api/auth/google/callback/route';
 const fixture=vi.hoisted(()=>({sql:null as any,cookies:new Map<string,string>(),subject:'',email:null as string|null,scopes:['pages_show_list','pages_read_engagement'],pages:[{id:'111',name:'Test Page One',category:'Studio',access_token:'TEST_PAGE_TOKEN_PRIVATE'}],debugApp:'123456',debugType:'USER',valid:true as unknown,expires:0 as unknown,dataExpires:0 as unknown,wrongMe:false,apiCalls:[] as {url:URL;init:RequestInit}[],aiCalls:0}));
@@ -332,10 +332,10 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   fixture.cookies.set(GOOGLE_FLOW_COOKIE,result.cookies.get(GOOGLE_FLOW_COOKIE)!.value);
   return url;
  }
- async function provider(auth:URL,email:string,subject:string,nonce=auth.searchParams.get('nonce')){
-  const idToken=await new SignJWT({email,email_verified:true,name:'Beta Owner',nonce})
-   .setProtectedHeader({alg:'RS256',kid:'google-test-key'}).setIssuer('https://accounts.google.com').setAudience(clientId)
-   .setIssuedAt().setExpirationTime('5m').setSubject(subject).sign(keys.privateKey);
+ async function provider(auth:URL,email:string,subject:string,nonce=auth.searchParams.get('nonce'),options:{issuer?:string;audience?:string;expiry?:string;claims?:Record<string,unknown>;privateKey?:CryptoKey}={}){
+  const idToken=await new SignJWT({email,email_verified:true,name:'Beta Owner',nonce,...options.claims})
+   .setProtectedHeader({alg:'RS256',kid:'google-test-key'}).setIssuer(options.issuer??'https://accounts.google.com').setAudience(options.audience??clientId)
+   .setIssuedAt().setExpirationTime(options.expiry??'5m').setSubject(subject).sign(options.privateKey??keys.privateKey);
   const googleFetch=vi.fn(async(input:URL|string,options?:RequestInit)=>{
    if(new URL(input).hostname==='www.googleapis.com')return meta({keys:[jwk]});
    expect(input).toBe('https://oauth2.googleapis.com/token');
@@ -358,7 +358,7 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
   const auth=await googleFlow('login',true);await provider(auth,'proxy-google@example.com','google-proxy-owner');
   const response=await complete(auth,true);
-  expect(response.headers.get('location')).toBe(env.HALODESK_BASE_URL+'/owner');
+  expect(response.headers.get('location')).toBe(env.HALODESK_BASE_URL+'/owner/setup');
   expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
  });
  it('rejects Google start and callback POST from an alias or forged cross-site origin',async()=>{
@@ -385,7 +385,7 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   const auth=await googleFlow();
   await provider(auth,'beta@example.com','google-beta-owner');
   const response=await complete(auth);
-  expect(response.headers.get('location')).toBe('https://halodesk.test/owner');
+  expect(response.headers.get('location')).toBe('https://halodesk.test/owner/setup');
   const token=response.cookies.get(OWNER_COOKIE);
   expect(token).toMatchObject({httpOnly:true,sameSite:'strict'});
   expect(response.headers.get('set-cookie')).not.toContain('temporary-google-token');
@@ -411,7 +411,7 @@ describe('Google OIDC owner sign-in and account linking',()=>{
  it('permits a verified new Google account when self-serve enrollment is enabled',async()=>{
   vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
   const auth=await googleFlow();await provider(auth,'public-new@example.com','google-public-new');
-  const response=await complete(auth);expect(response.headers.get('location')).toBe('https://halodesk.test/owner');expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
+  const response=await complete(auth);expect(response.headers.get('location')).toBe('https://halodesk.test/owner/setup');expect(response.cookies.get(OWNER_COOKIE)).toBeDefined();
   const [owner]=await fixture.sql`SELECT * FROM owner_users WHERE email='public-new@example.com'`;expect(owner.password_hash).toBeNull();expect(await fixture.sql`SELECT 1 FROM business_memberships WHERE owner_user_id=${owner.id}`).toHaveLength(0);
  });
  it('opens the current workspace for an already signed-in owner without starting another Google flow',async()=>{
@@ -436,4 +436,59 @@ describe('Google OIDC owner sign-in and account linking',()=>{
   expect(await fixture.sql`SELECT owner_user_id FROM owner_oauth_identities WHERE provider='google' AND provider_subject='google-linked-owner'`)
    .toEqual([{owner_user_id:localOwner.id}]);
  });
+ it('keeps simultaneous first Google sign-ins on one owner without matching by email',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
+  const email='parallel-'+randomUUID()+'@example.com',subject='parallel-'+randomUUID();
+  const flow={verifier:'unused',nonce:'unused',owner_user_id:null,owner_token_version:null};
+  const attempts=await Promise.all([resolveGoogleOwner({subject,email,name:'New owner'},flow),resolveGoogleOwner({subject,email,name:'New owner'},flow)]);
+  expect(attempts[0].owner.id).toBe(attempts[1].owner.id);
+  expect(attempts.filter(result=>result.created)).toHaveLength(1);
+  expect(await fixture.sql`SELECT 1 FROM owner_users WHERE email=${email}`).toHaveLength(1);
+  expect(await fixture.sql`SELECT 1 FROM owner_oauth_identities WHERE provider='google' AND provider_subject=${subject}`).toHaveLength(1);
+ });
+ it('does not restore revoked Google access through login but allows the same signed-in owner to relink',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
+  const subject='revoked-'+randomUUID();
+  const [revokedOwner]=await fixture.sql`INSERT INTO owner_users(email,display_name,password_hash,force_password_change) VALUES(${'revoked-'+randomUUID()+'@example.com'},'Revoked owner',NULL,false) RETURNING *`;
+  await fixture.sql`INSERT INTO owner_oauth_identities(owner_user_id,provider,provider_subject,revoked_at) VALUES(${revokedOwner.id},'google',${subject},now())`;
+  try{
+   await expect(resolveGoogleOwner({subject,email:revokedOwner.email,name:'Existing owner'}, {verifier:'unused',nonce:'unused',owner_user_id:null,owner_token_version:null})).rejects.toMatchObject({code:'GOOGLE_LINK_REQUIRED'});
+   const result=await resolveGoogleOwner({subject,email:revokedOwner.email,name:'Existing owner'},{verifier:'unused',nonce:'unused',owner_user_id:revokedOwner.id,owner_token_version:revokedOwner.token_version});
+   expect(result.owner.id).toBe(revokedOwner.id);
+   expect((await fixture.sql`SELECT revoked_at FROM owner_oauth_identities WHERE provider='google' AND provider_subject=${subject}`)[0].revoked_at).toBeNull();
+  }finally{await fixture.sql`DELETE FROM owner_oauth_identities WHERE provider='google' AND provider_subject=${subject}`;}
+ });
+ it('rejects expired, wrong-issuer, wrong-audience, wrong-signature and wrong-authorized-party Google identities',async()=>{
+  const wrong=await generateKeyPair('RS256');
+  for(const options of [{expiry:'-1m'},{issuer:'https://attacker.test'},{audience:'other.apps.googleusercontent.com'}, {privateKey:wrong.privateKey},{claims:{azp:'other.apps.googleusercontent.com'}}]){
+   const auth=await googleFlow();await provider(auth,'beta@example.com','invalid-'+randomUUID(),auth.searchParams.get('nonce'),options);
+   const response=await complete(auth);
+   expect(response.headers.get('location')).toContain('google=unavailable');expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
+  }
+ });
+ it('requires a verified Google email for a new account even with self-serve signup enabled',async()=>{
+  vi.stubEnv('HALODESK_PUBLIC_SIGNUP_ENABLED','true');
+  const auth=await googleFlow();await provider(auth,'unverified@example.com','unverified-'+randomUUID(),auth.searchParams.get('nonce'),{claims:{email_verified:false}});
+  const response=await complete(auth);expect(response.headers.get('location')).toContain('google=email_required');expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();
+ });
+ it('shows a canonical sign-in link for native browser origin errors without starting OAuth',async()=>{
+  const response=await startGoogle(new Request('https://halodesk.netlify.app/api/auth/google/start',{method:'POST',headers:{origin:'https://halodesk.netlify.app',accept:'text/html'},body:new URLSearchParams({intent:'login'})}));
+  expect(response.status).toBe(403);expect(response.headers.get('Content-Type')).toContain('text/html');
+  expect(await response.text()).toContain('https://halodesk.test/owner/login');expect(response.cookies.get(GOOGLE_FLOW_COOKIE)).toBeUndefined();
+ });
+ it('returns a canceled consent to the HaloDesk login screen without exchanging an authorization code',async()=>{
+  const auth=await googleFlow();const googleFetch=await provider(auth,'beta@example.com','unused-cancel');
+  const params=new URLSearchParams({state:auth.searchParams.get('state')!,error:'access_denied'});
+  const response=await finishGoogle(new Request(callbackUrl,{method:'POST',headers:{origin:'https://halodesk.test'},body:new URLSearchParams({callback:Buffer.from('?'+params).toString('base64url')})}));
+  expect(response.headers.get('location')).toContain('google=denied');expect(response.cookies.get(OWNER_COOKIE)).toBeUndefined();expect(googleFetch).not.toHaveBeenCalled();
+ });
+ it('sends a provider configuration failure back to the login page instead of a raw callback JSON page',async()=>{
+  vi.stubEnv('GOOGLE_CLIENT_SECRET','');
+  const callback=await bridgeGoogle(new Request(callbackUrl+'?state=unused&code=must-not-expose'));
+  expect(callback.status).toBe(303);expect(callback.headers.get('location')).toBe('https://halodesk.test/owner/login?google=setup');
+  expect(callback.headers.get('location')).not.toContain('must-not-expose');expect(callback.headers.get('Referrer-Policy')).toBe('no-referrer');
+  const start=await startGoogle(new Request('https://halodesk.test/api/auth/google/start',{method:'POST',headers:{origin:'https://halodesk.test',accept:'text/html'},body:new URLSearchParams({intent:'login'})}));
+  expect(start.headers.get('location')).toBe('https://halodesk.test/owner/login?google=setup');
+ });
+
 });

@@ -36,6 +36,14 @@ describe('private OAuth failure diagnostics',()=>{
   const second=reportOAuthFailure('google','session',{token:'DO_NOT_LOG_TOKEN',stack:'DO_NOT_LOG_STACK'});
   expect(first).not.toBe(second);expect(JSON.stringify(log.mock.calls)).not.toContain('DO_NOT_LOG');
  });
+ it('keeps Google token errors useful without logging an arbitrary provider message',()=>{
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+  reportOAuthFailure('google','token_exchange',new OAuthDiagnosticError('DO_NOT_LOG_SECRET',401,'GOOGLE_EXCHANGE_REJECTED',{providerError:'invalid_client',httpStatus:401}));
+  expect(JSON.parse(log.mock.calls[0][1])).toMatchObject({provider:'google',code:'GOOGLE_EXCHANGE_REJECTED',providerError:'invalid_client',httpStatus:401});
+  reportOAuthFailure('google','token_exchange',new OAuthDiagnosticError('DO_NOT_LOG_TOKEN',401,'GOOGLE_EXCHANGE_REJECTED',{providerError:'DO_NOT_LOG_EMAIL_OR_CODE'}));
+  expect(JSON.parse(log.mock.calls[1][1])).not.toHaveProperty('providerError');
+  expect(JSON.stringify(log.mock.calls)).not.toContain('DO_NOT_LOG');
+ });
  it('renders only a bounded hexadecimal reference from URL parameters',()=>{
   expect(oauthReference('0123456789abcdef')).toBe('0123456789abcdef');
   for(const value of [undefined,null,123,'','<script>alert(1)</script>','https://attacker.test','0123456789abcdefextra',['0123456789abcdef']])expect(oauthReference(value)).toBe('');
